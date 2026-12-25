@@ -1,6 +1,8 @@
-__pycache__/ 
-*.pyc 
-backups/ 
-*.db-wal 
-*.db-shm 
+__pycache__/
+*.pyc
+backups/
+*.db-wal
+*.db-shm
 *.zip
+dist/
+.venv/
