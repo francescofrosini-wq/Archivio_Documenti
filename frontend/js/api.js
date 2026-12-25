@@ -1,0 +1,49 @@
+/* Client HTTP centralizzato verso il backend FastAPI locale */
+
+export async function apiJson(url, options = {}) {
+  const resp = await fetch(url, options);
+  const text = await resp.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { detail: text || `HTTP ${resp.status}` };
+  }
+  if (!resp.ok) {
+    const msg = data.detail || data.error || data.message || `Errore HTTP ${resp.status}`;
+    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  }
+  return data;
+}
+
+export function apiPostJson(url, payload = {}) {
+  return apiJson(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function apiPutJson(url, payload = {}) {
+  return apiJson(url, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function apiDelete(url) {
+  return apiJson(url, { method: "DELETE" });
+}
+
+export function apiUploadBatch(fileList, { splitScanned = true, forcePro = false } = {}) {
+  const fd = new FormData();
+  for (const file of fileList) {
+    fd.append("files", file);
+  }
+  const qs = new URLSearchParams({
+    split_scanned: String(!!splitScanned),
+    force_pro: String(!!forcePro),
+  });
+  return apiJson(`/api/upload-batch?${qs.toString()}`, { method: "POST", body: fd });
+}

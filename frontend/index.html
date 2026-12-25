@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Archivio Documenti Pro</title>
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+</head>
+<body>
+  <div id="dragOverlay">
+    <div class="drag-box">
+      <div class="drag-icon">📥</div>
+      <div class="drag-title">Rilascia qui uno o più PDF</div>
+      <div class="hint">Scrematura locale, deduplicazione e ordinamento cronologico prima di Gemini Flash</div>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-row">
+          <strong class="brand-title">Archivio Pro</strong>
+          <span id="appVersionBadge" class="version-pill">v0.1.0</span>
+        </div>
+        <div class="status-row">
+          <span id="connStatusPill" class="conn-pill">API: ...</span>
+          <span id="syncStatusDot" class="sync-dot" title="Stato Sync 2 PC">Sync</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Navigazione principale">
+        <div class="nav-group-label">Operatività</div>
+        <div class="nav-item" data-route="/ingresso">
+          <a href="/ingresso" class="nav-link" data-nav="/ingresso">
+            <span>📥 Ingresso &amp; Coda</span>
+            <span id="badgeQueue" class="nav-badge hidden">0</span>
+          </a>
+          <button type="button" class="nav-popout" data-popout="/ingresso" title="Apri Ingresso in nuova finestra">↗</button>
+        </div>
+        <div class="nav-item" data-route="/documenti">
+          <a href="/documenti" class="nav-link" data-nav="/documenti">
+            <span>📄 Archivio Documenti</span>
+            <span id="badgeDocs" class="nav-badge">0</span>
+          </a>
+          <button type="button" class="nav-popout" data-popout="/documenti" title="Apri Documenti in nuova finestra">↗</button>
+        </div>
+        <div class="nav-item" data-route="/riconciliazione">
+          <a href="/riconciliazione" class="nav-link" data-nav="/riconciliazione">
+            <span>⚖️ Riconciliazione</span>
+          </a>
+          <button type="button" class="nav-popout" data-popout="/riconciliazione" title="Apri Riconciliazione in nuova finestra">↗</button>
+        </div>
+
+        <div class="nav-group-label">Configurazione &amp; Regole</div>
+        <div class="nav-item" data-route="/fornitori">
+          <a href="/fornitori" class="nav-link" data-nav="/fornitori">
+            <span>🧩 Fornitori &amp; Template</span>
+          </a>
+          <button type="button" class="nav-popout" data-popout="/fornitori" title="Apri Fornitori in nuova finestra">↗</button>
+        </div>
+        <div class="nav-item" data-route="/regole">
+          <a href="/regole" class="nav-link" data-nav="/regole">
+            <span>🛡️ Regole Automazione</span>
+          </a>
+          <button type="button" class="nav-popout" data-popout="/regole" title="Apri Regole in nuova finestra">↗</button>
+        </div>
+        <div class="nav-item" data-route="/impostazioni">
+          <a href="/impostazioni" class="nav-link" data-nav="/impostazioni">
+            <span>⚙️ Impostazioni &amp; Sync</span>
+          </a>
+          <button type="button" class="nav-popout" data-popout="/impostazioni" title="Apri Impostazioni in nuova finestra">↗</button>
+        </div>
+
+        <div class="nav-group-label">Prossime Versioni</div>
+        <div class="nav-item nav-upcoming" title="Previsto in v0.3.0">
+          <span class="nav-link muted"><span>📦 Articoli &amp; Bobine</span><small>v0.3</small></span>
+        </div>
+        <div class="nav-item nav-upcoming" title="Previsto in v0.4.0">
+          <span class="nav-link muted"><span>🏗️ Cantieri / Commesse</span><small>v0.4</small></span>
+        </div>
+        <div class="nav-item nav-upcoming" title="Previsto in v0.4.0">
+          <span class="nav-link muted"><span>🏷️ Offerte &amp; Listini</span><small>v0.4</small></span>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button type="button" id="btnQuickExcel" class="sm" title="Esporta archivio Excel">📥 Excel</button>
+        <button type="button" id="btnThemeToggle" class="sm" title="Cambia tema Scuro / Chiaro">🌙</button>
+        <button type="button" id="btnShutdown" class="sm err" title="Arresta server locale">⏻</button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <div id="syncAlertBar" class="sync-alert hidden">
+        <span id="syncAlertText"></span>
+        <a href="/impostazioni" class="btn-inline" data-nav="/impostazioni">Apri Sync</a>
+      </div>
+
+      <div id="activityBanner" class="activity-banner hidden">
+        <div class="activity-top">
+          <div><strong id="bannerPhase">PRONTO</strong> — <span id="bannerMessage">In attesa</span></div>
+          <button type="button" id="btnCopyBanner" class="sm">📋 Copia</button>
+        </div>
+        <div class="progress-track"><div id="bannerBar" class="progress-bar"></div></div>
+      </div>
+
+      <div id="viewRoot" class="view-root"></div>
+    </main>
+  </div>
+
+  <div id="reportModal" class="modal-backdrop">
+    <div class="modal-window">
+      <div class="modal-header">
+        <h2 id="reportModalTitle">🔎 Report Analisi</h2>
+        <button type="button" class="sm" data-close-modal="reportModal">✕</button>
+      </div>
+      <div class="modal-body"><pre id="reportModalText" class="report-pre"></pre></div>
+      <div class="modal-footer">
+        <button type="button" id="btnCopyReport" class="sm">📋 Copia report</button>
+        <button type="button" class="primary sm" data-close-modal="reportModal">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="confirmModal" class="modal-backdrop">
+    <div class="modal-window modal-sm">
+      <div class="modal-header">
+        <h2 id="confirmModalTitle">Conferma</h2>
+        <button type="button" class="sm" id="confirmCloseBtn">✕</button>
+      </div>
+      <div class="modal-body" id="confirmModalMessage">Procedere con l'operazione?</div>
+      <div class="modal-footer">
+        <button type="button" id="confirmCancelBtn">Annulla</button>
+        <button type="button" id="confirmOkBtn" class="err">Conferma</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

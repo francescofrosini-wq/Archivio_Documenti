@@ -1,0 +1,399 @@
+"""Rotte API per documenti, PDF, estrazione pagine, rielaborazione PRO, riconciliazione ed export Excel."""
+
+import hashlib
+import io
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse, StreamingResponse
+from openpyxl import Workbook
+from pydantic import BaseModel, Field
+from pypdf import PdfReader, PdfWriter
+
+from backend.api.security import set_activity, verify_local_mutation
+from backend.config import SQUARING_TOLERANCE_EUR
+from backend.domain.accounting import compute_squaring, recalc_lines_and_total
+from backend.domain.reconciliation import reconcile_month
+from backend.domain.rules_engine import analyze_document_for_review
+from backend.domain.smart_merge import save_extracted_document
+from backend.domain.validators import compute_ddt_key, normalize_tipo_doc
+from backend.pipeline.gemini_client import (
+    analyze_document_gaps_with_gemini,
+    extract_pdf_with_gemini,
+    propose_template_from_pdf,
+)
+from backend.storage import database as db
+from backend.storage.file_archive import (
+    archive_document_file,
+    move_archived_file,
+    parse_doc_date,
+    resolve_archived_path,
+)
+from backend.version import APP_VERSION
+
+router = APIRouter(prefix="/api", tags=["documents"])
+
+
+class ExtractPagesPayload(BaseModel):
+    pages: List[int] = Field(default_factory=list)
+
+
+def _to_optional_float(val: Any) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        return float(str(val).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+
+
+@router.get("/documents")
+def api_documents_list(
+    q: str = Query(default=""),
+    anno: Optional[str] = Query(default=None),
+    mese: Optional[str] = Query(default=None),
+    tipo: str = Query(default=""),
+    fornitore: str = Query(default=""),
+    stato: str = Query(default=""),
+) -> Dict[str, Any]:
+    anno_int: Optional[int] = None
+    mese_int: Optional[int] = None
+    if anno is not None and str(anno).strip() != "":
+        try:
+            anno_int = int(str(anno).strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Parametro 'anno' non valido.") from exc
+    if mese is not None and str(mese).strip() != "":
+        try:
+            mese_int = int(str(mese).strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Parametro 'mese' non valido.") from exc
+
+    rows = db.list_documents(
+        anno=anno_int,
+        mese=mese_int,
+        tipo_documento=tipo.strip() or None,
+        fornitore=fornitore.strip() or None,
+        stato=stato.strip() or None,
+        q=q.strip() or None,
+    )
+    return {"ok": True, "documents": rows}
+
+
+@router.get("/documents/{doc_id}")
+def api_document_detail(doc_id: int) -> Dict[str, Any]:
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    return {"ok": True, "document": doc}
+
+
+@router.get("/documents/{doc_id}/pdf")
+def api_document_pdf(doc_id: int) -> FileResponse:
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    pdf_path = resolve_archived_path(doc.get("pdf_path"))
+    if not pdf_path:
+        raise HTTPException(status_code=404, detail="PDF archiviato non disponibile.")
+    return FileResponse(path=str(pdf_path), media_type="application/pdf", filename=pdf_path.name)
+
+
+@router.put("/documents/{doc_id}", dependencies=[Depends(verify_local_mutation)])
+def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Aggiorna documento e righe applicando Regole 1–4 (precedenza imponibile, bobine numeriche, no fallback DDT)."""
+    existing = db.get_document_detail(doc_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+
+    fornitore = str(payload.get("fornitore", existing.get("fornitore") or "")).strip()
+    dest_nome = str(payload.get("destinatario_nome", existing.get("destinatario_nome") or "")).strip()
+    dest_piva = str(payload.get("destinatario_piva", existing.get("destinatario_piva") or "")).strip()
+    tipo_doc = normalize_tipo_doc(
+        payload.get("tipo_documento", existing.get("tipo_documento")),
+        fallback=str(existing.get("tipo_documento") or "DA_REVISIONARE"),
+    )
+    numero_ddt = str(payload.get("numero_ddt", existing.get("numero_ddt") or "")).strip()
+    data_raw = str(payload.get("data_ddt", existing.get("data_ddt") or "")).strip()
+    anno, mese, data_norm = parse_doc_date(data_raw)
+
+    imponibile = _to_optional_float(payload["imponibile"]) if "imponibile" in payload else existing.get("imponibile")
+    totale_dich = (
+        _to_optional_float(payload["totale_dichiarato"])
+        if "totale_dichiarato" in payload
+        else existing.get("totale_dichiarato")
+    )
+    iva_imp = _to_optional_float(payload["iva_importo"]) if "iva_importo" in payload else existing.get("iva_importo")
+    tot_ivato = _to_optional_float(payload["totale_ivato"]) if "totale_ivato" in payload else existing.get("totale_ivato")
+    data_scad = payload.get("data_scadenza", existing.get("data_scadenza"))
+    rif_ddt = payload.get("riferimenti_ddt", existing.get("riferimenti_ddt"))
+
+    righe_input = (
+        payload.get("righe")
+        if "righe" in payload and isinstance(payload.get("righe"), list)
+        else existing.get("righe", [])
+    )
+    righe_calc, tot_calc = recalc_lines_and_total(righe_input)
+    tot_ref, squad = compute_squaring(imponibile, totale_dich, tot_calc)
+
+    stato_req = str(payload.get("stato", existing.get("stato") or "DA_REVISIONARE")).strip().upper()
+    motivo_rev = str(payload.get("motivo_revisione", existing.get("motivo_revisione") or "")).strip()
+
+    if stato_req == "OK":
+        if squad is not None and squad > SQUARING_TOLERANCE_EUR and tipo_doc not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
+            stato_final = "SQUADRATURA"
+            motivo_rev = f"Squadratura di {squad:.2f} € (calc={tot_calc:.2f}, rif={float(tot_ref or 0.0):.2f})."
+        else:
+            stato_final = "OK"
+            if "motivo_revisione" not in payload:
+                motivo_rev = ""
+    else:
+        stato_final = stato_req or "DA_REVISIONARE"
+
+    new_pdf_path = move_archived_file(
+        existing.get("pdf_path"),
+        fornitore=fornitore,
+        numero_doc=numero_ddt,
+        anno=anno,
+        mese=mese,
+        tipo_documento=tipo_doc,
+    )
+    new_ddt_key = compute_ddt_key(fornitore, numero_ddt, tipo_doc)
+
+    with db.get_conn() as conn:
+        conflict = conn.execute(
+            "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ?", (new_ddt_key, doc_id)
+        ).fetchone()
+        key_to_store = str(existing.get("ddt_key") or new_ddt_key) if conflict else new_ddt_key
+        conn.execute(
+            """
+            UPDATE documenti
+            SET ddt_key=?, fornitore=?, destinatario_nome=?, destinatario_piva=?, tipo_documento=?,
+                numero_ddt=?, data_ddt=?, anno=?, mese=?, pdf_path=?, totale_calcolato=?,
+                totale_dichiarato=?, imponibile=?, iva_importo=?, totale_ivato=?, data_scadenza=?,
+                riferimenti_ddt=?, squadratura=?, stato=?, motivo_revisione=?
+            WHERE id=?
+            """,
+            (
+                key_to_store, fornitore, dest_nome, dest_piva, tipo_doc,
+                numero_ddt, data_norm, anno, mese, new_pdf_path, tot_calc,
+                totale_dich, imponibile, iva_imp, tot_ivato, data_scad,
+                rif_ddt, squad, stato_final, motivo_rev, doc_id,
+            ),
+        )
+        if "righe" in payload and isinstance(payload.get("righe"), list):
+            conn.execute("DELETE FROM righe WHERE documento_id = ?", (doc_id,))
+            for r in righe_calc:
+                conn.execute(
+                    """
+                    INSERT INTO righe (
+                        documento_id, codice_articolo, codice_bobina, descrizione, unita_misura,
+                        quantita, moltiplicatore, prezzo_unitario, sconti, prezzo_netto,
+                        importo_calcolato, importo_dichiarato, aliquota_iva, note
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        doc_id, r["codice_articolo"], r.get("codice_bobina", ""), r["descrizione"], r["unita_misura"],
+                        r["quantita"], r["moltiplicatore"], r["prezzo_unitario"], r["sconti"], r["prezzo_netto"],
+                        r["importo_calcolato"], r["importo_dichiarato"], r["aliquota_iva"], r["note"],
+                    ),
+                )
+
+    updated = db.get_document_detail(doc_id)
+    db.add_log("INFO", "UPDATE_DOC", f"Aggiornato documento #{doc_id} (stato={stato_final}, tot={tot_calc:.2f}).", documento_id=doc_id)
+    return {"ok": True, "document": updated}
+
+
+@router.delete("/documents/{doc_id}", dependencies=[Depends(verify_local_mutation)])
+def api_document_delete(doc_id: int) -> Dict[str, Any]:
+    if not db.delete_document(doc_id):
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    db.add_log("WARN", "DELETE_DOC", f"Eliminato documento #{doc_id}", documento_id=doc_id)
+    return {"ok": True, "deleted_id": doc_id}
+
+
+@router.post("/documents/{doc_id}/extract-pdf-pages", dependencies=[Depends(verify_local_mutation)])
+def api_document_extract_pdf_pages(doc_id: int, payload: ExtractPagesPayload) -> Dict[str, Any]:
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    src_pdf = resolve_archived_path(doc.get("pdf_path"))
+    if not src_pdf:
+        raise HTTPException(status_code=404, detail="PDF archiviato non disponibile.")
+
+    reader = PdfReader(str(src_pdf))
+    total_pages = len(reader.pages)
+    valid_pages: List[int] = []
+    seen = set()
+    for p in payload.pages or []:
+        try:
+            pi = int(p)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= pi <= total_pages and pi not in seen:
+            seen.add(pi)
+            valid_pages.append(pi)
+    if not valid_pages:
+        raise HTTPException(status_code=400, detail=f"Nessuna pagina valida richiesta (totale pagine PDF: {total_pages}).")
+
+    writer = PdfWriter()
+    for p_num in valid_pages:
+        writer.add_page(reader.pages[p_num - 1])
+
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp_f:
+        tmp_path = Path(tmp_f.name)
+        writer.write(tmp_f)
+
+    try:
+        page_tag = "_".join(str(x) for x in valid_pages)
+        num_label = f"{doc.get('numero_ddt') or doc_id}_P{page_tag}"
+        anno = int(doc.get("anno") or parse_doc_date(doc.get("data_ddt"))[0])
+        mese = int(doc.get("mese") or parse_doc_date(doc.get("data_ddt"))[1])
+        archived = archive_document_file(
+            tmp_path,
+            fornitore=str(doc.get("fornitore") or "FORNITORE"),
+            numero_doc=num_label,
+            anno=anno,
+            mese=mese,
+            tipo_documento=str(doc.get("tipo_documento") or "DA_REVISIONARE"),
+        )
+        new_sha = hashlib.sha256(archived.read_bytes()).hexdigest()
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE documenti SET pdf_path = ?, pdf_sha256 = ? WHERE id = ?",
+                (str(archived), new_sha, doc_id),
+            )
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    db.add_log("INFO", "PDF_EXTRACT", f"Doc #{doc_id}: estratte pagine {valid_pages} -> {archived.name}", documento_id=doc_id)
+    return {
+        "ok": True,
+        "doc_id": doc_id,
+        "pages": valid_pages,
+        "pdf_path": str(archived),
+        "document": db.get_document_detail(doc_id),
+    }
+
+
+@router.post("/documents/{doc_id}/reprocess-pro", dependencies=[Depends(verify_local_mutation)])
+def api_document_reprocess_pro(doc_id: int) -> Dict[str, Any]:
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    src_pdf = resolve_archived_path(doc.get("pdf_path"))
+    if not src_pdf:
+        raise HTTPException(status_code=404, detail="PDF archiviato non disponibile per rielaborazione PRO.")
+
+    set_activity(True, "AI_PRO", f"Rielaborazione PRO documento #{doc_id}...", 35)
+    try:
+        pdf_bytes = src_pdf.read_bytes()
+        extracted, model_name, elapsed = extract_pdf_with_gemini(pdf_bytes, force_pro=True)
+        if not extracted.documenti:
+            raise RuntimeError("Nessun documento restituito dal modello PRO.")
+        first = extracted.documenti[0]
+        new_id, stato, _merged = save_extracted_document(
+            fornitore=first.fornitore,
+            destinatario_nome=first.destinatario_nome,
+            destinatario_piva=first.destinatario_piva,
+            tipo_documento=first.tipo_documento,
+            numero_ddt=first.numero_documento,
+            data_ddt=first.data_documento,
+            pdf_path=str(src_pdf),
+            pdf_sha256=str(doc.get("pdf_sha256") or hashlib.sha256(pdf_bytes).hexdigest()),
+            totale_dichiarato=first.totale_documento_dichiarato,
+            imponibile=first.imponibile,
+            iva_importo=first.iva_importo,
+            totale_ivato=first.totale_ivato,
+            data_scadenza=first.data_scadenza,
+            riferimenti_ddt=first.riferimenti_ddt,
+            ddt_cieco=first.ddt_cieco,
+            modello_ai=model_name,
+            righe_in=[r.model_dump() for r in first.righe],
+            replace_existing=True,
+            target_doc_id=doc_id,
+        )
+        set_activity(False, "COMPLETATO", f"Doc #{new_id} rielaborato con {model_name} in {elapsed}s (stato: {stato})", 100)
+        return {"ok": True, "document": db.get_document_detail(new_id), "model": model_name, "elapsed": elapsed}
+    except Exception as exc:
+        set_activity(False, "ERRORE", f"Errore PRO #{doc_id}: {exc}", 0)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/documents/{doc_id}/analyze-gaps", dependencies=[Depends(verify_local_mutation)])
+def api_document_analyze_gaps(doc_id: int) -> Dict[str, Any]:
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    try:
+        report, model_used = analyze_document_gaps_with_gemini(doc)
+        return {"ok": True, "model": model_used, "report": report}
+    except Exception as exc:
+        local_txt = " ".join(str(r.get("descrizione") or "") for r in (doc.get("righe") or []))
+        fallback = analyze_document_for_review(
+            text=local_txt,
+            fornitore=str(doc.get("fornitore") or ""),
+            current_tipo=str(doc.get("tipo_documento") or "DA_REVISIONARE"),
+        )
+        fallback["avviso_ai"] = str(exc)
+        return {"ok": True, "model": "LOCALE", "report": fallback}
+
+
+@router.post("/documents/{doc_id}/propose-template", dependencies=[Depends(verify_local_mutation)])
+def api_document_propose_template(doc_id: int) -> Dict[str, Any]:
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    src_pdf = resolve_archived_path(doc.get("pdf_path"))
+    if not src_pdf:
+        raise HTTPException(status_code=404, detail="PDF archiviato non disponibile.")
+    try:
+        proposal, model_used = propose_template_from_pdf(
+            src_pdf.read_bytes(),
+            fornitore_hint=str(doc.get("fornitore") or ""),
+            tipo_hint=str(doc.get("tipo_documento") or "DA_REVISIONARE"),
+        )
+        return {"ok": True, "model": model_used, "proposal": proposal}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/reconcile")
+def api_reconcile(
+    anno: Optional[int] = Query(default=None),
+    mese: Optional[int] = Query(default=None),
+) -> Dict[str, Any]:
+    return {"ok": True, "report": reconcile_month(anno=anno, mese=mese)}
+
+
+@router.get("/export/excel")
+def api_export_excel() -> StreamingResponse:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Documenti"
+    ws.append(
+        [
+            "ID", "Tipo", "Fornitore", "Numero", "Data", "Destinatario", "P.IVA",
+            "Tot. Calcolato", "Imponibile", "IVA", "Tot. Dichiarato", "Squadratura", "Stato", "Modello AI",
+        ]
+    )
+    for d in db.list_documents():
+        ws.append(
+            [
+                d.get("id"), d.get("tipo_documento"), d.get("fornitore"), d.get("numero_ddt"),
+                d.get("data_ddt"), d.get("destinatario_nome"), d.get("destinatario_piva"),
+                d.get("totale_calcolato"), d.get("imponibile"), d.get("iva_importo"),
+                d.get("totale_dichiarato"), d.get("squadratura"), d.get("stato"), d.get("modello_ai"),
+            ]
+        )
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    filename = f"archivio_documenti_v{APP_VERSION.replace('.', '_')}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
