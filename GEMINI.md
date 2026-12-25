@@ -1,0 +1,47 @@
+# Contratto, Architettura e Regole Operative — Archivio Documenti Pro (Nuova Serie v0.x → v1.0)
+
+## 1. Obiettivo, Ambiente e Distribuzione
+Archivio Documenti Pro è un'applicazione locale (`127.0.0.1:8765`) basata su FastAPI, SQLite (WAL) e interfaccia web modulare (HTML/CSS/JS nativo, zero dipendenze Node.js) progettata per funzionare su **2 PC non collegati alla stessa rete**, mantenuti allineati tramite una **cartella Sync condivisa** (es. Dropbox, OneDrive o Google Drive).
+
+- **Installazione e aggiornamento:** il software viene distribuito tramite **un unico file di installazione Windows** (che installa o aggiorna l'applicazione senza mai toccare i dati aziendali locali o la cartella Sync).
+- **Perimetro funzionale del programma finito:**
+  - Ingresso multi-canale: upload multiplo PDF/scansioni, FatturaPA XML/P7M, cartella osservata (*watch folder*), Email/PEC.
+  - Archiviazione, verifica contabile e riconciliazione (DDT, Fatture, Note di Credito, Bolle di Reso, Conti Visione, Offerte, Preventivi, Listini).
+  - Anagrafica articoli, storico prezzi fornitori, tracciabilità bobine, gestione cantieri/commesse, esportazioni avanzate (Excel, CSV, PDF riepilogativi).
+
+## 2. Regole di Dominio, Estrazione e Calcolo (INVIOLABILI)
+Ogni regola seguente deve essere applicata **in codice deterministico** e coperta da **test automatici locali** (mai affidata solo al prompt AI):
+1. **Prezzo/moltiplicatore e sconti:** i divisori (`/10`, `/100`, `/1000`, `/10000`) vanno esclusivamente in `moltiplicatore` come inverso (`0.1`, `0.01`, `0.001`, `0.0001`). Il campo `sconti` vale `'0'` se vuoto/trattino oppure se coincide con un'aliquota IVA o un divisore `Prezzo/molt` privo di evidenza di sconto reale.
+2. **Codice bobina:** solo numerico e univoco per riga articolo; ignorare e scartare codici imballo/collo/scatola con formato 2 lettere + numeri (es. `AB12345`).
+3. **Tolleranza squadratura:** `0.05 EUR` tra totale righe calcolato e importo di riferimento, con precedenza rigorosa di `imponibile` su `totale_dichiarato`.
+4. **Classificazione tipo documento:** nessun fallback automatico su `DDT` in assenza di chiari riferimenti di trasporto; in caso di dubbio classificare sempre come `DA_REVISIONARE`.
+5. **Scrematura e ordinamento locale prima di Gemini Flash:** prima di qualsiasi invio a Gemini Flash via API eseguire sempre in locale:
+   - controllo di integrità del file (non corrotto, non cifrato, non vuoto, entro limiti);
+   - lettura locale a costo zero per file strutturati (FatturaPA XML/P7M);
+   - deduplicazione hash SHA-256 (contro DB, intra-lotto e su sottogruppi/pagine);
+   - filtro di pertinenza locale (senza scartare le scansioni prive di testo estraibile);
+   - estrazione data preliminare e ordinamento cronologico dal più vecchio al più recente.
+
+## 3. Architettura Modulare, Nomi, Versionamento e Sync 2 PC
+6. **Struttura a reparti e nomi pertinenti:** il codice è organizzato in cartelle chiare (`backend/`, `frontend/`, `tests/`, `installer/`, `docs/`). Ogni file ha un nome pertinente alla propria funzione, **senza numero di versione nel nome file**, e resta piccolo e focalizzato (obiettivo: sotto ~350–400 righe per file).
+7. **Versionamento progressivo da zero (`v0.1.0` → `v1.0.0`):**
+   - La versione ufficiale vive in un unico punto (`backend/version.py`), letta automaticamente da server, UI, Sync e installer.
+   - Ogni rilascio aggiorna `CHANGELOG.md` (in italiano chiaro) e viene salvato con un tag Git dedicato (`v0.1.0`, `v0.2.0`, ...).
+8. **Separazione Codice vs Dati aziendali:** il codice risiede nella cartella applicativa; il database SQLite locale, i PDF/XML archiviati, i backup e le credenziali cifrate vivono sempre fuori dalla cartella codice (`%LOCALAPPDATA%\ArchivioDocumentiPro`).
+9. **Sync sicuro tra 2 PC su reti diverse:**
+   - Ogni PC lavora sempre sul proprio database locale SQLite (WAL), mai direttamente dentro Dropbox/OneDrive.
+   - La cartella Sync scambia snapshot verificati, PDF/XML, regole, template e un `sync_manifest.json` con versione app, versione schema DB, dispositivo e timestamp per prevenire conflitti o disallineamenti tra PC.
+   - Le chiavi API Gemini e le credenziali Email/PEC sono cifrate localmente con Windows DPAPI e **mai** esportate nella cartella Sync.
+10. **Migrazioni database sicure:** ogni evoluzione dello schema SQLite usa migrazioni numerate, idempotenti e precedute da backup automatico.
+11. **UI/UX chiara, leggibile e multi-finestra:**
+    - Navigazione a sidebar persistente con indirizzi URL dedicati per ogni sezione e singolo elemento (es. `/documenti/42`, `/cantieri/7`), con apertura immediata in nuova scheda/finestra (link reali + pulsante `↗`).
+    - Filtri e stato vista indipendenti per ciascuna finestra aperta, ma sincronizzazione automatica in tempo reale tra finestre dello stesso PC (`BroadcastChannel`) su salvataggi, coda AI e tema Dark/Chiaro.
+    - Banner ad alta evidenza (`⛔` per `DA_REVISIONARE`, `⚠️` per altri avvisi) con contrasto verificato sui temi Dark e Chiaro.
+
+## 4. Governance, Comunicazione e Sicurezza di Sviluppo
+- **Profilo Non-Programmatore:** rispondi sempre in italiano chiaro, dettagliato e strutturato, spiegando il *perché* di ogni scelta tecnica con esempi pratici e senza dare nulla per scontato.
+- **Modalità sola-diagnosi e Gate `AUTORIZZO`:** nessuna modifica su disco o scrittura di file senza un messaggio utente contenente `AUTORIZZO` seguito dai `filepath` o dagli `ID` di coda approvati. Durante analisi, diagnosi e progettazione è vietato modificare file applicativi.
+- **Checkpoint Git prima di blocchi di lavoro:** prima di avviare una nuova fase o ristrutturazione, salvare un commit Git pulito come punto di ripristino sicuro.
+- **Registro di coda a stati (`CODA_LAVORI.md`):** ogni intervento pianificato è tracciato con `ID`, `Versione`, `File/Modulo`, `Descrizione`, `Dipendenze` e `Stato` (`IN_CODA` | `APPROVATO` | `FATTO` | `RIFIUTATO`).
+- **Rete di sicurezza automatica (Test obbligatori):** nessun task applicativo può passare a `FATTO` senza aver eseguito e superato i test automatici locali (veloci e gratuiti, senza chiamate API reali).
+- **Integrità dei file su disco e chiarezza in chat:** nei file salvati su disco sono severamente vietati segnaposto o omissioni (es. `# ... resto del codice`). In chat si presenta un riepilogo chiaro in italiano di cosa è cambiato, dove e perché (lasciando a Git il diff completo), mostrando codice solo quando utile o richiesto.
