@@ -1,0 +1,243 @@
+"""Salvataggio non distruttivo documenti (Smart Merge) con applicazione rigorosa delle Regole 1–4."""
+
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.config import SQUARING_TOLERANCE_EUR
+from backend.domain.accounting import compute_squaring, recalc_lines_and_total
+from backend.domain.rules_engine import list_rules
+from backend.domain.validators import (
+    check_recipient_matches_company,
+    compute_ddt_key,
+    enforce_no_blind_ddt_classification,
+    norm_vendor_key,
+)
+from backend.storage.database import add_log, get_company_profile, get_conn
+from backend.storage.file_archive import merge_pdf_files, parse_doc_date
+
+
+def _row_dedup_key(row: Dict[str, Any]) -> Tuple[str, str, str, float, float]:
+    return (
+        str(row.get("codice_articolo") or "").strip().upper(),
+        str(row.get("codice_bobina") or "").strip().upper(),
+        str(row.get("descrizione") or "").strip().upper()[:60],
+        round(float(row.get("quantita") or 0.0), 3),
+        round(float(row.get("importo_calcolato") or 0.0), 2),
+    )
+
+
+def save_extracted_document(
+    *,
+    fornitore: str,
+    destinatario_nome: str,
+    destinatario_piva: str,
+    tipo_documento: str,
+    numero_ddt: str,
+    data_ddt: str,
+    pdf_path: str,
+    pdf_sha256: str,
+    totale_dichiarato: Optional[float],
+    imponibile: Optional[float],
+    iva_importo: Optional[float],
+    totale_ivato: Optional[float],
+    data_scadenza: Optional[str],
+    riferimenti_ddt: Optional[str],
+    ddt_cieco: bool,
+    modello_ai: str,
+    righe_in: List[Dict[str, Any]],
+    motivo_extra: str = "",
+    extracted_text: str = "",
+    source_type: str = "PDF",
+    source_channel: str = "UPLOAD",
+    replace_existing: bool = False,
+    target_doc_id: Optional[int] = None,
+) -> Tuple[int, str, bool]:
+    """Salva o unisce (Smart Merge) un documento applicando le regole contabili e di classificazione."""
+    anno, mese, data_norm = parse_doc_date(data_ddt)
+    tipo_norm, ddt_guard_reason = enforce_no_blind_ddt_classification(tipo_documento, extracted_text=extracted_text)
+    righe_norm, tot_calc = recalc_lines_and_total(righe_in)
+    ddt_key = compute_ddt_key(fornitore, numero_ddt, tipo_norm)
+
+    merged = False
+    righe_to_insert = righe_norm
+    final_pdf_path = pdf_path
+
+    with get_conn() as conn:
+        existing = None
+        if replace_existing and target_doc_id is not None:
+            existing = conn.execute(
+                "SELECT id, stato, pdf_path FROM documenti WHERE id = ?", (int(target_doc_id),)
+            ).fetchone()
+            if existing:
+                conflict = conn.execute(
+                    "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ?",
+                    (ddt_key, int(existing["id"])),
+                ).fetchone()
+                if conflict:
+                    add_log(
+                        "WARN",
+                        "AI_PRO",
+                        f"Doc #{existing['id']}: ddt_key {ddt_key[:12]} già su #{conflict['id']}, aggiorno #{existing['id']}.",
+                        documento_id=int(existing["id"]),
+                    )
+        if existing is None:
+            existing = conn.execute(
+                "SELECT id, stato, pdf_path FROM documenti WHERE ddt_key = ?", (ddt_key,)
+            ).fetchone()
+
+        if existing and replace_existing:
+            doc_id = int(existing["id"])
+            merged = False
+            final_pdf_path = existing["pdf_path"] or pdf_path
+            righe_to_insert = righe_norm
+            add_log(
+                "INFO",
+                "AI_PRO",
+                f"Doc #{doc_id} ({ddt_key[:12]}): sostituzione integrale righe ({len(righe_to_insert)}) senza Smart Merge.",
+                documento_id=doc_id,
+            )
+        elif existing:
+            doc_id = int(existing["id"])
+            merged = True
+            final_pdf_path = merge_pdf_files(existing["pdf_path"], pdf_path, doc_id)
+            prev_rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT codice_articolo, codice_bobina, descrizione, unita_misura, quantita, moltiplicatore, "
+                    "prezzo_unitario, sconti, prezzo_netto, importo_calcolato, importo_dichiarato, "
+                    "aliquota_iva, note FROM righe WHERE documento_id = ? ORDER BY id ASC",
+                    (doc_id,),
+                ).fetchall()
+            ]
+            seen_keys = {_row_dedup_key(r) for r in prev_rows}
+            combined_rows = list(prev_rows)
+            added_rows = 0
+            skipped_rows = 0
+            for nr in righe_norm:
+                rk = _row_dedup_key(nr)
+                if rk not in seen_keys:
+                    seen_keys.add(rk)
+                    combined_rows.append(nr)
+                    added_rows += 1
+                else:
+                    skipped_rows += 1
+            if skipped_rows > 0 or added_rows > 0:
+                add_log(
+                    "INFO",
+                    "SMART_MERGE",
+                    f"Doc #{doc_id} ({ddt_key[:12]}): aggiunte={added_rows}, duplicate={skipped_rows}, tot={len(combined_rows)}.",
+                    documento_id=doc_id,
+                )
+            righe_to_insert = combined_rows
+            tot_calc = round(sum(float(r.get("importo_calcolato") or 0.0) for r in righe_to_insert), 2)
+
+        tot_confronto, squad = compute_squaring(imponibile, totale_dichiarato, tot_calc)
+        active_rules = list_rules(only_active=True)
+        prof = get_company_profile()
+        ok_comp, comp_reason = check_recipient_matches_company(
+            destinatario_nome, destinatario_piva, profile=prof, active_rules=active_rules
+        )
+
+        motivi: List[str] = []
+        if ddt_guard_reason:
+            motivi.append(ddt_guard_reason)
+        if comp_reason:
+            motivi.append(comp_reason)
+        if motivo_extra:
+            motivi.append(motivo_extra)
+
+        comp_key = norm_vendor_key(prof.get("nome") or "")
+        forn_key = norm_vendor_key(fornitore or "")
+        is_self_emitted = bool(comp_key and forn_key and (comp_key in forn_key or forn_key in comp_key))
+        if is_self_emitted and tipo_norm not in ("BOLLA_RESO",):
+            motivi.append("Documento emesso dalla propria azienda (possibile preventivo/offerta in uscita).")
+
+        if tipo_norm == "DA_REVISIONARE":
+            stato = "DA_REVISIONARE"
+            if not motivi:
+                motivi.append("Tipo documento non classificato con certezza: richiesta revisione manuale.")
+        elif not ok_comp or (is_self_emitted and tipo_norm not in ("BOLLA_RESO",)):
+            stato = "DA_REVISIONARE"
+        elif tipo_norm == "CONTO_VISIONE":
+            stato = "DA_REVISIONARE"
+            motivi.append("Documento in CONTO VISIONE: etichettato automaticamente DA_REVISIONARE.")
+        elif ddt_cieco:
+            stato = "DDT CIECO"
+        elif squad is not None and squad > SQUARING_TOLERANCE_EUR and tipo_norm not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
+            stato = "SQUADRATURA"
+            nota_iva = ""
+            if tot_calc > 0 and tot_confronto is not None and abs((tot_calc * 1.22) - float(tot_confronto)) <= 0.10:
+                nota_iva = " — Probabile totale ivato al 22% letto come imponibile."
+            motivi.append(
+                f"Squadratura di {squad:.2f} € (calc={tot_calc:.2f}, rif={float(tot_confronto):.2f}){nota_iva}."
+            )
+        else:
+            stato = "OK"
+
+        motivo_revisione = " | ".join(m for m in motivi if m)
+
+        if existing:
+            key_to_store = ddt_key
+            if replace_existing:
+                conflict = conn.execute(
+                    "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ?", (ddt_key, doc_id)
+                ).fetchone()
+                if conflict:
+                    cur_key_row = conn.execute("SELECT ddt_key FROM documenti WHERE id = ?", (doc_id,)).fetchone()
+                    key_to_store = str(cur_key_row["ddt_key"] or ddt_key) if cur_key_row else ddt_key
+            conn.execute(
+                """
+                UPDATE documenti
+                SET ddt_key=?, fornitore=?, numero_ddt=?, data_ddt=?, anno=?, mese=?, tipo_documento=?,
+                    pdf_sha256=?, destinatario_nome=?, destinatario_piva=?, pdf_path=?,
+                    totale_calcolato=?, totale_dichiarato=?, imponibile=?, iva_importo=?, totale_ivato=?,
+                    data_scadenza=?, riferimenti_ddt=?, squadratura=?, stato=?, motivo_revisione=?,
+                    ddt_cieco=?, modello_ai=?, source_type=?, source_channel=?
+                WHERE id=?
+                """,
+                (
+                    key_to_store, fornitore, numero_ddt, data_norm, anno, mese, tipo_norm,
+                    pdf_sha256, destinatario_nome, destinatario_piva, final_pdf_path,
+                    tot_calc, totale_dichiarato, imponibile, iva_importo, totale_ivato,
+                    data_scadenza, riferimenti_ddt, squad, stato, motivo_revisione,
+                    1 if ddt_cieco else 0, modello_ai, source_type, source_channel, doc_id,
+                ),
+            )
+            conn.execute("DELETE FROM righe WHERE documento_id = ?", (doc_id,))
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO documenti (
+                    ddt_key, pdf_sha256, fornitore, destinatario_nome, destinatario_piva,
+                    tipo_documento, numero_ddt, data_ddt, anno, mese, pdf_path,
+                    totale_calcolato, totale_dichiarato, imponibile, iva_importo, totale_ivato,
+                    data_scadenza, riferimenti_ddt, squadratura, stato, motivo_revisione,
+                    ddt_cieco, modello_ai, source_type, source_channel
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ddt_key, pdf_sha256, fornitore, destinatario_nome, destinatario_piva,
+                    tipo_norm, numero_ddt, data_norm, anno, mese, final_pdf_path,
+                    tot_calc, totale_dichiarato, imponibile, iva_importo, totale_ivato,
+                    data_scadenza, riferimenti_ddt, squad, stato, motivo_revisione,
+                    1 if ddt_cieco else 0, modello_ai, source_type, source_channel,
+                ),
+            )
+            doc_id = int(cur.lastrowid)
+
+        for r in righe_to_insert:
+            conn.execute(
+                """
+                INSERT INTO righe (
+                    documento_id, codice_articolo, codice_bobina, descrizione, unita_misura,
+                    quantita, moltiplicatore, prezzo_unitario, sconti, prezzo_netto,
+                    importo_calcolato, importo_dichiarato, aliquota_iva, note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    doc_id, r["codice_articolo"], r.get("codice_bobina", ""), r["descrizione"], r["unita_misura"],
+                    r["quantita"], r["moltiplicatore"], r["prezzo_unitario"], r["sconti"], r["prezzo_netto"],
+                    r["importo_calcolato"], r["importo_dichiarato"], r["aliquota_iva"], r["note"],
+                ),
+            )
+
+    return doc_id, stato, merged
