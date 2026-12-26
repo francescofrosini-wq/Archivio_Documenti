@@ -89,6 +89,9 @@ Apri **Google Antigravity** e spunta questi 5 passaggi:
 ### Passo 6 — Verifiche di Sicurezza (da fare una volta sola e ricontrollare 1 volta l'anno)
 - [ ] Su GitHub, verificare che il repository `Archivio_Documenti` mostri l'etichetta **Private** (mai Public!).
 - [ ] Su GitHub → *Settings → Branches*, verificare che **`main`** sia il branch predefinito.
+- [ ] **Autenticazione a 2 fattori (2FA)** attiva (con app Authenticator) su **GitHub**, **Google**, **Dropbox Business** e **RoboForm**, con codici di recupero salvati in RoboForm.
+- [ ] **Cifratura disco BitLocker** attiva su entrambi i PC Windows (protezione in caso di furto/smarrimento PC).
+- [ ] **Tetto di spesa / avviso budget mensile** impostato su Google Cloud / AI Studio per la API Key Gemini (es. avviso a 10 € / limite a 25 €).
 - [ ] Su **Dropbox Business**, verificare la cronologia versioni attiva (**180 giorni**) e sapere dov'è **Dropbox Rewind** (menu `...` sulla cartella nel sito Dropbox → *Riavvolgi questa cartella* in caso di ransomware o cancellazione accidentale).
 
 ---

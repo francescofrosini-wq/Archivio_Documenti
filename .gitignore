@@ -1,8 +1,39 @@
+# Python & strumenti locali
 __pycache__/
 *.pyc
+*.pyo
+.venv/
+.ruff_cache/
+.pytest_cache/
+
+# Dati aziendali, database e archivi locali (MAI su GitHub!)
 backups/
+*.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+*.pdf
+*.xml
+*.p7m
 *.zip
+*.bundle
+*.log
+
+# Segreti, chiavi, certificati e configurazioni locali (MAI su GitHub!)
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+*.crt
+secrets.json
+secrets.txt
+secrets.yml
+secrets.yaml
+*.secret
+credenziali.*
+
+# Pacchetti generati dall'installer
 dist/
-.venv/

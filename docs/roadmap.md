@@ -77,6 +77,9 @@ Ogni versione intermedia (`v0.1.0`, `v0.2.0`, ...) è un **rilascio completo, te
   - **Compressione ZIP** dello snapshot DB in Sync e backup locali (riduce peso e tempo upload del 70–80%).
   - **Paginazione lato server** (50–100 documenti/pagina) + indici mirati su `fornitore`, `numero_ddt`, `data_ddt`, `codice_articolo`.
   - Mantenere `backend/storage/` disaccoppiato dalla logica di dominio per consentire una futura **Edizione Server Multi-Utente (PostgreSQL)** per aziende con 3+ operatori simultanei.
+- **Blindatura Sicurezza Applicativa (prima di `v1.0.0`):**
+  - Rendere obbligatorio `X-Local-Token` su tutte le mutazioni in `backend/api/security.py` + validazione rigorosa header `Host` (`127.0.0.1` / `localhost`) contro attacchi *CSRF* e *DNS rebinding*.
+  - Firma digitale Windows (*Code Signing OV/EV* o *Microsoft Artifact Signing*) sull'installer finale `.exe`.
 
 ### `v1.0.0` — Rilascio Stabile di Produzione
 - Collaudo completo end-to-end sui 2 PC con cartella Sync condivisa.

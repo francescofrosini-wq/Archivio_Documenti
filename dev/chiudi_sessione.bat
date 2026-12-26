@@ -54,6 +54,13 @@ if exist "%VENV_AUDIT%" (
     )
 )
 
+REM Controllo anti-fuga segreti / file sensibili prima del push su GitHub
+if exist "%CD%\dev\check_ambiente.py" (
+    echo.
+    echo [INFO] Controllo anti-segreti nella cartella codice ...
+    "%VENV_PY%" "%CD%\dev\check_ambiente.py" --controllo-segreti
+)
+
 REM Salva fotografia versioni ambiente e lockfile aggiornato solo se i test sono verdi
 if "%TESTS_OK%"=="1" (
     if exist "%CD%\dev\check_ambiente.py" (

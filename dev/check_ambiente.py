@@ -10,10 +10,15 @@ Uso:
       Mostra una tabella chiara e, con --interattivo, propone l'aggiornamento via winget
       per i soli programmi Windows rimasti indietro.
 
-Codici di uscita (--verifica):
-  0  -> Ambiente allineato (o solo differenze non bloccanti)
+  python dev/check_ambiente.py --controllo-segreti
+      Verifica che nella cartella codice non siano presenti segreti in chiaro
+      (chiavi API Google/GitHub, chiavi private) o file sensibili (.env, .db, .pdf).
+
+Codici di uscita (--verifica / --controllo-segreti):
+  0  -> Tutto pulito / allineato
   10 -> Almeno un software Windows da aggiornare (utente ha scelto N o non interattivo)
   20 -> Python e' stato aggiornato: necessario riaprire la finestra e ricreare .venv
+  30 -> Rilevato potenziale segreto o file sensibile nella cartella codice!
 """
 
 from __future__ import annotations
@@ -402,17 +407,66 @@ def cmd_verify(interactive: bool) -> int:
     return 0
 
 
+SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
+    ("Chiave API Google (AIza...)", re.compile(r"AIza[0-9A-Za-z\-_]{35}")),
+    ("Token GitHub (ghp_/github_pat_)", re.compile(r"\b(?:ghp_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{30,})\b")),
+    ("Chiave privata PEM", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+]
+FORBIDDEN_EXTENSIONS = {".db", ".sqlite", ".sqlite3", ".pfx", ".p12", ".key", ".pem", ".pdf", ".p7m", ".bundle"}
+SCAN_SKIP_DIRS = {".git", ".venv", "__pycache__", ".ruff_cache", "dist", "backups"}
+TEXT_SCAN_EXTS = {".py", ".js", ".html", ".css", ".md", ".txt", ".json", ".toml", ".bat", ".ps1", ".yml", ".yaml", ".env"}
+
+
+def cmd_scan_secrets() -> int:
+    """Controllo rapido anti-fuga segreti/dati aziendali prima del commit su GitHub."""
+    findings: List[str] = []
+    for root, dirs, files in os.walk(PROJECT_ROOT):
+        dirs[:] = [d for d in dirs if d not in SCAN_SKIP_DIRS]
+        root_path = Path(root)
+        for fname in files:
+            fpath = root_path / fname
+            rel = fpath.relative_to(PROJECT_ROOT).as_posix()
+            low = fname.lower()
+            ext = fpath.suffix.lower()
+
+            if low == ".env" or low.startswith(".env.") or ext in FORBIDDEN_EXTENSIONS:
+                findings.append(f"[FILE SENSIBILE] {rel}")
+                continue
+
+            if ext in TEXT_SCAN_EXTS and fpath.stat().st_size <= 2 * 1024 * 1024:
+                try:
+                    content = fpath.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                for label, pattern in SECRET_PATTERNS:
+                    if pattern.search(content):
+                        findings.append(f"[SEGRETO: {label}] {rel}")
+
+    if findings:
+        print("\n[ALLERTA SICUREZZA] Trovati potenziali segreti o file aziendali nella cartella codice!")
+        for item in findings:
+            print(f"   - {item}")
+        print("   NON fare commit/push prima di averli rimossi o spostati fuori da C:\\Sviluppo!")
+        return 30
+
+    print("[OK] Controllo anti-segreti: nessun segreto o file aziendale sensibile rilevato.")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Controllo e sincronizzazione versioni ambiente Casa <-> Ufficio.")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--snapshot", action="store_true", help="Salva fotografia versioni in dev/ambiente_versioni.json")
     group.add_argument("--verifica", action="store_true", help="Confronta questo PC con dev/ambiente_versioni.json")
+    group.add_argument("--controllo-segreti", action="store_true", help="Scansiona la cartella codice contro fuga segreti")
     parser.add_argument("--aggiorna-lock", action="store_true", help="Con --snapshot rigenera requirements.lock.txt")
     parser.add_argument("--interattivo", action="store_true", help="Con --verifica propone upgrade S/N via winget")
     args = parser.parse_args()
 
     if args.snapshot:
         return cmd_snapshot(update_lock=args.aggiorna_lock)
+    if args.controllo_segreti:
+        return cmd_scan_secrets()
     return cmd_verify(interactive=args.interattivo)
 
 
