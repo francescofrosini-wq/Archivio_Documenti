@@ -33,10 +33,10 @@ $SoftwareList = @(
     @{ Name = "Dropbox (Sync Business)";         Id = "Dropbox.Dropbox" },
     @{ Name = "Python 3.14";                     Id = "Python.Python.3.14" },
     @{ Name = "Git per Windows";                 Id = "Git.Git" },
-    @{ Name = "Google Chrome";                   Id = "Google.Chrome" }
+    @{ Name = "Google Chrome";                   Id = "Google.Chrome" },
+    @{ Name = "Inno Setup (installer .exe)";     Id = "JRSoftware.InnoSetup" }
 
     # --- SPAZIO PER AMPLIARE LA LISTA IN FUTURO (togli il '#' iniziale per attivare) ---
-    # @{ Name = "Inno Setup (installer .exe)";   Id = "JRSoftware.InnoSetup" },
     # @{ Name = "7-Zip";                         Id = "7zip.7zip" },
     # @{ Name = "Notepad++";                     Id = "Notepad++.Notepad++" },
     # @{ Name = "Visual Studio Code";            Id = "Microsoft.VisualStudioCode" }
