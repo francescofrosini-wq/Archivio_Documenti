@@ -60,17 +60,22 @@ set "VENV_PY=%CD%\.venv\Scripts\python.exe"
 set "VENV_RUFF=%CD%\.venv\Scripts\ruff.exe"
 set "VENV_LIC=%CD%\.venv\Scripts\pip-licenses.exe"
 
-REM 5. Aggiorna pip e installa dipendenze app + strumenti dev
+REM 5. Aggiorna pip e installa dipendenze app (da lockfile esatto se presente) + strumenti dev
 echo.
 echo [INFO] Aggiornamento pip e installazione dipendenze applicative + dev ...
 "%VENV_PY%" -m pip install --upgrade pip --quiet
-"%VENV_PY%" -m pip install -r "%CD%\requirements.txt" --quiet
-if %errorlevel% neq 0 (
-    echo [ERRORE] Installazione di requirements.txt fallita.
+if exist "%CD%\requirements.lock.txt" (
+    echo [INFO] Uso requirements.lock.txt per ambiente identico al 100%% ...
+    "%VENV_PY%" -m pip install -r "%CD%\requirements.lock.txt" --quiet
+) else (
+    "%VENV_PY%" -m pip install -r "%CD%\requirements.txt" --quiet
+)
+if errorlevel 1 (
+    echo [ERRORE] Installazione dipendenze applicative fallita.
     goto :END_ERR
 )
 "%VENV_PY%" -m pip install -r "%CD%\dev\requirements-dev.txt" --quiet
-if %errorlevel% neq 0 (
+if errorlevel 1 (
     echo [ERRORE] Installazione di dev\requirements-dev.txt fallita.
     goto :END_ERR
 )

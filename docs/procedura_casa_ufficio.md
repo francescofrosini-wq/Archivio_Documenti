@@ -15,9 +15,12 @@ Questa guida spiega passo dopo passo (senza dare nulla per scontato) come:
 
 | Cassetto | Percorso standard su entrambi i PC | Come si sincronizza | Cosa contiene |
 | :--- | :--- | :--- | :--- |
-| **1. Codice & Officina** | **`C:\Sviluppo\Archivio_Documenti`** *(fuori da OneDrive!)* | **Solo GitHub** (`git pull` / `git push`) | Codice, test, `GEMINI.md`, `CODA_LAVORI.md`, specifiche, script `dev/` |
-| **2. Dati Aziendali Reali** | `%LOCALAPPDATA%\ArchivioDocumentiPro` | **Cartella Sync dell'app** (es. `OneDrive\ArchivioDocumenti_Sync`) tramite *Esporta / Importa* | Database SQLite reale, PDF archiviati, backup, chiavi DPAPI (solo locali) |
+| **1. Codice & Officina** | **`C:\Sviluppo\Archivio_Documenti`** *(fuori da Dropbox/OneDrive!)* | **Solo GitHub** (`git pull` / `git push`) | Codice, test, `GEMINI.md`, `CODA_LAVORI.md`, specifiche, `requirements.lock.txt`, script `dev/` |
+| **2. Dati Aziendali Reali** | `%LOCALAPPDATA%\ArchivioDocumentiPro` | **Cartella Sync su Dropbox Business** (es. `Dropbox\ArchivioDocumenti_Sync`) tramite *Esporta / Importa* | Database SQLite reale, PDF archiviati, backup, chiavi DPAPI (solo locali) |
 | **3. Ambiente di Prova (`DEV`)** | `%LOCALAPPDATA%\ArchivioDocumentiPro_DEV` | **Nessuno** (locale, usa `dev\avvia_dev.bat` su porta `8766`) | Database separato per testare nuove funzioni senza rischiare i dati veri |
+
+> **Ripristino completo da PC vergine (Disaster Recovery):**
+> Per la procedura completa con installazione automatica software (`winget` — RoboForm, Dropbox, Python 3.14, Git, Chrome), ordine esatto dei login e backup offline 3-2-1 su chiavetta USB / NAS, usa il **`Kit_Emergenza_PC`** in **`dev/kit_emergenza_pc/00_MANUALE_RIPRISTINO_EMERGENZA.md`** (da tenere sempre copiato anche su **Dropbox Business** e **chiavetta USB** tramite `dev\kit_emergenza_pc\03_backup_emergenza.bat`).
 
 ### Separazione rigorosa: Prodotto vs Officina di Sviluppo
 Il generatore dell'installer (`installer/build_installer.ps1`) usa una **lista bianca chiusa**: nel software distribuito all'utente finale entrano **solo** `backend/`, `frontend/`, `avvia.bat`, `requirements.txt`, `CHANGELOG.md` e `docs/guida_ufficio.md`.
@@ -27,15 +30,12 @@ Tutta l'officina di progettazione (`dev/`, `tests/`, `GEMINI.md`, `CODA_LAVORI.m
 
 ## Parte 1 — Prima Installazione su un PC Nuovo (da fare una volta sola)
 
-### 1.1 Installare i 3 programmi base
-1. **Python 3.12+ (consigliato allineare la stessa versione su Casa e Ufficio, es. Python 3.14):**
-   - Scaricalo da `https://www.python.org/downloads/windows/`
-   - **PASSAGGIO FONDAMENTALE:** spunta **`[✓] Add python.exe to PATH`**, poi clicca *Install Now*.
-2. **Git per Windows:**
-   - Scaricalo da `https://git-scm.com/download/win`
-   - Installa con le opzioni predefinite (*Next → Next → Install*). Include **Git Credential Manager** per il login a GitHub dal browser.
-3. **Google Antigravity:**
-   - Installa Antigravity e accedi con il tuo stesso account Google.
+### 1.1 Installare i programmi base (automatico in 1 clic con `Kit_Emergenza_PC`)
+Su un PC Windows vergine, apri la copia di `Kit_Emergenza_PC` (da Dropbox Business o dalla chiavetta USB di emergenza) e segui **`00_MANUALE_RIPRISTINO_EMERGENZA.md`**:
+- **`01_installa_software.ps1`** installa via `winget`: **RoboForm** (Login #0), **Dropbox**, **Python 3.14**, **Git per Windows** (aggiungendolo al `PATH`), **Google Chrome** e apre la pagina ufficiale di **Google Antigravity**.
+- **`02_ricostruisci_progetti.bat`** crea `C:\Sviluppo`, clona `Archivio_Documenti` sul branch `sviluppo-v0` e lancia automaticamente `dev\prepara_postazione.bat` (con librerie congelate da `requirements.lock.txt`).
+
+*(In alternativa, se installi a mano: Python 3.14 con **`[✓] Add python.exe to PATH`**, Git con **`Git from the command line and also from 3rd-party software`**, Dropbox Business, RoboForm e Google Antigravity.)*
 
 ### 1.2 Scaricare il progetto fuori da OneDrive
 Apri **PowerShell** e lancia:
@@ -53,7 +53,7 @@ Fai doppio clic su **`C:\Sviluppo\Archivio_Documenti\dev\prepara_postazione.bat`
 Lo script fa tutto in automatico:
 - verifica Git, Python e che la cartella sia fuori da OneDrive;
 - crea l'ambiente virtuale isolato **`.venv`** (non sporca Windows);
-- installa `requirements.txt` + `dev\requirements-dev.txt` (`ruff` e `pip-licenses`);
+- installa le versioni esatte congelate da `requirements.lock.txt` (o `requirements.txt`) + `dev\requirements-dev.txt` (`ruff` e `pip-licenses`);
 - esegue **tutti i test automatici** (gratis, zero API), il controllo qualità **Ruff** e la **verifica licenze commerciali** (zero GPL/AGPL).
 
 Se alla fine vedi **`[OK] POSTAZIONE PRONTA AL 100%!`**, apri `C:\Sviluppo\Archivio_Documenti` in Antigravity!
@@ -61,8 +61,8 @@ Se alla fine vedi **`[OK] POSTAZIONE PRONTA AL 100%!`**, apri `C:\Sviluppo\Archi
 ### 1.4 Configurazione iniziale dell'app (una volta sola per ciascun PC)
 1. Avvia l'app reale con doppio clic su **`avvia.bat`** (`http://127.0.0.1:8765/documenti`).
 2. Vai in **⚙️ Impostazioni & Sync**:
-   - Inserisci la tua **API Key Gemini** e premi **Salva API Key** *(cifrata localmente DPAPI su quel PC)*.
-   - Imposta il percorso della **Cartella Sync condivisa** (es. `OneDrive\ArchivioDocumenti_Sync` o Dropbox) e premi **Salva percorso**.
+   - Inserisci la tua **API Key Gemini** (da **RoboForm** o Google AI Studio) e premi **Salva API Key** *(cifrata localmente DPAPI su quel PC)*.
+   - Imposta il percorso della **Cartella Sync condivisa** su **Dropbox Business** (es. `Dropbox\ArchivioDocumenti_Sync`) e premi **Salva percorso**.
    - Se dall'altro PC hai già esportato dati, premi **⬇️ Importa da Sync**.
 
 ---
