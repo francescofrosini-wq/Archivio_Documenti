@@ -28,6 +28,7 @@
 | Data | ID | Idea | Analisi breve e collegamenti | Stato |
 | :--- | :--- | :--- | :--- | :---: |
 | 2026-12-26 | `MIG-01` | **Lettura opzionale note a matita (`nota_a_mano`) sui DDT scansionati** | Quando l'artigiano scrive a matita sul bordo del DDT il cliente o il cantiere (per tutto il DDT o a fianco di singole righe), far estrarre a Gemini un campo `nota_a_mano` per pre-proporre l'assegnazione cantiere in `MOD-01`. | `IDEA` |
+| 2026-12-26 | `MIG-02` | **Protezioni cambio data/ora PC e orologi disallineati (*Clock Guard*)** | Rendere Sync, backup e timer immuni a cambi improvvisi di data/ora di Windows o orologi diversi tra 2 PC: (1) contatore progressivo `sync_revision` (`#1, #2, ...`) + `local_change_seq` nel `sync_manifest.json` indipendente dall'orologio; (2) sentinella *Clock Guard* che rileva salti indietro/avanti rispetto a `last_seen_utc_epoch` (e opzionalmente header `Date` HTTPS o manifest remoto) mostrando un banner di avviso e sospendendo le pulizie automatiche; (3) rotazione backup DB/regole ordinata per prefisso progressivo anziché solo `st_mtime`; (4) `time.monotonic()` per cooldown Gemini/timer interni + timestamp tecnici in **UTC** (ISO-8601 `Z`, zero bug ora legale/solare e pronto per UE e futuro Sync incrementale). | `DA_ANALIZZARE` |
 
 ---
 
