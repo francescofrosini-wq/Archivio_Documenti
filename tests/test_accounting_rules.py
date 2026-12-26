@@ -56,10 +56,10 @@ class TestV01StorageAndDomain(unittest.TestCase):
 
     def test_version_and_idempotent_migrations_with_backup(self) -> None:
         self.assertEqual(APP_VERSION, "0.1.0")
-        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertGreaterEqual(SCHEMA_VERSION, 3)
 
         executed_first = init_db()
-        self.assertEqual(executed_first, ["001_initial_schema", "002_job_queue"])
+        self.assertEqual(executed_first, ["001_initial_schema", "002_job_queue", "003_v011_schema"])
 
         # Seconda esecuzione idempotente
         executed_second = init_db()
@@ -74,7 +74,7 @@ class TestV01StorageAndDomain(unittest.TestCase):
         self.assertEqual([tuple(r) for r in ic], [("ok",)])
         self.assertEqual(fk, [])
         self.assertEqual(str(jm).lower(), "wal")
-        self.assertEqual(applied, [1, 2])
+        self.assertEqual(applied, [1, 2, 3])
         self.assertTrue(any(t["fornitore_key"] == "COMOLI" for t in list_templates(only_approved=True)))
 
         # Simulazione DB esistente con migrazione pendente -> deve creare backup preventivo

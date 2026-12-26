@@ -1,8 +1,9 @@
 """Salvataggio non distruttivo documenti (Smart Merge) con applicazione rigorosa delle Regole 1–4."""
 
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.config import SQUARING_TOLERANCE_EUR
+from backend.config import DEFAULT_AZIENDA_ID, SQUARING_TOLERANCE_EUR
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.rules_engine import list_rules
 from backend.domain.validators import (
@@ -11,7 +12,7 @@ from backend.domain.validators import (
     enforce_no_blind_ddt_classification,
     norm_vendor_key,
 )
-from backend.storage.database import add_log, get_company_profile, get_conn
+from backend.storage.database import add_log, get_company_profile, get_conn, get_setting
 from backend.storage.file_archive import merge_pdf_files, parse_doc_date
 
 
@@ -50,6 +51,16 @@ def save_extracted_document(
     source_channel: str = "UPLOAD",
     replace_existing: bool = False,
     target_doc_id: Optional[int] = None,
+    valuta: str = "EUR",
+    area_fiscale: str = "IT",
+    tasso_cambio: Optional[float] = None,
+    controvalore_eur: Optional[float] = None,
+    qualita_scansione: str = "",
+    nota_scansione: str = "",
+    nota_a_mano: str = "",
+    template_usato_id: Optional[int] = None,
+    template_layout_warning: str = "",
+    azienda_id: str = DEFAULT_AZIENDA_ID,
 ) -> Tuple[int, str, bool]:
     """Salva o unisce (Smart Merge) un documento applicando le regole contabili e di classificazione."""
     anno, mese, data_norm = parse_doc_date(data_ddt)
@@ -174,6 +185,12 @@ def save_extracted_document(
             stato = "OK"
 
         motivo_revisione = " | ".join(m for m in motivi if m)
+        valuta_norm = (str(valuta or "EUR").strip().upper() or "EUR")[:8]
+        area_norm = str(area_fiscale or "IT").strip().upper()
+        if area_norm not in ("IT", "UE", "EXTRA_UE"):
+            area_norm = "IT"
+        device_id = get_setting("device_id")
+        az_norm = str(azienda_id or DEFAULT_AZIENDA_ID).strip() or DEFAULT_AZIENDA_ID
 
         if existing:
             key_to_store = ddt_key
@@ -191,7 +208,11 @@ def save_extracted_document(
                     pdf_sha256=?, destinatario_nome=?, destinatario_piva=?, pdf_path=?,
                     totale_calcolato=?, totale_dichiarato=?, imponibile=?, iva_importo=?, totale_ivato=?,
                     data_scadenza=?, riferimenti_ddt=?, squadratura=?, stato=?, motivo_revisione=?,
-                    ddt_cieco=?, modello_ai=?, source_type=?, source_channel=?
+                    ddt_cieco=?, modello_ai=?, source_type=?, source_channel=?,
+                    valuta=?, area_fiscale=?, tasso_cambio=?, controvalore_eur=?,
+                    qualita_scansione=?, nota_scansione=?, nota_a_mano=?,
+                    template_usato_id=?, template_layout_warning=?,
+                    updated_by_device=?, updated_at=datetime('now', 'localtime')
                 WHERE id=?
                 """,
                 (
@@ -199,27 +220,44 @@ def save_extracted_document(
                     pdf_sha256, destinatario_nome, destinatario_piva, final_pdf_path,
                     tot_calc, totale_dichiarato, imponibile, iva_importo, totale_ivato,
                     data_scadenza, riferimenti_ddt, squad, stato, motivo_revisione,
-                    1 if ddt_cieco else 0, modello_ai, source_type, source_channel, doc_id,
+                    1 if ddt_cieco else 0, modello_ai, source_type, source_channel,
+                    valuta_norm, area_norm, tasso_cambio, controvalore_eur,
+                    str(qualita_scansione or ""), str(nota_scansione or ""), str(nota_a_mano or ""),
+                    template_usato_id, str(template_layout_warning or ""),
+                    device_id, doc_id,
                 ),
             )
             conn.execute("DELETE FROM righe WHERE documento_id = ?", (doc_id,))
         else:
+            rec_uuid = str(uuid.uuid4())
             cur = conn.execute(
                 """
                 INSERT INTO documenti (
+                    record_uuid, azienda_id, updated_by_device, updated_at,
                     ddt_key, pdf_sha256, fornitore, destinatario_nome, destinatario_piva,
                     tipo_documento, numero_ddt, data_ddt, anno, mese, pdf_path,
                     totale_calcolato, totale_dichiarato, imponibile, iva_importo, totale_ivato,
                     data_scadenza, riferimenti_ddt, squadratura, stato, motivo_revisione,
-                    ddt_cieco, modello_ai, source_type, source_channel
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ddt_cieco, modello_ai, source_type, source_channel,
+                    valuta, area_fiscale, tasso_cambio, controvalore_eur,
+                    qualita_scansione, nota_scansione, nota_a_mano,
+                    template_usato_id, template_layout_warning
+                ) VALUES (
+                    ?, ?, ?, datetime('now', 'localtime'),
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
                 """,
                 (
+                    rec_uuid, az_norm, device_id,
                     ddt_key, pdf_sha256, fornitore, destinatario_nome, destinatario_piva,
                     tipo_norm, numero_ddt, data_norm, anno, mese, final_pdf_path,
                     tot_calc, totale_dichiarato, imponibile, iva_importo, totale_ivato,
                     data_scadenza, riferimenti_ddt, squad, stato, motivo_revisione,
                     1 if ddt_cieco else 0, modello_ai, source_type, source_channel,
+                    valuta_norm, area_norm, tasso_cambio, controvalore_eur,
+                    str(qualita_scansione or ""), str(nota_scansione or ""), str(nota_a_mano or ""),
+                    template_usato_id, str(template_layout_warning or ""),
                 ),
             )
             doc_id = int(cur.lastrowid)

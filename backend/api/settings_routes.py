@@ -11,11 +11,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from backend.api.security import get_activity, verify_local_mutation
-from backend.config import get_paths
+from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, get_network_mode, get_paths
 from backend.domain.validators import generate_company_aliases
 from backend.pipeline.gemini_client import (
     discover_google_models,
     get_configured_ai_models,
+    is_auto_pro_on_squaring_enabled,
     set_configured_ai_models,
 )
 from backend.pipeline.job_queue import get_queue_counts
@@ -40,6 +41,12 @@ class ApiKeyPayload(BaseModel):
 class ModelsPayload(BaseModel):
     models_flash: Any = Field(default_factory=list)
     models_pro: Any = Field(default_factory=list)
+
+
+class AiPreferencesPayload(BaseModel):
+    ai_auto_pro_on_squaring: Optional[bool] = None
+    large_batch_max_pages: Optional[int] = None
+    large_batch_max_mb: Optional[float] = None
 
 
 class CompanyPayload(BaseModel):
@@ -105,6 +112,10 @@ def api_status() -> Dict[str, Any]:
         "queue_counts": get_queue_counts(),
         "models_flash": models["flash"],
         "models_pro": models["pro"],
+        "ai_auto_pro_on_squaring": is_auto_pro_on_squaring_enabled(),
+        "network_mode": get_network_mode(),
+        "large_batch_max_pages": int(db.get_setting("large_batch_max_pages") or DEFAULT_LARGE_BATCH_PAGES),
+        "large_batch_max_mb": float(db.get_setting("large_batch_max_mb") or DEFAULT_LARGE_BATCH_MB),
         "company_profile": db.get_company_profile(),
         "sync_folder": get_sync_folder(),
         "sync_status": check_sync_status(),
@@ -135,6 +146,22 @@ def api_discover_models() -> Dict[str, Any]:
 def api_set_models(payload: ModelsPayload) -> Dict[str, Any]:
     res = set_configured_ai_models(payload.models_flash, payload.models_pro)
     return {"ok": True, "models_flash": res["flash"], "models_pro": res["pro"]}
+
+
+@router.post("/settings/ai-preferences", dependencies=[Depends(verify_local_mutation)])
+def api_set_ai_preferences(payload: AiPreferencesPayload) -> Dict[str, Any]:
+    if payload.ai_auto_pro_on_squaring is not None:
+        db.set_setting("ai_auto_pro_on_squaring", "1" if payload.ai_auto_pro_on_squaring else "0")
+    if payload.large_batch_max_pages is not None:
+        db.set_setting("large_batch_max_pages", str(max(5, int(payload.large_batch_max_pages))))
+    if payload.large_batch_max_mb is not None:
+        db.set_setting("large_batch_max_mb", str(max(2.0, float(payload.large_batch_max_mb))))
+    return {
+        "ok": True,
+        "ai_auto_pro_on_squaring": is_auto_pro_on_squaring_enabled(),
+        "large_batch_max_pages": int(db.get_setting("large_batch_max_pages") or DEFAULT_LARGE_BATCH_PAGES),
+        "large_batch_max_mb": float(db.get_setting("large_batch_max_mb") or DEFAULT_LARGE_BATCH_MB),
+    }
 
 
 @router.post("/settings/company", dependencies=[Depends(verify_local_mutation)])

@@ -46,6 +46,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
         <button type="button" id="btnTogglePdf" class="sm">◫ Affianca PDF</button>
         <button type="button" id="btnAnalyzeGaps" class="sm">🔎 Analisi AI</button>
         <button type="button" id="btnProposeTpl" class="sm">🧩 Proponi Template</button>
+        <button type="button" id="btnReprocessFlash" class="sm">🔄 Rielabora Flash</button>
         <button type="button" id="btnReprocessPro" class="sm warn">⚡ Rielabora PRO</button>
         <button type="button" id="btnQuickOk" class="sm ok">✅ Segna OK</button>
         <button type="button" id="btnQuickDiscard" class="sm warn">🗑️ Scarta</button>
@@ -60,6 +61,16 @@ export async function renderDocumentDetailView(root, docId, ctx) {
           <span>${d.stato === "DA_REVISIONARE" ? "⛔" : "⚠️"}</span>
           <span>${esc(d.motivo_revisione || "")}</span>
         </div>
+
+        <div id="layoutWarnBox" class="alert-note ${d.template_layout_warning ? "" : "hidden"}" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <span>⚠️ ${esc(d.template_layout_warning || "")}</span>
+          <div class="inline-row">
+            <button type="button" id="btnReprocessFree" class="sm">🔄 Riprova lettura libera (senza template)</button>
+            <button type="button" id="btnUpdateTplVariant" class="sm primary">🧩 Aggiorna / Crea Variante Template</button>
+          </div>
+        </div>
+
+        <div id="templateProposalBox" class="panel hidden" style="border-left:4px solid var(--primary);margin-bottom:12px;"></div>
 
         <div class="form-grid">
           <div class="field"><label for="dTipo">Tipo Documento</label>
@@ -79,9 +90,31 @@ export async function renderDocumentDetailView(root, docId, ctx) {
           <div class="field"><label for="dData">Data</label><input id="dData" value="${esc(d.data_ddt)}" /></div>
           <div class="field"><label for="dDestNome">Destinatario</label><input id="dDestNome" value="${esc(d.destinatario_nome)}" /></div>
           <div class="field"><label for="dDestPiva">P.IVA Destinatario</label><input id="dDestPiva" value="${esc(d.destinatario_piva)}" /></div>
-          <div class="field"><label for="dImponibile">Imponibile (€)</label><input id="dImponibile" type="number" step="0.01" value="${d.imponibile ?? ""}" /></div>
-          <div class="field"><label for="dTotDich">Tot. Dichiarato (€)</label><input id="dTotDich" type="number" step="0.01" value="${d.totale_dichiarato ?? ""}" /></div>
+          <div class="field"><label for="dImponibile">Imponibile (${esc(d.valuta || "EUR")})</label><input id="dImponibile" type="number" step="0.01" value="${d.imponibile ?? ""}" /></div>
+          <div class="field"><label for="dTotDich">Tot. Dichiarato (${esc(d.valuta || "EUR")})</label><input id="dTotDich" type="number" step="0.01" value="${d.totale_dichiarato ?? ""}" /></div>
           <div class="field"><label for="dRifDdt">Riferimenti DDT</label><input id="dRifDdt" value="${esc(d.riferimenti_ddt || "")}" /></div>
+          <div class="field"><label for="dValuta">Valuta</label>
+            <select id="dValuta">
+              ${["EUR", "USD", "GBP", "CHF"].map((v) => `<option value="${v}" ${(d.valuta || "EUR") === v ? "selected" : ""}>${v}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field"><label for="dAreaFiscale">Area Fiscale</label>
+            <select id="dAreaFiscale">
+              ${["IT", "UE", "EXTRA_UE"].map((a) => `<option value="${a}" ${(d.area_fiscale || "IT") === a ? "selected" : ""}>${a}</option>`).join("")}
+            </select>
+          </div>
+          <div id="fxCambioWrap" class="field ${(d.valuta || "EUR") === "EUR" ? "hidden" : ""}">
+            <label for="dTassoCambio">Tasso cambio verso EUR</label>
+            <input id="dTassoCambio" type="number" step="0.0001" value="${d.tasso_cambio ?? ""}" placeholder="Es. 0.92" />
+          </div>
+          <div id="fxEurWrap" class="field ${(d.valuta || "EUR") === "EUR" ? "hidden" : ""}">
+            <label for="dControvaloreEur">Controvalore (€)</label>
+            <input id="dControvaloreEur" type="number" step="0.01" value="${d.controvalore_eur ?? ""}" />
+          </div>
+          <div class="field">
+            <label for="dNotaMano">Nota a matita / cantiere sul foglio</label>
+            <input id="dNotaMano" value="${esc(d.nota_a_mano || "")}" placeholder="Eventuali scritte a mano a margine" />
+          </div>
         </div>
 
         <div class="live-summary">
@@ -220,6 +253,11 @@ async function saveCurrentDoc(ctx) {
     imponibile: document.getElementById("dImponibile").value || null,
     totale_dichiarato: document.getElementById("dTotDich").value || null,
     riferimenti_ddt: document.getElementById("dRifDdt").value || null,
+    valuta: document.getElementById("dValuta")?.value || "EUR",
+    area_fiscale: document.getElementById("dAreaFiscale")?.value || "IT",
+    tasso_cambio: document.getElementById("dTassoCambio")?.value || null,
+    controvalore_eur: document.getElementById("dControvaloreEur")?.value || null,
+    nota_a_mano: document.getElementById("dNotaMano")?.value || "",
     righe: collectRows(),
   };
   const d = await apiPutJson(`/api/documents/${activeDoc.id}`, payload);
@@ -231,7 +269,84 @@ async function saveCurrentDoc(ctx) {
   }
 }
 
+function renderTemplateProposalEditor(proposal, modelName, ctx, defaultVariant = "DEFAULT") {
+  const box = document.getElementById("templateProposalBox");
+  if (!box) return;
+  const p = proposal || {};
+  const colsText = Array.isArray(p.schema_colonne)
+    ? p.schema_colonne.map((c) => `- ${c.colonna || ""} -> ${c.campo || ""}${c.nota ? ` (${c.nota})` : ""}`).join("\n")
+    : "";
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <div class="inline-row" style="justify-content:space-between;margin-bottom:8px;">
+      <strong>🧩 Scheda Template Proposta (${esc(modelName || "AI")}) — verifica e salva in 1 clic</strong>
+      <button type="button" id="btnCloseTplBox" class="sm">✕ Chiudi</button>
+    </div>
+    <div class="form-grid">
+      <div class="field"><label>Chiave Fornitore</label><input id="ptKey" value="${esc(p.fornitore_key || activeDoc.fornitore || "")}" /></div>
+      <div class="field"><label>Ragione Sociale</label><input id="ptLabel" value="${esc(p.fornitore_label || activeDoc.fornitore || "")}" /></div>
+      <div class="field"><label>Tipo Documento</label>
+        <select id="ptTipo">
+          ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "CONTO_VISIONE", "OFFERTA", "PREVENTIVO", "LISTINO"]
+            .map((t) => `<option value="${t}" ${(p.tipo_documento || activeDoc.tipo_documento || "DDT") === t ? "selected" : ""}>${t}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field"><label>Variante</label><input id="ptVar" value="${esc(p.variante || defaultVariant)}" /></div>
+      <div class="field"><label>Area Fiscale</label>
+        <select id="ptArea">
+          ${["IT", "UE", "EXTRA_UE"].map((a) => `<option value="${a}" ${(p.area_fiscale || activeDoc.area_fiscale || "IT") === a ? "selected" : ""}>${a}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field"><label>Parole di riconoscimento</label><input id="ptParole" value="${esc(p.parole_riconoscimento || activeDoc.fornitore || "")}" /></div>
+    </div>
+    <div class="field" style="margin-bottom:8px;">
+      <label>Istruzioni leggibili per Gemini</label>
+      <textarea id="ptInstr" rows="4">${esc(p.istruzioni_ai || colsText)}</textarea>
+    </div>
+    <div class="inline-row">
+      <button type="button" id="btnApproveSaveTpl" class="primary sm">💾 Approva e Salva Template</button>
+      <button type="button" id="btnApproveAndReprocess" class="ok sm">💾 Salva e Rielabora con Flash</button>
+    </div>
+  `;
+
+  document.getElementById("btnCloseTplBox")?.addEventListener("click", () => box.classList.add("hidden"));
+  const saveTpl = async () => {
+    const res = await apiPostJson("/api/templates", {
+      fornitore_key: document.getElementById("ptKey").value,
+      fornitore_label: document.getElementById("ptLabel").value,
+      tipo_documento: document.getElementById("ptTipo").value,
+      variante: document.getElementById("ptVar").value || "DEFAULT",
+      area_fiscale: document.getElementById("ptArea").value || "IT",
+      parole_riconoscimento: document.getElementById("ptParole").value || "",
+      istruzioni_ai: document.getElementById("ptInstr").value || "",
+      schema_colonne: Array.isArray(p.schema_colonne) ? p.schema_colonne : [],
+      attivo: true,
+      approvato: true,
+    });
+    broadcastEvent("TEMPLATES_UPDATED");
+    return res.template;
+  };
+  document.getElementById("btnApproveSaveTpl")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    await saveTpl();
+    toast("Template approvato e salvato");
+    box.classList.add("hidden");
+  }));
+  document.getElementById("btnApproveAndReprocess")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const tpl = await saveTpl();
+    toast("Template salvato — avvio rielaborazione con Flash...");
+    const rep = await apiPostJson(`/api/documents/${activeDoc.id}/reprocess`, { mode: "flash", template_id: tpl?.id || null });
+    toast(`Rielaborato con ${rep.model || "Flash"}`);
+    broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+    await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+  }));
+}
+
 function bindDetailEvents(ctx) {
+  document.getElementById("dValuta")?.addEventListener("change", (e) => {
+    const isEur = e.target.value === "EUR";
+    document.getElementById("fxCambioWrap")?.classList.toggle("hidden", isEur);
+    document.getElementById("fxEurWrap")?.classList.toggle("hidden", isEur);
+  });
   document.getElementById("dImponibile")?.addEventListener("input", recalcLive);
   document.getElementById("dTotDich")?.addEventListener("input", recalcLive);
   document.getElementById("btnAddRow")?.addEventListener("click", () => {
@@ -265,6 +380,22 @@ function bindDetailEvents(ctx) {
     if (ctx.refreshStatus) await ctx.refreshStatus();
     ctx.navigate("/documenti");
   });
+  document.getElementById("btnReprocessFlash")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    updateActivityBanner("AI_FLASH", `Rielaborazione Flash #${activeDoc.id}...`, 45, true);
+    const res = await apiPostJson(`/api/documents/${activeDoc.id}/reprocess`, { mode: "flash" });
+    updateActivityBanner("COMPLETATO", `Rielaborato con ${res.model || "Flash"}`, 100, true);
+    toast("Rielaborazione Flash completata");
+    broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+    await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+  }));
+  document.getElementById("btnReprocessFree")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    updateActivityBanner("AI_FREE", `Lettura libera senza template #${activeDoc.id}...`, 45, true);
+    const res = await apiPostJson(`/api/documents/${activeDoc.id}/reprocess`, { mode: "free" });
+    updateActivityBanner("COMPLETATO", `Lettura libera completata (${res.model || "Flash"})`, 100, true);
+    toast("Lettura libera senza template completata");
+    broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+    await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+  }));
   document.getElementById("btnReprocessPro")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     updateActivityBanner("AI_PRO", `Rielaborazione PRO #${activeDoc.id}...`, 45, true);
     const res = await apiPostJson(`/api/documents/${activeDoc.id}/reprocess-pro`);
@@ -286,10 +417,12 @@ function bindDetailEvents(ctx) {
     ];
     openReportModal(`🔎 Analisi Documento #${activeDoc.id}`, lines.join("\n"));
   }));
-  document.getElementById("btnProposeTpl")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+  const openProposal = async (defaultVar = "DEFAULT") => {
     const d = await apiPostJson(`/api/documents/${activeDoc.id}/propose-template`);
-    openReportModal(`🧩 Bozza Template AI (${d.model || ""})`, JSON.stringify(d.proposal || {}, null, 2));
-  }));
+    renderTemplateProposalEditor(d.proposal || {}, d.model || "AI", ctx, defaultVar);
+  };
+  document.getElementById("btnProposeTpl")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => openProposal("DEFAULT")));
+  document.getElementById("btnUpdateTplVariant")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => openProposal("V2_NUOVO_LAYOUT")));
   document.getElementById("btnExtractPages")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const pages = (document.getElementById("extractPagesInput").value || "")
       .split(/[,;\s]+/).map((x) => parseInt(x, 10)).filter((n) => !Number.isNaN(n) && n > 0);

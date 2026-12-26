@@ -4,13 +4,14 @@ import hashlib
 import json
 import re
 import sqlite3
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.config import ensure_data_dirs
+from backend.config import DEFAULT_AZIENDA_ID, ensure_data_dirs
 from backend.domain.validators import ALLOWED_TIPI_DOC
-from backend.storage.database import get_conn
+from backend.storage.database import get_conn, get_setting
 from backend.version import APP_VERSION
 
 ALLOWED_AMBITI = {
@@ -78,14 +79,21 @@ def create_rule(data: Dict[str, Any], motivo: str = "Creazione") -> Dict[str, An
         azione_tipo = str(data.get("azione_tipo") or "SET_TIPO_DOCUMENTO").strip().upper()
         if azione_tipo not in ALLOWED_AZIONI:
             azione_tipo = "SET_TIPO_DOCUMENTO"
+        rec_uuid = str(data.get("record_uuid") or uuid.uuid4())
+        device_id = get_setting("device_id")
+        azienda_id = str(data.get("azienda_id") or DEFAULT_AZIENDA_ID).strip() or DEFAULT_AZIENDA_ID
         cur = conn.execute(
             """
             INSERT INTO regole (
+                record_uuid, azienda_id, updated_by_device,
                 rule_hash, nome, attiva, priorita, ambito, pattern_match,
                 is_regex, azione_tipo, azione_valore
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                rec_uuid,
+                azienda_id,
+                device_id,
                 r_hash,
                 str(data.get("nome") or "Regola senza nome").strip(),
                 1 if data.get("attiva", True) else 0,

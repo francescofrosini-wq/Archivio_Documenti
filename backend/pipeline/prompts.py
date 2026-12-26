@@ -92,9 +92,19 @@ class DocumentoEstratto(BaseModel):
     riferimenti_ddt: Optional[str] = Field(default=None)
     ddt_cieco: bool = Field(default=False)
     ha_pagina_successiva: bool = Field(default=False)
+    valuta: str = Field(default="EUR")
+    area_fiscale: str = Field(default="IT")
+    qualita_scansione: str = Field(default="BUONA")
+    nota_scansione: str = Field(default="")
+    nota_a_mano: str = Field(default="")
     righe: List[RigaEstratta] = Field(default_factory=list)
 
-    @field_validator("fornitore", "destinatario_nome", "destinatario_piva", "tipo_documento", "numero_documento", "data_documento", mode="before")
+    @field_validator(
+        "fornitore", "destinatario_nome", "destinatario_piva", "tipo_documento",
+        "numero_documento", "data_documento", "valuta", "area_fiscale",
+        "qualita_scansione", "nota_scansione", "nota_a_mano",
+        mode="before",
+    )
     @classmethod
     def _coerce_doc_str(cls, v: Any, info: Any) -> str:
         fallback = {
@@ -102,6 +112,9 @@ class DocumentoEstratto(BaseModel):
             "numero_documento": "NON SPECIFICATO",
             "data_documento": "NON SPECIFICATO",
             "tipo_documento": "DA_REVISIONARE",
+            "valuta": "EUR",
+            "area_fiscale": "IT",
+            "qualita_scansione": "BUONA",
         }.get(getattr(info, "field_name", ""), "")
         if v is None:
             return fallback
@@ -138,37 +151,41 @@ class EstrazioneMultipla(BaseModel):
     documenti: List[DocumentoEstratto] = Field(default_factory=list)
 
 
-def build_templates_prompt_block() -> str:
-    """Costruisce il blocco testuale con i template fornitore approvati dall'utente."""
+def build_templates_prompt_block(selected_templates: Optional[List[Dict[str, Any]]] = None) -> str:
+    """Costruisce il blocco testuale con i template selezionati (o attivi/approvati senza vecchio limite fisso a 12)."""
     try:
-        tpls = list_templates(only_approved=True)
+        tpls = selected_templates if selected_templates is not None else list_templates(only_approved=True, only_active=True)
     except Exception:
         return ""
     if not tpls:
         return ""
     lines = ["TEMPLATE FORNITORI APPROVATI (applica quello corrispondente al documento):"]
-    for t in tpls[:12]:
+    for t in tpls:
         label = str(t.get("fornitore_label") or t.get("fornitore_key") or "").strip()
         tipo = str(t.get("tipo_documento") or "DDT").strip()
+        variante = str(t.get("variante") or "DEFAULT").strip()
         instr = str(t.get("istruzioni_ai") or "").strip()
         if label and instr:
-            lines.append(f"- [{label} | {tipo}]: {instr}")
+            var_tag = f" | {variante}" if variante and variante != "DEFAULT" else ""
+            lines.append(f"- [{label} | {tipo}{var_tag}]: {instr}")
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
-def build_extraction_prompt(templates_block: Optional[str] = None) -> str:
-    """Costruisce il prompt di estrazione allineato alle Regole inviolabili 1–4."""
-    tpl = templates_block if templates_block is not None else build_templates_prompt_block()
+def build_extraction_prompt(templates_block: Optional[str] = None, free_reading: bool = False) -> str:
+    """Costruisce il prompt di estrazione allineato alle Regole inviolabili 1–4 + campi UE/qualità/note a mano."""
+    tpl = "" if free_reading else (templates_block if templates_block is not None else build_templates_prompt_block())
     prompt = (
         "Estrai tutti i documenti fiscali/logistici presenti in questo PDF in formato JSON conforme a "
         "{\"documenti\": [{\"fornitore\": \"\", \"destinatario_nome\": \"\", \"destinatario_piva\": \"\", "
         "\"tipo_documento\": \"DA_REVISIONARE\", \"numero_documento\": \"\", \"data_documento\": \"\", "
         "\"totale_documento_dichiarato\": null, \"imponibile\": null, \"iva_importo\": null, "
         "\"totale_ivato\": null, \"data_scadenza\": null, \"riferimenti_ddt\": null, "
-        "\"ddt_cieco\": false, \"ha_pagina_successiva\": false, \"righe\": [{\"codice_articolo\": \"\", "
-        "\"codice_bobina\": \"\", \"descrizione\": \"\", \"unita_misura\": \"\", \"quantita\": 0, "
-        "\"moltiplicatore\": 1, \"prezzo_unitario\": 0, \"sconti\": \"0\", \"prezzo_netto\": 0, "
-        "\"importo_dichiarato\": null, \"aliquota_iva\": null, \"note_riga\": \"\"}]}]}. "
+        "\"ddt_cieco\": false, \"ha_pagina_successiva\": false, \"valuta\": \"EUR\", \"area_fiscale\": \"IT\", "
+        "\"qualita_scansione\": \"BUONA\", \"nota_scansione\": \"\", \"nota_a_mano\": \"\", "
+        "\"righe\": [{\"codice_articolo\": \"\", \"codice_bobina\": \"\", \"descrizione\": \"\", "
+        "\"unita_misura\": \"\", \"quantita\": 0, \"moltiplicatore\": 1, \"prezzo_unitario\": 0, "
+        "\"sconti\": \"0\", \"prezzo_netto\": 0, \"importo_dichiarato\": null, \"aliquota_iva\": null, "
+        "\"note_riga\": \"\"}]}]}. "
         "Usa sempre stringhe per fornitore e destinatario_nome. "
         "REGOLE CRITICHE DI ESTRAZIONE: "
         "1) Se un prezzo è nel formato 'prezzo/moltiplicatore' (es. '2,374/100' o '2374,2857/1000,0'), "
@@ -182,8 +199,13 @@ def build_extraction_prompt(templates_block: Optional[str] = None) -> str:
         "5) Valorizza 'imponibile', 'iva_importo' e 'totale_ivato' separatamente e usa l'imponibile come riferimento. "
         "6) NON inserire MAI l'aliquota IVA in prezzo_unitario, prezzo_netto o sconti. "
         "7) CLASSIFICAZIONE TIPO DOCUMENTO: NON usare MAI 'DDT' come fallback in assenza di chiari riferimenti di trasporto. "
-        "In caso di dubbio usa 'DA_REVISIONARE' (o 'FATTURA', 'NOTA_CREDITO', 'BOLLA_RESO', 'CONTO_VISIONE', 'OFFERTA', 'PREVENTIVO', 'LISTINO')."
+        "In caso di dubbio usa 'DA_REVISIONARE' (o 'FATTURA', 'NOTA_CREDITO', 'BOLLA_RESO', 'CONTO_VISIONE', 'OFFERTA', 'PREVENTIVO', 'LISTINO'). "
+        "8) VALUTA E AREA FISCALE: rileva la valuta (EUR, USD, GBP, CHF...) e l'area fiscale del fornitore (IT, UE, EXTRA_UE). "
+        "9) QUALITÀ E NOTE A MANO: valuta qualita_scansione (BUONA, SCARSA, ILLEGGIBILE) con eventuale nota_scansione, "
+        "e se sul bordo del foglio ci sono scritte a matita/penna (es. nome cliente/cantiere) riportale in nota_a_mano."
     )
+    if free_reading:
+        return prompt + "\n\nLETTURA LIBERA: analizza il layout visivo da zero senza assumere uno schema colonne preesistente."
     return f"{prompt}\n\n{tpl}" if tpl else prompt
 
 

@@ -9,10 +9,14 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 from backend.api.security import set_activity, verify_local_mutation
-from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES
+from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, SQUARING_TOLERANCE_EUR
+from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.smart_merge import save_extracted_document
 from backend.domain.validators import norm_doc_num_key, norm_vendor_key, normalize_tipo_doc
-from backend.pipeline.gemini_client import extract_prepared_group_with_flash
+from backend.pipeline.gemini_client import (
+    extract_prepared_group_with_flash,
+    is_auto_pro_on_squaring_enabled,
+)
 from backend.pipeline.job_queue import (
     claim_next_pending_job,
     discard_job_from_queue,
@@ -27,7 +31,18 @@ from backend.pipeline.job_queue import (
 from backend.pipeline.local_screening import IncomingFile, screen_and_sort_batch, validate_pdf_integrity
 from backend.pipeline.pdf_splitter import prepare_pdf_groups
 from backend.pipeline.scan_quality import analyze_pdf_quality, split_pdf_into_chunks
-from backend.storage.database import add_log, find_document_by_sha256, get_setting
+from backend.pipeline.template_selector import (
+    find_targeted_templates_for_vendor,
+    format_templates_block,
+    select_initial_templates,
+)
+from backend.storage.database import (
+    add_log,
+    find_document_by_sha256,
+    get_setting,
+    list_templates,
+    record_template_outcome,
+)
 from backend.storage.file_archive import archive_document_file, compute_bytes_sha256, parse_doc_date
 
 router = APIRouter(prefix="/api", tags=["upload-queue"])
@@ -62,6 +77,96 @@ def _parse_skip_pages_map(raw_json: str) -> Dict[str, Set[int]]:
         if isinstance(pages, list):
             out[str(fname)] = {int(p) for p in pages if str(p).isdigit() and int(p) > 0}
     return out
+
+
+def _estimate_doc_needs_retry(doc_ext: Any) -> tuple[bool, bool]:
+    """Valuta in locale se un documento estratto rischia SQUADRATURA o DA_REVISIONARE prima di salvarlo."""
+    tipo_norm = normalize_tipo_doc(doc_ext.tipo_documento, fallback="DA_REVISIONARE")
+    _righe, tot_calc = recalc_lines_and_total([r.model_dump() for r in (doc_ext.righe or [])])
+    _ref, squad = compute_squaring(doc_ext.imponibile, doc_ext.totale_documento_dichiarato, tot_calc)
+    is_squaring = (
+        squad is not None
+        and squad > SQUARING_TOLERANCE_EUR
+        and tipo_norm not in ("OFFERTA", "PREVENTIVO", "LISTINO")
+    )
+    is_review = tipo_norm == "DA_REVISIONARE"
+    return is_squaring, is_review
+
+
+def _invoke_extract_group(grp: Any, force_pro: bool = False, templates_block: Optional[str] = None) -> tuple[Any, str, float]:
+    """Invoca extract_prepared_group_with_flash in modo retrocompatibile anche con mock a 2 parametri."""
+    try:
+        return extract_prepared_group_with_flash(
+            grp,
+            force_pro=force_pro,
+            templates_block=templates_block,
+        )
+    except TypeError:
+        return extract_prepared_group_with_flash(grp, force_pro=force_pro)
+
+
+def _extract_group_two_speed(grp: Any, force_pro: bool = False) -> tuple[Any, str, float, Optional[int], str]:
+    """Selezione Template a 2 velocità + 2° passaggio mirato Flash + fallback opzionale Gemini PRO su SQUADRATURA."""
+    all_tpls = list_templates(only_approved=True, only_active=True)
+    initial_tpls, strategy = select_initial_templates(grp.extracted_text, templates=all_tpls)
+    initial_ids = {int(t["id"]) for t in initial_tpls if t.get("id") is not None}
+    tpl_block = format_templates_block(initial_tpls)
+
+    extracted, model_name, elapsed = _invoke_extract_group(
+        grp,
+        force_pro=force_pro,
+        templates_block=tpl_block,
+    )
+    used_tpl_id: Optional[int] = None
+    used_tpl_label = ""
+    if strategy == "LOCAL_VENDOR_MATCH" and initial_tpls:
+        used_tpl_id = int(initial_tpls[0]["id"])
+        used_tpl_label = str(initial_tpls[0].get("fornitore_label") or initial_tpls[0].get("fornitore_key") or "")
+
+    # Velocità 2 (scansioni pure): se 1° giro dà SQUADRATURA/DA_REVISIONARE e il fornitore ha template non inclusi -> 2° giro mirato!
+    if strategy == "SCAN_TOP_USED" and extracted.documenti:
+        first_doc = extracted.documenti[0]
+        is_sq, is_rev = _estimate_doc_needs_retry(first_doc)
+        matched_vendor_tpls = find_targeted_templates_for_vendor(
+            first_doc.fornitore,
+            first_doc.tipo_documento,
+            templates=all_tpls,
+        )
+        if matched_vendor_tpls:
+            used_tpl_id = int(matched_vendor_tpls[0]["id"])
+            used_tpl_label = str(matched_vendor_tpls[0].get("fornitore_label") or matched_vendor_tpls[0].get("fornitore_key") or "")
+            missing_from_round1 = [t for t in matched_vendor_tpls if int(t["id"]) not in initial_ids]
+            if (is_sq or is_rev) and missing_from_round1:
+                add_log(
+                    "INFO",
+                    "AI_TEMPLATE",
+                    f"2° passaggio mirato Flash su '{first_doc.fornitore}' con {len(matched_vendor_tpls)} template dedicati.",
+                )
+                targeted_block = format_templates_block(matched_vendor_tpls)
+                extracted, model_name, elapsed2 = _invoke_extract_group(
+                    grp,
+                    force_pro=force_pro,
+                    templates_block=targeted_block,
+                )
+                elapsed = round(elapsed + elapsed2, 2)
+                tpl_block = targeted_block
+
+    # Fallback automatico a Gemini PRO sulle SQUADRATURE (solo se l'utente ha acceso la spunta in Impostazioni!)
+    if not force_pro and is_auto_pro_on_squaring_enabled() and extracted.documenti:
+        any_squaring = any(_estimate_doc_needs_retry(d)[0] for d in extracted.documenti)
+        if any_squaring:
+            add_log("INFO", "AI_PRO", "Spunta auto-PRO attiva: rilancio automatico con Gemini PRO per SQUADRATURA.")
+            try:
+                extracted, model_name, elapsed_pro = _invoke_extract_group(
+                    grp,
+                    force_pro=True,
+                    templates_block=tpl_block,
+                )
+                elapsed = round(elapsed + elapsed_pro, 2)
+            except Exception as exc:
+                add_log("WARN", "AI_PRO", f"Fallback automatico Gemini PRO fallito (mantengo risultato Flash): {exc}")
+
+    return extracted, model_name, elapsed, used_tpl_id, used_tpl_label
 
 
 def _is_missing_header_val(val: str) -> bool:
@@ -151,7 +256,9 @@ def _process_single_job(
                 prev_continuation = None
                 continue
 
-            extracted, model_name, _elapsed = extract_prepared_group_with_flash(grp, force_pro=force_pro)
+            extracted, model_name, _elapsed, used_tpl_id, used_tpl_label = _extract_group_two_speed(
+                grp, force_pro=force_pro
+            )
             for doc_ext in extracted.documenti:
                 fornitore_val = doc_ext.fornitore
                 numero_val = doc_ext.numero_documento
@@ -159,6 +266,11 @@ def _process_single_job(
                 extra_notes: List[str] = []
                 if grp.quality_warning:
                     extra_notes.append(f"Qualità scansione: {grp.quality_warning}")
+                if str(doc_ext.qualita_scansione or "").upper() in ("SCARSA", "ILLEGGIBILE"):
+                    extra_notes.append(
+                        f"AI qualita_scansione={doc_ext.qualita_scansione}"
+                        + (f": {doc_ext.nota_scansione}" if doc_ext.nota_scansione else "")
+                    )
 
                 # Abbinamento sicuro pagina N+1 priva di intestazione: MAI fusione forzata se appartiene ad altro doc!
                 if prev_continuation and _is_missing_header_val(numero_val):
@@ -182,6 +294,14 @@ def _process_single_job(
                     if norm_doc_num_key(numero_val) != norm_doc_num_key(prev_continuation["numero"]):
                         prev_continuation = None
 
+                is_sq_pre, is_rev_pre = _estimate_doc_needs_retry(doc_ext)
+                layout_warn_msg = ""
+                if used_tpl_id and (is_sq_pre or is_rev_pre):
+                    layout_warn_msg = (
+                        f"Il template '{used_tpl_label or used_tpl_id}' potrebbe non combaciare più con questo layout "
+                        "(forse il fornitore ha cambiato grafica): prova 'Riprova lettura libera' o 'Aggiorna Template'."
+                    )
+
                 anno, mese, _data_iso = parse_doc_date(doc_ext.data_documento or grp.doc_date_local)
                 archived = archive_document_file(
                     g_tmp_path,
@@ -191,7 +311,7 @@ def _process_single_job(
                     mese=mese,
                     tipo_documento=tipo_norm,
                 )
-                doc_id, _st, _merged = save_extracted_document(
+                doc_id, saved_stato, _merged = save_extracted_document(
                     fornitore=fornitore_val,
                     destinatario_nome=doc_ext.destinatario_nome,
                     destinatario_piva=doc_ext.destinatario_piva,
@@ -212,7 +332,16 @@ def _process_single_job(
                     motivo_extra=" | ".join(extra_notes),
                     extracted_text=grp.extracted_text,
                     source_channel=str(job.get("source_channel") or "UPLOAD"),
+                    valuta=doc_ext.valuta,
+                    area_fiscale=doc_ext.area_fiscale,
+                    qualita_scansione=doc_ext.qualita_scansione,
+                    nota_scansione=doc_ext.nota_scansione,
+                    nota_a_mano=doc_ext.nota_a_mano,
+                    template_usato_id=used_tpl_id,
+                    template_layout_warning=layout_warn_msg,
                 )
+                if used_tpl_id:
+                    record_template_outcome(used_tpl_id, success=(saved_stato == "OK"))
                 created_ids.append(doc_id)
 
                 if bool(doc_ext.ha_pagina_successiva) and not _is_missing_header_val(numero_val):

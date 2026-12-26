@@ -159,7 +159,8 @@ class TestTwoPcSyncManager(unittest.TestCase):
         self.assertTrue(res_schema.get("schema_mismatch"))
 
         # 2) Ripristina schema ma altera il file DB remoto -> checksum SHA-256 non valido -> import bloccato!
-        manifest["schema_version"] = 2
+        from backend.version import SCHEMA_VERSION
+        manifest["schema_version"] = SCHEMA_VERSION
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         remote_db = self.sync_folder / SYNC_DB_FILENAME
         remote_db.write_bytes(remote_db.read_bytes() + b"CORRUPT")

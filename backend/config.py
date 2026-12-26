@@ -21,6 +21,19 @@ SYNC_DB_FILENAME = "archivio_documenti_sync.db"
 SYNC_MANIFEST_FILENAME = "sync_manifest.json"
 SYNC_SETTINGS_FILENAME = "sync_settings.json"
 
+NETWORK_MODE_LOCAL_SINGLE = "LOCAL_SINGLE"
+NETWORK_MODE_LOCAL_SYNC = "LOCAL_SYNC"
+NETWORK_MODE_LAN_SERVER = "LAN_SERVER"
+ALLOWED_NETWORK_MODES = (NETWORK_MODE_LOCAL_SINGLE, NETWORK_MODE_LOCAL_SYNC, NETWORK_MODE_LAN_SERVER)
+DEFAULT_NETWORK_MODE = NETWORK_MODE_LOCAL_SINGLE
+DEFAULT_AZIENDA_ID = "DEFAULT"
+
+
+def get_network_mode() -> str:
+    """Restituisce la modalità di rete configurata (predisposizione multi-postazione LAN/Sync)."""
+    raw = (os.environ.get("ARCHIVIO_NETWORK_MODE") or DEFAULT_NETWORK_MODE).strip().upper()
+    return raw if raw in ALLOWED_NETWORK_MODES else DEFAULT_NETWORK_MODE
+
 
 @dataclass(frozen=True)
 class DataPaths:

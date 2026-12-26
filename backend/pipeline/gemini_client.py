@@ -233,8 +233,19 @@ def _generate_text_json(prompt: str, force_pro: bool = False) -> Tuple[Dict[str,
     raise RuntimeError(f"Chiamata Gemini JSON fallita: {last_err}")
 
 
-def extract_pdf_with_gemini(pdf_bytes: bytes, force_pro: bool = False) -> Tuple[EstrazioneMultipla, str, float]:
-    """Invia un PDF a Gemini Flash (o Pro) con fallback automatico su modelli ufficiali e retry adattivo."""
+def is_auto_pro_on_squaring_enabled() -> bool:
+    """Indica se l'utente ha attivato nelle Impostazioni il passaggio automatico a Gemini PRO sulle SQUADRATURE."""
+    val = get_setting("ai_auto_pro_on_squaring", "0").strip().lower()
+    return val in ("1", "true", "yes", "si", "on")
+
+
+def extract_pdf_with_gemini(
+    pdf_bytes: bytes,
+    force_pro: bool = False,
+    templates_block: Optional[str] = None,
+    free_reading: bool = False,
+) -> Tuple[EstrazioneMultipla, str, float]:
+    """Invia un PDF a Gemini Flash (o Pro) con prompt template mirato o lettura libera e fallback automatico."""
     api_key, _src = get_effective_api_key()
     if not api_key:
         raise RuntimeError("API Key Gemini non configurata. Apri Impostazioni e inserisci la chiave.")
@@ -243,7 +254,7 @@ def extract_pdf_with_gemini(pdf_bytes: bytes, force_pro: bool = False) -> Tuple[
     candidates = list(cfg_models["pro"] if force_pro else cfg_models["flash"])
     skip_models = _get_session_dead_models()
     ordered_models = [m for m in candidates if m not in skip_models] or list(candidates)
-    prompt = build_extraction_prompt()
+    prompt = build_extraction_prompt(templates_block=templates_block, free_reading=free_reading)
     client = genai.Client(api_key=api_key, http_options={"timeout": 45000})
 
     last_err: Optional[Exception] = None
@@ -333,6 +344,8 @@ def extract_pdf_with_gemini(pdf_bytes: bytes, force_pro: bool = False) -> Tuple[
 def extract_prepared_group_with_flash(
     group: PreparedDocumentGroup,
     force_pro: bool = False,
+    templates_block: Optional[str] = None,
+    free_reading: bool = False,
 ) -> Tuple[EstrazioneMultipla, str, float]:
     """Gate obbligatorio (Regola 5): invia a Gemini Flash SOLO gruppi che hanno superato la scrematura locale."""
     if group.is_duplicate:
@@ -341,21 +354,27 @@ def extract_prepared_group_with_flash(
         raise ValueError(f"Invio AI bloccato: gruppo marcato needs_ai=False ({group.note}).")
     if not group.pdf_bytes:
         raise ValueError("Invio AI bloccato: contenuto PDF vuoto.")
-    return extract_pdf_with_gemini(group.pdf_bytes, force_pro=force_pro)
+    return extract_pdf_with_gemini(
+        group.pdf_bytes,
+        force_pro=force_pro,
+        templates_block=templates_block,
+        free_reading=free_reading,
+    )
 
 
 def propose_template_from_pdf(pdf_bytes: bytes, fornitore_hint: str = "", tipo_hint: str = "DDT") -> Tuple[Dict[str, Any], str]:
-    """Propone una bozza di template colonne a partire da un PDF campione."""
+    """Propone una bozza leggibile e strutturata di template colonne a partire da un PDF campione."""
     api_key, _src = get_effective_api_key()
     if not api_key:
         raise RuntimeError("API Key Gemini non configurata.")
     cfg_models = get_configured_ai_models()
     ordered_models = [m for m in (cfg_models["flash"] + cfg_models["pro"]) if not _is_model_excluded_in_session(m)]
     prompt = (
-        "Analizza la struttura visiva di questo documento italiano e proponi una bozza di TEMPLATE DI ESTRAZIONE.\n"
+        "Analizza la struttura visiva di questo documento (italiano o europeo) e proponi una bozza di TEMPLATE DI ESTRAZIONE.\n"
         f"Suggerimento fornitore: '{fornitore_hint}', tipo: '{tipo_hint}'.\n"
         "Rispondi SOLO in JSON valido: "
         "{\"fornitore_label\": \"...\", \"fornitore_key\": \"SIGLA\", \"tipo_documento\": \"DDT\", "
+        "\"variante\": \"DEFAULT\", \"area_fiscale\": \"IT\", \"parole_riconoscimento\": \"NOME, PIVA\", "
         "\"schema_colonne\": [{\"colonna\": \"...\", \"campo\": \"...\", \"nota\": \"...\"}], \"istruzioni_ai\": \"...\"}"
     )
     client = genai.Client(api_key=api_key, http_options={"timeout": 45000})
