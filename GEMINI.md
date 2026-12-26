@@ -37,6 +37,11 @@ Ogni regola seguente deve essere applicata **in codice deterministico** e copert
     - Navigazione a sidebar persistente con indirizzi URL dedicati per ogni sezione e singolo elemento (es. `/documenti/42`, `/cantieri/7`), con apertura immediata in nuova scheda/finestra (link reali + pulsante `↗`).
     - Filtri e stato vista indipendenti per ciascuna finestra aperta, ma sincronizzazione automatica in tempo reale tra finestre dello stesso PC (`BroadcastChannel`) su salvataggi, coda AI e tema Dark/Chiaro.
     - Banner ad alta evidenza (`⛔` per `DA_REVISIONARE`, `⚠️` per altri avvisi) con contrasto verificato sui temi Dark e Chiaro.
+12. **Regola "a prova di imbecille" (*Poka-Yoke* — Anti-Errore Umano su tutto il programma):**
+    - Impedire gli errori **prima** che accadano: disabilitare con spiegazione chiara i pulsanti incoerenti (es. divieto export verso gestionale di documenti ancora in `SQUADRATURA` o `DA_REVISIONARE`), blocchi anti-doppioni su caricamenti ed esportazioni, protezione anti-doppio clic.
+    - Zero azioni distruttive o irreversibili senza paracadute: sempre conferma chiara in italiano + backup automatico o possibilità di ripristino.
+    - Linguaggio 100% da ufficio nell'interfaccia finale (mai sigle o errori tecnici grezzi come `HTTP 500`, `JSON`, `SHA-256`, `Traceback`), flussi guidati `1 → 2 → 3` e verifica preventiva costante: *"cosa potrebbe cliccare per sbaglio una persona stanca alle 19:00 o al primo giorno senza aver letto il manuale?"*.
+    - **Check `[✓]` attivo di default su tutto a livello generale:** in ogni lista di righe/articoli per import, export, gestionale, cantieri o magazzino, tutte le righe partono selezionate con evidenza discreta su omaggi/regali (`🎁 Prezzo 0`), imballi o spese accessorie, permettendo di togliere la spunta in 1 clic a qualsiasi riga indesiderata pur mantenendo sempre integro il documento originale nell'archivio storico.
 
 ## 4. Governance, Comunicazione e Sicurezza di Sviluppo
 - **Profilo Non-Programmatore:** rispondi sempre in italiano chiaro, dettagliato e strutturato, spiegando il *perché* di ogni scelta tecnica con esempi pratici e senza dare nulla per scontato.

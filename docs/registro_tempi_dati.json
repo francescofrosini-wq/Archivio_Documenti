@@ -42,21 +42,21 @@
       "short_id": "1bd20590",
       "date": "2026-12-26",
       "start_local": "2026-12-26 18:58",
-      "end_local": "2026-12-26 21:52",
+      "end_local": "2026-12-26 22:53",
       "pc": "CASA",
       "model": "Gemini Neon (High)",
-      "user_messages": 40,
-      "user_min": 91.8,
-      "ai_min": 31.0,
+      "user_messages": 54,
+      "user_min": 147.7,
+      "ai_min": 35.7,
       "pause_min": 51.4,
-      "ai_calls_main": 132,
-      "ai_calls_subagents": 105,
-      "input_tokens": 1331760,
-      "cache_read_tokens": 28023087,
-      "output_tokens": 169873,
+      "ai_calls_main": 162,
+      "ai_calls_subagents": 112,
+      "input_tokens": 1435917,
+      "cache_read_tokens": 38011839,
+      "output_tokens": 197955,
       "manual_exclude_min": 0.0,
       "note": "",
-      "active_min": 122.8
+      "active_min": 183.4
     },
     "1c5efe00-b775-4d50-8ca3-c703721c99b4": {
       "session_id": "1c5efe00-b775-4d50-8ca3-c703721c99b4",
@@ -165,7 +165,7 @@
     }
   },
   "git_summary": {
-    "total_commits": 32,
+    "total_commits": 33,
     "by_category": {
       "FUNZIONI": {
         "commits": 11,
@@ -180,8 +180,8 @@
         "lines_added": 3641
       },
       "INFRA": {
-        "commits": 3,
-        "lines_added": 1185
+        "commits": 4,
+        "lines_added": 2290
       },
       "ANALISI_DOCS": {
         "commits": 11,
@@ -197,7 +197,7 @@
       },
       {
         "date": "2026-12-26",
-        "commits": 31,
+        "commits": 32,
         "code_added": 13982,
         "cum_code_est": 13062
       }
@@ -212,5 +212,5 @@
       "total_code_lines": 13478
     }
   },
-  "updated_at": "2026-12-26T21:53:08"
+  "updated_at": "2026-12-26T22:53:46"
 }
