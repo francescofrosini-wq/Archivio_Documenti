@@ -1,4 +1,4 @@
-# Versioni esatte delle sole librerie applicative (generato su Python 3.14.0).
+# Versioni esatte delle sole librerie applicative (generato su Python 3.14.11).
 # Usato da dev/prepara_postazione.bat e dev/inizia_sessione.bat per ambiente identico al 100%.
 # Rigenerato automaticamente a test verdi da dev/chiudi_sessione.bat.
 annotated-doc==0.0.7
