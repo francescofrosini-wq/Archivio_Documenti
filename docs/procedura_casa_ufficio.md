@@ -1,117 +1,127 @@
-# Procedura Completa: Installazione in Ufficio e Continuità Casa ↔ Ufficio
+# Procedura Completa: Ambiente di Sviluppo e Continuità Casa ↔ Ufficio
 
 Questa guida spiega passo dopo passo (senza dare nulla per scontato) come:
-1. **Installare da zero tutto l'ambiente di sviluppo e lavoro sul PC dell'ufficio**;
-2. **Riprendere esattamente la stessa sessione di lavoro tra Casa e Ufficio** con Antigravity e GitHub;
-3. **Tenere sincronizzati i dati aziendali** (archivio documenti, PDF, regole, template) tra i 2 PC su reti diverse.
-
-> **Concetto chiave da ricordare sempre:**
-> - **GitHub (`git pull` / `git push`)** sincronizza il **CODICE** del programma, le regole (`GEMINI.md`), la coda (`CODA_LAVORI.md`) e gli appunti/specifiche (`docs/specifica_vX.Y.Z.md`).
-> - **La cartella Sync (Dropbox / OneDrive / Google Drive)** sincronizza i **DATI AZIENDALI** (database documenti, PDF archiviati, regole, template).
-> - **Le chiavi segrete** (API Key Gemini e future password Email/PEC) sono cifrate con Windows **DPAPI** e restano legate al singolo PC: vanno inserite **una sola volta** su ciascun PC.
+1. **Tenere separati Codice, Dati Aziendali Reali e Dati di Prova (`DEV`)** senza mai far entrare file di sviluppo nel software rilasciato ai clienti;
+2. **Allestire un PC nuovo o allineare Casa e Ufficio** in un clic con la cartella `dev/`;
+3. **Riprendere esattamente la stessa sessione di lavoro tra Casa e Ufficio** con Antigravity e GitHub;
+4. **Tenere sincronizzati i dati aziendali** tra i 2 PC su reti diverse.
 
 ---
 
-## Parte 1 — Prima Installazione Completa sul PC dell'Ufficio (da fare una volta sola)
+## Regola d'Oro — I "3 Cassetti" Separati (identici su Casa e Ufficio)
 
-### 1.1 Installare i 3 programmi base sul PC dell'ufficio
-1. **Python 3.12 (o 3.11+):**
+> **Mai tenere il codice sorgente Git dentro OneDrive, Dropbox o Google Drive!**
+> Git e i servizi cloud litigano sui file interni di `.git` e possono creare conflitti quando lavori da 2 PC.
+
+| Cassetto | Percorso standard su entrambi i PC | Come si sincronizza | Cosa contiene |
+| :--- | :--- | :--- | :--- |
+| **1. Codice & Officina** | **`C:\Sviluppo\Archivio_Documenti`** *(fuori da OneDrive!)* | **Solo GitHub** (`git pull` / `git push`) | Codice, test, `GEMINI.md`, `CODA_LAVORI.md`, specifiche, script `dev/` |
+| **2. Dati Aziendali Reali** | `%LOCALAPPDATA%\ArchivioDocumentiPro` | **Cartella Sync dell'app** (es. `OneDrive\ArchivioDocumenti_Sync`) tramite *Esporta / Importa* | Database SQLite reale, PDF archiviati, backup, chiavi DPAPI (solo locali) |
+| **3. Ambiente di Prova (`DEV`)** | `%LOCALAPPDATA%\ArchivioDocumentiPro_DEV` | **Nessuno** (locale, usa `dev\avvia_dev.bat` su porta `8766`) | Database separato per testare nuove funzioni senza rischiare i dati veri |
+
+### Separazione rigorosa: Prodotto vs Officina di Sviluppo
+Il generatore dell'installer (`installer/build_installer.ps1`) usa una **lista bianca chiusa**: nel software distribuito all'utente finale entrano **solo** `backend/`, `frontend/`, `avvia.bat`, `requirements.txt`, `CHANGELOG.md` e `docs/guida_ufficio.md`.
+Tutta l'officina di progettazione (`dev/`, `tests/`, `GEMINI.md`, `CODA_LAVORI.md`, `docs/roadmap.md`, `docs/specifica_*.md`, `docs/procedura_casa_ufficio.md`, `ruff.toml`, `.venv/`, `.git/`) **non entra mai** nel pacchetto rilasciato.
+
+---
+
+## Parte 1 — Prima Installazione su un PC Nuovo (da fare una volta sola)
+
+### 1.1 Installare i 3 programmi base
+1. **Python 3.12+ (consigliato allineare la stessa versione su Casa e Ufficio, es. Python 3.14):**
    - Scaricalo da `https://www.python.org/downloads/windows/`
-   - **PASSAGGIO FONDAMENTALE:** nella prima schermata dell'installer, spunta la casella in basso **`[✓] Add python.exe to PATH`**, poi clicca *Install Now*.
+   - **PASSAGGIO FONDAMENTALE:** spunta **`[✓] Add python.exe to PATH`**, poi clicca *Install Now*.
 2. **Git per Windows:**
    - Scaricalo da `https://git-scm.com/download/win`
-   - Avvia l'installer lasciando tutte le opzioni predefinite (*Next → Next → Install*). Include **Git Credential Manager**, così al primo accesso ti farà fare il login a GitHub comodamente dal browser.
+   - Installa con le opzioni predefinite (*Next → Next → Install*). Include **Git Credential Manager** per il login a GitHub dal browser.
 3. **Google Antigravity:**
-   - Installa Antigravity sul PC dell'ufficio e accedi con il tuo stesso account Google usato a casa.
+   - Installa Antigravity e accedi con il tuo stesso account Google.
 
-### 1.2 Verificare che Python e Git siano pronti
-Apri **PowerShell** (tasto Windows → scrivi `PowerShell` → Invio) e lancia:
+### 1.2 Scaricare il progetto fuori da OneDrive
+Apri **PowerShell** e lancia:
 ```powershell
-python --version
-git --version
-```
-Se entrambi rispondono con un numero di versione (es. `Python 3.12.x` e `git version 2.x`), è tutto pronto!
-
-### 1.3 Scaricare il progetto da GitHub sul PC dell'ufficio
-Decidi dove mettere la cartella del progetto (es. sul Desktop come a casa) e lancia questi comandi in PowerShell:
-```powershell
-cd "$env:USERPROFILE\Desktop"
-git clone -b sviluppo-v0 https://github.com/francescofrosini-wq/Archivio_Documenti.git
-cd Archivio_Documenti
+New-Item -ItemType Directory -Path "C:\Sviluppo" -Force | Out-Null
+git clone -b sviluppo-v0 https://github.com/francescofrosini-wq/Archivio_Documenti.git "C:\Sviluppo\Archivio_Documenti"
+cd "C:\Sviluppo\Archivio_Documenti"
 git fetch --all --tags
-```
-*(Al primo comando `git clone`, se il repository su GitHub è privato, si aprirà una finestrina del browser per accedere al tuo account GitHub: conferma e il download parte subito.)*
-
-Imposta il tuo nome ed email su Git anche in ufficio (una volta sola, così i commit risultano firmati da te):
-```powershell
-git config user.name "Francesco"
-git config user.email "francescofrosini@gmail.com"
+git config --global user.name "Francesco"
+git config --global user.email "francescofrosini@gmail.com"
 ```
 
-### 1.4 Installare le librerie Python del programma
-Restando nella cartella `Archivio_Documenti` in PowerShell:
-```powershell
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
+### 1.3 Preparare l'ambiente con 1 clic (`dev\prepara_postazione.bat`)
+Fai doppio clic su **`C:\Sviluppo\Archivio_Documenti\dev\prepara_postazione.bat`**.
+Lo script fa tutto in automatico:
+- verifica Git, Python e che la cartella sia fuori da OneDrive;
+- crea l'ambiente virtuale isolato **`.venv`** (non sporca Windows);
+- installa `requirements.txt` + `dev\requirements-dev.txt` (`ruff` e `pip-licenses`);
+- esegue **tutti i test automatici** (gratis, zero API), il controllo qualità **Ruff** e la **verifica licenze commerciali** (zero GPL/AGPL).
 
-### 1.5 Verificare che tutto funzioni con i test automatici (gratis, zero API)
-```powershell
-python -m unittest discover -s tests -p "test_*.py" -v
-```
-Se vedi **`OK`** alla fine (16 test superati in ~1–2 secondi), il PC dell'ufficio è configurato al 100%!
+Se alla fine vedi **`[OK] POSTAZIONE PRONTA AL 100%!`**, apri `C:\Sviluppo\Archivio_Documenti` in Antigravity!
 
-### 1.6 Avviare il programma e fare la configurazione iniziale (una volta sola)
-1. Fai doppio clic su **`avvia.bat`** dentro `Archivio_Documenti` (oppure usa il file unico `Installa_ArchivioDocumentiPro_v0.1.0.cmd` se vuoi l'icona fissa sul Desktop).
-2. Nel browser si apre `http://127.0.0.1:8765/documenti`.
-3. Apri **⚙️ Impostazioni & Sync** nella barra laterale sinistra:
-   - Inserisci la tua **API Key Gemini** e premi **Salva API Key** *(cifrata localmente DPAPI su questo PC)*.
-   - Imposta il percorso della **Cartella Sync condivisa** sul PC dell'ufficio (es. `C:\Users\...\Dropbox\ArchivioDocumenti_Sync` o OneDrive/Google Drive) e premi **Salva percorso**.
-   - Se a casa hai già esportato i dati, premi **⬇️ Importa da Sync** per allineare subito archivio, PDF, profilo azienda, regole e template!
+### 1.4 Configurazione iniziale dell'app (una volta sola per ciascun PC)
+1. Avvia l'app reale con doppio clic su **`avvia.bat`** (`http://127.0.0.1:8765/documenti`).
+2. Vai in **⚙️ Impostazioni & Sync**:
+   - Inserisci la tua **API Key Gemini** e premi **Salva API Key** *(cifrata localmente DPAPI su quel PC)*.
+   - Imposta il percorso della **Cartella Sync condivisa** (es. `OneDrive\ArchivioDocumenti_Sync` o Dropbox) e premi **Salva percorso**.
+   - Se dall'altro PC hai già esportato dati, premi **⬇️ Importa da Sync**.
 
 ---
 
-## Parte 2 — Routine Giornaliera: Passare da Casa → Ufficio (e da Ufficio → Casa)
+## Parte 2 — Migrazione Una-Tantum del PC di Casa (per allinearlo all'Ufficio in 3 passi)
 
-### Quando FINISCI di lavorare sul PC attuale (es. Casa prima di andare in Ufficio)
-1. **Dati dell'app (se hai archiviato/modificato documenti):**
-   - Nell'app web vai su **⚙️ Impostazioni & Sync** → premi **⬆️ Esporta verso Sync**.
-   - Attendi qualche secondo che l'icona di Dropbox / OneDrive / Google Drive termini il caricamento.
-2. **Sviluppo & Sessione Antigravity:**
-   - Prima di chiudere la chat, chiedi ad Antigravity:
-     > *"Aggiorna lo stato nel file `docs/specifica_vX.Y.Z.md`, fai commit e push su GitHub del branch corrente e dei tag."*
-   - Oppure da PowerShell nella cartella del progetto:
-     ```powershell
-     git status
-     git push origin HEAD --tags
-     ```
+Se sul PC di Casa avevi ancora il progetto sul Desktop / dentro OneDrive, bastano **3 passi** (i tuoi dati aziendali reali in `%LOCALAPPDATA%\ArchivioDocumentiPro` e la tua API Key DPAPI **non si perdono e non vanno re-inseriti**!):
 
-### Quando ARRIVI sull'altro PC (es. Ufficio)
-1. **Aggiorna il codice e gli appunti da GitHub** (apri PowerShell in `Archivio_Documenti` oppure fallo fare ad Antigravity):
+1. **Verifica la vecchia cartella di Casa** (solo per sicurezza, che non ci siano modifiche dimenticate):
+   - Apri PowerShell nella vecchia cartella di Casa e lancia `git status`. Se dice `working tree clean`, sei tranquillo al 100%.
+2. **Scarica nella nuova posizione standard fuori da OneDrive:**
    ```powershell
-   git fetch --all --tags
-   git checkout sviluppo-v0
-   git pull origin sviluppo-v0
+   New-Item -ItemType Directory -Path "C:\Sviluppo" -Force | Out-Null
+   git clone -b sviluppo-v0 https://github.com/francescofrosini-wq/Archivio_Documenti.git "C:\Sviluppo\Archivio_Documenti"
    ```
-   *(Se stai lavorando su un branch dedicato, es. `feat/v0.1.1`, usa quel nome al posto di `sviluppo-v0`.)*
-2. **Aggiorna eventuali nuove librerie (solo se `requirements.txt` è cambiato):**
-   ```powershell
-   python -m pip install -r requirements.txt
-   ```
-3. **Dati dell'app (se avevi esportato dall'altro PC):**
-   - Avvia l'app: se ci sono novità nella cartella Sync comparirà automaticamente la barra gialla in alto → clicca **Apri Sync** → **⬇️ Importa da Sync**.
-4. **Riprendi la sessione in Antigravity senza perdere il filo:**
-   - Apri la cartella `Archivio_Documenti` in Antigravity.
-   - Apri una nuova chat e incolla questo messaggio pronto:
-     > `Leggi @GEMINI.md, @CODA_LAVORI.md e @docs/specifica_v0.1.1.md. Dimmi a che punto siamo rimasti e riprendiamo esattamente da lì.`
+   *(Controlla anche `python --version`: se a Casa hai una versione più vecchia di Python 3.12, aggiornala a Python 3.14 come in Ufficio.)*
+3. **Allinea tutto in 1 clic:**
+   - Fai doppio clic su **`C:\Sviluppo\Archivio_Documenti\dev\prepara_postazione.bat`**.
+   - Quando vedi `[OK] POSTAZIONE PRONTA AL 100%!`, apri **`C:\Sviluppo\Archivio_Documenti`** in Antigravity!
+   - *(La vecchia cartella sul Desktop/OneDrive potrai poi eliminarla con calma quando vorrai.)*
 
 ---
 
-## Parte 3 — Risoluzione Rapida dei 3 Imprevisti Più Comuni
+## Parte 3 — Routine Giornaliera: Casa ↔ Ufficio (con gli script 1-clic)
 
-1. **`python` non è riconosciuto in PowerShell:**
-   - Rilancia l'installer di Python → *Modify* → assicurati di spuntare **`Add Python to environment variables (PATH)`**, poi chiudi e riapri PowerShell.
+### Quando ARRIVI sul PC (Casa o Ufficio)
+1. Fai doppio clic su **`dev\inizia_sessione.bat`**: scarica le ultime novità da GitHub (`git fetch --all --tags` + `git pull`), aggiorna `.venv` se serve e lancia i test rapidi.
+2. **Dati aziendali:** se avevi esportato dati dall'altro PC, avvia l'app (`avvia.bat`) e clicca **Apri Sync → ⬇️ Importa da Sync**.
+3. **Riprendi la sessione in Antigravity** incollando questo messaggio pronto:
+   > `Leggi @GEMINI.md, @CODA_LAVORI.md e @docs/specifica_v0.1.1.md. Dimmi a che punto siamo rimasti e riprendiamo esattamente da lì.`
+
+### Quando vuoi fare PROVE senza rischiare i dati reali
+- Fai doppio clic su **`dev\avvia_dev.bat`**: apre un'istanza separata su **`http://127.0.0.1:8766/documenti`** con un database tutto suo (`%LOCALAPPDATA%\ArchivioDocumentiPro_DEV`). I dati reali su porta `8765` restano intoccati!
+
+### Quando FINISCI di lavorare sul PC
+1. **Dati reali (se modificati):** nell'app su porta `8765` vai in **⚙️ Impostazioni & Sync → ⬆️ Esporta verso Sync** e attendi la fine del caricamento cloud.
+2. **Codice & Appunti:** fai doppio clic su **`dev\chiudi_sessione.bat`** per verificare test, Ruff e stato Git; poi chiedi ad Antigravity:
+   > *"Aggiorna lo stato nel file `docs/specifica_vX.Y.Z.md`, fai commit e push su GitHub del branch corrente e dei tag."*
+
+---
+
+## Parte 4 — Struttura dei Branch su GitHub
+
+- **`main`** *(Branch predefinito su GitHub)*: contiene sempre e solo l'ultima **versione stabile rilasciata** (es. `v0.1.0`, poi `v0.1.1`, `v0.2.0`...).
+- **`sviluppo-v0`** *(o branch dedicati `feat/v0.1.1`, `feat/v0.2.0`)*: branch di lavorazione attiva condiviso tra Casa e Ufficio.
+- **Tag Git** (`v0.0.0-archivio-v3.1.6`, `v0.1.0`, ...): fotografie storiche congelate e permanenti di ogni versione.
+
+**Come verificare/impostare `main` come branch predefinito su GitHub (una volta sola dal browser):**
+1. Apri `https://github.com/francescofrosini-wq/Archivio_Documenti/settings/branches`.
+2. Alla voce **Default branch**, clicca le due freccette di cambio branch (`⇄`).
+3. Seleziona **`main`** e conferma con **Update**.
+
+---
+
+## Parte 5 — Risoluzione Rapida degli Imprevisti Più Comuni
+
+1. **`git` o `python` non riconosciuti subito dopo l'installazione:**
+   - Chiudi completamente PowerShell e Antigravity e riaprili: Windows carica il nuovo `PATH` solo nelle finestre aperte dopo l'installazione.
 2. **Git chiede login o dà errore autenticazione su GitHub:**
-   - Su Windows lancia `git pull` da PowerShell (non in finestra nascosta): si aprirà la finestra blu di **GitHub Credential Manager** per autenticarti col browser.
-3. **Ho modificato un file su PC 2 dimenticandomi di fare `git pull` prima:**
-   - Nessun panico! Chiedi ad Antigravity: *"Controlla `git status` e allineami con `origin/sviluppo-v0` senza perdere le mie modifiche"*: grazie a Git non si perde mai nulla.
+   - Lancia `git pull` da una normale finestra PowerShell: si aprirà **GitHub Credential Manager** per autenticarti col browser.
+3. **Ho modificato un file su PC 2 dimenticandomi di lanciare `dev\inizia_sessione.bat` prima:**
+   - Nessun panico! Chiedi ad Antigravity: *"Controlla `git status` e allineami con `origin/sviluppo-v0` senza perdere le mie modifiche"*.
