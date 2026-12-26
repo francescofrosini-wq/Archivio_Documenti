@@ -26,7 +26,7 @@ set "VENV_RUFF=%CD%\.venv\Scripts\ruff.exe"
 if exist "%VENV_PY%" (
     echo [INFO] Esecuzione test automatici prima di chiudere ...
     "%VENV_PY%" -m unittest discover -s tests -p "test_*.py"
-    if %errorlevel% neq 0 (
+    if errorlevel 1 (
         echo [ATTENZIONE] Alcuni test sono falliti! Sistema prima di fare push.
     ) else (
         echo [OK] Test automatici verdi.
@@ -37,7 +37,7 @@ if exist "%VENV_RUFF%" (
     echo.
     echo [INFO] Controllo Ruff ...
     "%VENV_RUFF%" check backend tests
-    if %errorlevel% equ 0 echo [OK] Ruff pulito.
+    if not errorlevel 1 echo [OK] Ruff pulito.
 )
 
 echo.
