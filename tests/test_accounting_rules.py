@@ -231,10 +231,10 @@ class TestV01StorageAndDomain(unittest.TestCase):
             data_ddt="10/12/2026",
             pdf_path=str(arch1),
             pdf_sha256="sha1",
-            totale_dichiarato=122.0,
-            imponibile=100.0,
-            iva_importo=22.0,
-            totale_ivato=122.0,
+            totale_dichiarato=183.0,
+            imponibile=150.0,
+            iva_importo=33.0,
+            totale_ivato=183.0,
             data_scadenza=None,
             riferimenti_ddt=None,
             ddt_cieco=False,
@@ -242,7 +242,7 @@ class TestV01StorageAndDomain(unittest.TestCase):
             righe_in=[{"codice_articolo": "A1", "descrizione": "Cavo", "quantita": 10, "prezzo_unitario": 10.0}],
             extracted_text="Documento di Trasporto n. DDT-10",
         )
-        self.assertEqual(stato1, "OK")
+        self.assertEqual(stato1, "SQUADRATURA")
         self.assertFalse(merged1)
 
         doc_id2, stato2, merged2 = save_extracted_document(

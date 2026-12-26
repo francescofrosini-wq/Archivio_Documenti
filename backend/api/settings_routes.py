@@ -11,8 +11,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from backend.api.security import get_activity, verify_local_mutation
-from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, get_network_mode, get_paths
-from backend.domain.validators import generate_company_aliases
+from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, SQUARING_TOLERANCE_EUR, get_network_mode, get_paths
+from backend.domain.rules_engine import list_rules
+from backend.domain.validators import check_recipient_matches_company, generate_company_aliases
 from backend.pipeline.gemini_client import (
     discover_google_models,
     get_configured_ai_models,
@@ -53,6 +54,11 @@ class CompanyPayload(BaseModel):
     azienda_nome: str = ""
     azienda_piva: str = ""
     azienda_alias: str = ""
+
+
+class AddCompanyAliasPayload(BaseModel):
+    alias: str
+    doc_id: Optional[int] = None
 
 
 class SyncFolderPayload(BaseModel):
@@ -168,6 +174,58 @@ def api_set_ai_preferences(payload: AiPreferencesPayload) -> Dict[str, Any]:
 def api_set_company(payload: CompanyPayload) -> Dict[str, Any]:
     db.set_company_profile(payload.azienda_nome, payload.azienda_piva, payload.azienda_alias)
     return {"ok": True, "company_profile": db.get_company_profile()}
+
+
+@router.post("/settings/company/add-alias", dependencies=[Depends(verify_local_mutation)])
+def api_add_company_alias(payload: AddCompanyAliasPayload) -> Dict[str, Any]:
+    """Aggiunge un nuovo alias aziendale in 1 clic e rivaluta opzionalmente lo stato del documento indicato."""
+    new_alias = str(payload.alias or "").strip()
+    if not new_alias:
+        return JSONResponse(status_code=400, content={"ok": False, "detail": "Alias aziendale vuoto."})
+
+    prof = db.get_company_profile()
+    existing_list = [a.strip() for a in (prof.get("alias") or "").split(",") if a.strip()]
+    if not any(a.lower() == new_alias.lower() for a in existing_list):
+        existing_list.append(new_alias)
+        db.set_company_profile(prof.get("nome") or "", prof.get("piva") or "", ", ".join(existing_list))
+        db.add_log("INFO", "COMPANY", f"Aggiunto nuovo alias aziendale: '{new_alias}'.", documento_id=payload.doc_id)
+
+    updated_doc = None
+    if payload.doc_id:
+        doc = db.get_document_detail(int(payload.doc_id))
+        if doc:
+            new_prof = db.get_company_profile()
+            ok_comp, comp_reason = check_recipient_matches_company(
+                str(doc.get("destinatario_nome") or ""),
+                str(doc.get("destinatario_piva") or ""),
+                profile=new_prof,
+                active_rules=list_rules(only_active=True),
+            )
+            if ok_comp and str(doc.get("stato") or "").upper() == "DA_REVISIONARE":
+                tipo_d = str(doc.get("tipo_documento") or "").upper()
+                squad = doc.get("squadratura")
+                if tipo_d not in ("DA_REVISIONARE", "CONTO_VISIONE"):
+                    if squad is not None and float(squad) > SQUARING_TOLERANCE_EUR and tipo_d not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
+                        next_stato = "SQUADRATURA"
+                        next_motivo = f"Squadratura di {float(squad):.2f} €."
+                    else:
+                        next_stato = "OK"
+                        next_motivo = ""
+                    with db.get_conn() as conn:
+                        conn.execute(
+                            "UPDATE documenti SET stato = ?, motivo_revisione = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+                            (next_stato, next_motivo, int(payload.doc_id)),
+                        )
+            updated_doc = db.get_document_detail(int(payload.doc_id))
+            _ = comp_reason
+
+    return {
+        "ok": True,
+        "alias_added": new_alias,
+        "company_profile": db.get_company_profile(),
+        "document": updated_doc,
+        "message": f"Alias '{new_alias}' aggiunto al profilo aziendale.",
+    }
 
 
 @router.post("/settings/company/aliases", dependencies=[Depends(verify_local_mutation)])

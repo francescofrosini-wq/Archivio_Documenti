@@ -17,8 +17,8 @@ from backend.config import SQUARING_TOLERANCE_EUR
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.reconciliation import reconcile_month
 from backend.domain.rules_engine import analyze_document_for_review
-from backend.domain.smart_merge import save_extracted_document
-from backend.domain.validators import compute_ddt_key, normalize_tipo_doc
+from backend.domain.smart_merge import merge_orphan_into_document, save_extracted_document
+from backend.domain.validators import compute_ddt_key, norm_vendor_key, normalize_tipo_doc
 from backend.pipeline.gemini_client import (
     analyze_document_gaps_with_gemini,
     extract_pdf_with_gemini,
@@ -44,6 +44,10 @@ class ExtractPagesPayload(BaseModel):
 class ReprocessPayload(BaseModel):
     mode: str = "flash"  # flash | pro | free
     template_id: Optional[int] = None
+
+
+class MergeIntoPayload(BaseModel):
+    target_doc_id: int
 
 
 def _to_optional_float(val: Any) -> Optional[float]:
@@ -94,6 +98,97 @@ def api_document_detail(doc_id: int) -> Dict[str, Any]:
     if not doc:
         raise HTTPException(status_code=404, detail="Documento non trovato.")
     return {"ok": True, "document": doc}
+
+
+@router.get("/documents/{doc_id}/neighbors")
+def api_document_neighbors(doc_id: int) -> Dict[str, Any]:
+    """Restituisce precedente, successivo e prossimo documento DA_REVISIONARE/SQUADRATURA per navigazione rapida."""
+    all_docs = [d for d in db.list_documents() if str(d.get("stato") or "").upper() != "SCARTATO"]
+    ids = [int(d["id"]) for d in all_docs]
+    prev_id = None
+    next_id = None
+    if doc_id in ids:
+        idx = ids.index(doc_id)
+        if idx > 0:
+            prev_id = ids[idx - 1]
+        if idx < len(ids) - 1:
+            next_id = ids[idx + 1]
+
+    review_ids = [
+        int(d["id"])
+        for d in all_docs
+        if str(d.get("stato") or "").upper() in ("DA_REVISIONARE", "SQUADRATURA")
+    ]
+    others_review = [rid for rid in review_ids if rid != doc_id]
+    next_review_id = None
+    if others_review:
+        after = [rid for rid in others_review if rid < doc_id]  # lista ordinata DESC per id
+        next_review_id = after[0] if after else others_review[0]
+
+    return {
+        "ok": True,
+        "prev_id": prev_id,
+        "next_id": next_id,
+        "next_review_id": next_review_id,
+        "remaining_review_count": len(others_review),
+    }
+
+
+@router.get("/documents/{doc_id}/merge-candidates")
+def api_document_merge_candidates(doc_id: int) -> Dict[str, Any]:
+    """Suggerisce i migliori documenti madre in cui unire un documento orfano (stesso fornitore/data in cima)."""
+    src = db.get_document_detail(doc_id)
+    if not src:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    src_vend = norm_vendor_key(str(src.get("fornitore") or ""))
+    src_date = str(src.get("data_ddt") or "")[:10]
+    src_ym = (src.get("anno"), src.get("mese"))
+
+    candidates = []
+    for d in db.list_documents():
+        if int(d["id"]) == doc_id or str(d.get("stato") or "").upper() == "SCARTATO":
+            continue
+        score = 0
+        d_vend = norm_vendor_key(str(d.get("fornitore") or ""))
+        if src_vend and d_vend and (src_vend in d_vend or d_vend in src_vend):
+            score += 50
+        if src_date and str(d.get("data_ddt") or "")[:10] == src_date:
+            score += 30
+        elif (d.get("anno"), d.get("mese")) == src_ym:
+            score += 10
+        if str(d.get("stato") or "").upper() in ("SQUADRATURA", "DA_REVISIONARE"):
+            score += 15
+        candidates.append(
+            {
+                "id": d["id"],
+                "fornitore": d.get("fornitore") or "",
+                "tipo_documento": d.get("tipo_documento") or "",
+                "numero_ddt": d.get("numero_ddt") or "",
+                "data_ddt": d.get("data_ddt") or "",
+                "stato": d.get("stato") or "",
+                "totale_calcolato": d.get("totale_calcolato") or 0.0,
+                "score": score,
+            }
+        )
+    candidates.sort(key=lambda c: (-c["score"], -int(c["id"])))
+    return {"ok": True, "candidates": candidates[:40]}
+
+
+@router.post("/documents/{doc_id}/merge-into", dependencies=[Depends(verify_local_mutation)])
+def api_document_merge_into(doc_id: int, payload: MergeIntoPayload) -> Dict[str, Any]:
+    """Unisce righe e PDF di doc_id (orfano) dentro target_doc_id ed elimina l'orfano."""
+    try:
+        res = merge_orphan_into_document(doc_id, payload.target_doc_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        **res,
+        "document": db.get_document_detail(res["target_doc_id"]),
+        "message": f"Documento #{doc_id} unito in #{res['target_doc_id']} (+{res['added_rows']} righe) ed eliminato.",
+    }
 
 
 @router.get("/documents/{doc_id}/pdf")

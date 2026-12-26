@@ -150,6 +150,16 @@ def save_extracted_document(
             )
         elif existing:
             doc_id = int(existing["id"])
+            # Protezione Smart Merge su documenti gia' confermati OK: non mescolare silenziosamente nuove righe!
+            if str(existing["stato"] or "").upper() == "OK":
+                add_log(
+                    "WARN",
+                    "SMART_MERGE",
+                    f"Doc #{doc_id} ({ddt_key[:12]}) già confermato OK: fusione automatica bloccata per sicurezza.",
+                    documento_id=doc_id,
+                )
+                return doc_id, "OK", False
+
             merged = True
             final_pdf_path = merge_pdf_files(existing["pdf_path"], pdf_path, doc_id)
             prev_rows = [
@@ -342,3 +352,135 @@ def save_extracted_document(
             )
 
     return doc_id, stato, merged
+
+
+def merge_orphan_into_document(source_doc_id: int, target_doc_id: int) -> Dict[str, Any]:
+    """Unisce righe e PDF di un documento orfano (source) dentro il documento madre (target) ed elimina l'orfano."""
+    src_id = int(source_doc_id)
+    tgt_id = int(target_doc_id)
+    if src_id == tgt_id:
+        raise ValueError("Impossibile unire un documento con sé stesso.")
+
+    with get_conn() as conn:
+        src_doc = conn.execute("SELECT * FROM documenti WHERE id = ?", (src_id,)).fetchone()
+        tgt_doc = conn.execute("SELECT * FROM documenti WHERE id = ?", (tgt_id,)).fetchone()
+        if not src_doc:
+            raise LookupError(f"Documento orfano #{src_id} non trovato.")
+        if not tgt_doc:
+            raise LookupError(f"Documento destinazione #{tgt_id} non trovato.")
+
+        row_cols = (
+            "codice_articolo, codice_bobina, descrizione, unita_misura, quantita, moltiplicatore, "
+            "prezzo_unitario, sconti, prezzo_netto, importo_calcolato, importo_dichiarato, "
+            "aliquota_iva, note"
+        )
+        tgt_rows = [
+            dict(r)
+            for r in conn.execute(f"SELECT {row_cols} FROM righe WHERE documento_id = ? ORDER BY id ASC", (tgt_id,)).fetchall()
+        ]
+        src_rows = [
+            dict(r)
+            for r in conn.execute(f"SELECT {row_cols} FROM righe WHERE documento_id = ? ORDER BY id ASC", (src_id,)).fetchall()
+        ]
+
+        seen_keys = {_row_dedup_key(r) for r in tgt_rows}
+        combined_rows = list(tgt_rows)
+        added_rows = 0
+        skipped_rows = 0
+        for r in src_rows:
+            rk = _row_dedup_key(r)
+            if rk not in seen_keys:
+                seen_keys.add(rk)
+                combined_rows.append(r)
+                added_rows += 1
+            else:
+                skipped_rows += 1
+
+        recalc_corrs: List[str] = []
+        righe_final, tot_calc = recalc_lines_and_total(combined_rows, collect_corrections=recalc_corrs)
+        imponibile = tgt_doc["imponibile"] if tgt_doc["imponibile"] is not None else src_doc["imponibile"]
+        tot_dich = tgt_doc["totale_dichiarato"] if tgt_doc["totale_dichiarato"] is not None else src_doc["totale_dichiarato"]
+        tot_ref, squad = compute_squaring(imponibile, tot_dich, tot_calc)
+
+        merged_pdf_path = merge_pdf_files(tgt_doc["pdf_path"], src_doc["pdf_path"], tgt_id)
+        tipo_norm = str(tgt_doc["tipo_documento"] or "DA_REVISIONARE").strip().upper()
+        cur_stato = str(tgt_doc["stato"] or "DA_REVISIONARE").strip().upper()
+        cur_motivo = str(tgt_doc["motivo_revisione"] or "").strip()
+
+        if tipo_norm == "DA_REVISIONARE":
+            new_stato = "DA_REVISIONARE"
+        elif squad is not None and squad > SQUARING_TOLERANCE_EUR and tipo_norm not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
+            new_stato = "SQUADRATURA"
+            cur_motivo = f"Squadratura di {squad:.2f} € (calc={tot_calc:.2f}, rif={float(tot_ref or 0.0):.2f})."
+        elif cur_stato in ("SQUADRATURA", "DA_REVISIONARE") and (squad is None or squad <= SQUARING_TOLERANCE_EUR):
+            new_stato = "OK"
+            cur_motivo = ""
+        else:
+            new_stato = cur_stato
+
+        extra_obj: Dict[str, Any] = {}
+        if tgt_doc["extra_json"]:
+            try:
+                parsed = json.loads(tgt_doc["extra_json"])
+                if isinstance(parsed, dict):
+                    extra_obj = parsed
+            except Exception:
+                extra_obj = {}
+        corrs = list(extra_obj.get("auto_corrections") or []) if isinstance(extra_obj.get("auto_corrections"), list) else []
+        corrs.append(f"Unito manualmente documento orfano #{src_id} (+{added_rows} righe, {skipped_rows} duplicate saltate, PDF unito).")
+        corrs.extend(recalc_corrs)
+        extra_obj["auto_corrections"] = corrs
+
+        conn.execute(
+            """
+            UPDATE documenti
+            SET pdf_path = ?, imponibile = ?, totale_dichiarato = ?, totale_calcolato = ?,
+                squadratura = ?, stato = ?, motivo_revisione = ?, extra_json = ?,
+                updated_by_device = ?, updated_at = datetime('now', 'localtime')
+            WHERE id = ?
+            """,
+            (
+                merged_pdf_path,
+                imponibile,
+                tot_dich,
+                tot_calc,
+                squad,
+                new_stato,
+                cur_motivo,
+                json.dumps(extra_obj, ensure_ascii=False),
+                get_setting("device_id"),
+                tgt_id,
+            ),
+        )
+        conn.execute("DELETE FROM righe WHERE documento_id = ?", (tgt_id,))
+        for r in righe_final:
+            conn.execute(
+                """
+                INSERT INTO righe (
+                    documento_id, codice_articolo, codice_bobina, descrizione, unita_misura,
+                    quantita, moltiplicatore, prezzo_unitario, sconti, prezzo_netto,
+                    importo_calcolato, importo_dichiarato, aliquota_iva, note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tgt_id, r["codice_articolo"], r.get("codice_bobina", ""), r["descrizione"], r["unita_misura"],
+                    r["quantita"], r["moltiplicatore"], r["prezzo_unitario"], r["sconti"], r["prezzo_netto"],
+                    r["importo_calcolato"], r["importo_dichiarato"], r["aliquota_iva"], r["note"],
+                ),
+            )
+        conn.execute("DELETE FROM documenti WHERE id = ?", (src_id,))
+
+    add_log(
+        "INFO",
+        "MERGE_ORPHAN",
+        f"Unito documento orfano #{src_id} in #{tgt_id} (+{added_rows} righe, tot={tot_calc:.2f}, stato={new_stato}).",
+        documento_id=tgt_id,
+    )
+    return {
+        "target_doc_id": tgt_id,
+        "deleted_orphan_id": src_id,
+        "added_rows": added_rows,
+        "skipped_rows": skipped_rows,
+        "totale_calcolato": tot_calc,
+        "stato": new_stato,
+    }
