@@ -214,6 +214,22 @@ def find_document_by_sha256(sha256_hex: str) -> Optional[Dict[str, Any]]:
     return dict(row) if row else None
 
 
+def _enrich_doc_extra(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Espone in modo leggibile auto_corrections e auto_corrections_count estratti da extra_json."""
+    corrs: List[str] = []
+    raw_extra = doc.get("extra_json")
+    if raw_extra:
+        try:
+            obj = json.loads(raw_extra)
+            if isinstance(obj, dict) and isinstance(obj.get("auto_corrections"), list):
+                corrs = [str(x) for x in obj["auto_corrections"] if str(x).strip()]
+        except Exception:
+            corrs = []
+    doc["auto_corrections"] = corrs
+    doc["auto_corrections_count"] = len(corrs)
+    return doc
+
+
 def list_documents(
     anno: Optional[int] = None,
     mese: Optional[int] = None,
@@ -250,7 +266,7 @@ def list_documents(
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with get_conn() as conn:
         rows = conn.execute(f"SELECT * FROM documenti {where} ORDER BY id DESC", tuple(params)).fetchall()
-    return [dict(r) for r in rows]
+    return [_enrich_doc_extra(dict(r)) for r in rows]
 
 
 def get_document_detail(doc_id: int) -> Optional[Dict[str, Any]]:
@@ -259,7 +275,7 @@ def get_document_detail(doc_id: int) -> Optional[Dict[str, Any]]:
         row = conn.execute("SELECT * FROM documenti WHERE id = ?", (int(doc_id),)).fetchone()
         if not row:
             return None
-        doc = dict(row)
+        doc = _enrich_doc_extra(dict(row))
         righe_rows = conn.execute(
             "SELECT * FROM righe WHERE documento_id = ? ORDER BY id ASC", (int(doc_id),)
         ).fetchall()

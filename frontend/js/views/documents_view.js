@@ -200,7 +200,10 @@ function renderDocsRows(ctx) {
       <td class="num">${formatEuro(d.totale_calcolato)}</td>
       <td class="num">${formatEuro(d.imponibile ?? d.totale_dichiarato)}</td>
       <td class="num">${d.squadratura != null ? Number(d.squadratura).toFixed(2) : "--"}</td>
-      <td><span class="badge ${statusBadgeClass(d.stato)}">${esc(d.stato)}</span></td>
+      <td>
+        <span class="badge ${statusBadgeClass(d.stato)}">${esc(d.stato)}</span>
+        ${(d.auto_corrections_count || 0) > 0 ? `<span title="${d.auto_corrections_count} correzioni automatiche applicate" style="margin-left:4px;cursor:help;">🔧</span>` : ""}
+      </td>
       <td class="hint">${esc(d.modello_ai || "")}</td>
       <td><button type="button" class="sm nav-popout" data-pop-doc="${d.id}" title="Apri #${d.id} in nuova finestra">↗</button></td>
     </tr>

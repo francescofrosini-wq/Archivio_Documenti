@@ -128,10 +128,13 @@ def _sanitize_discounts(
         if sc_num is not None and abs(sc_num - iva_val) < 1e-6:
             no_discount_evidence = False
             if imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
-                imp_no_sc = round(qty * molt * p_unit, 2)
-                imp_with_sc = round(qty * molt * p_unit * parse_sconti_cascata(sconti), 2)
-                if abs(imp_dich - imp_no_sc) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_sc) > SQUARING_TOLERANCE_EUR:
-                    no_discount_evidence = True
+                sc_factor = parse_sconti_cascata(sconti)
+                for m_cand in (molt,) + tuple(m for m in VALID_MULTIPLIERS if abs(m - molt) > 1e-9):
+                    imp_no_sc = round(qty * m_cand * p_unit, 2)
+                    imp_with_sc = round(qty * m_cand * p_unit * sc_factor, 2)
+                    if abs(imp_dich - imp_no_sc) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_sc) > SQUARING_TOLERANCE_EUR:
+                        no_discount_evidence = True
+                        break
             elif p_unit > 0 and p_netto > 0 and abs(p_netto - p_unit) <= 1e-6:
                 no_discount_evidence = True
             elif imp_dich is None and p_netto <= 0:
@@ -147,60 +150,87 @@ def _sanitize_discounts(
     return sconti, note_str
 
 
-def recalc_lines_and_total(righe_in: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], float]:
-    """Normalizza e ricalcola tutte le righe articolo applicando le Regole 1 e 2."""
+def recalc_lines_and_total(
+    righe_in: List[Dict[str, Any]],
+    default_divisor: Optional[float] = None,
+    collect_corrections: Optional[List[str]] = None,
+) -> Tuple[List[Dict[str, Any]], float]:
+    """Normalizza e ricalcola tutte le righe applicando Regole 1-2, SET_DIVISORE e guardia moltiplicatore anche su 1.0."""
     out: List[Dict[str, Any]] = []
     tot_calc = 0.0
     seen_bobine: Set[str] = set()
+    rule_mult: Optional[float] = None
+    if default_divisor is not None and default_divisor > 0:
+        rule_mult = normalize_multiplier_candidate(float(default_divisor))
 
-    for r in righe_in or []:
+    for idx, r in enumerate(righe_in or [], start=1):
         qty = _to_float(r.get("quantita"), 0.0)
         p_unit, molt = parse_price_and_multiplier(r.get("prezzo_unitario"), r.get("moltiplicatore"))
         p_netto = _to_float(r.get("prezzo_netto"), 0.0)
-        note_str = str(r.get("note") or r.get("note_riga") or "").strip()
+        orig_note = str(r.get("note") or r.get("note_riga") or "").strip()
+        note_str = orig_note
         imp_dich = _to_optional_float(r.get("importo_dichiarato"))
         iva_val = _to_optional_float(r.get("aliquota_iva"))
 
         # Regola 1: sconti puliti e guardie anti-divisore / anti-IVA
+        note_before = note_str
         sconti, note_str = _sanitize_discounts(
             r.get("sconti"), qty, molt, p_unit, p_netto, imp_dich, iva_val, note_str
         )
+        if collect_corrections is not None and note_str != note_before:
+            added = note_str[len(note_before) :].lstrip(" |")
+            if added:
+                collect_corrections.append(f"Riga {idx}: {added}")
 
         # Regola 2: codice bobina solo numerico e univoco per riga articolo
         bobina, bobina_note = sanitize_codice_bobina(r.get("codice_bobina"))
         if bobina_note:
             note_str = _append_note(note_str, bobina_note)
+            if collect_corrections is not None:
+                collect_corrections.append(f"Riga {idx}: {bobina_note}")
         if bobina:
             if bobina in seen_bobine:
-                note_str = _append_note(
-                    note_str,
-                    f"Codice bobina duplicato '{bobina}' rimosso da questa riga (univoco per riga, Regola 2).",
-                )
+                dup_msg = f"Codice bobina duplicato '{bobina}' rimosso da questa riga (univoco per riga, Regola 2)."
+                note_str = _append_note(note_str, dup_msg)
+                if collect_corrections is not None:
+                    collect_corrections.append(f"Riga {idx}: {dup_msg}")
                 bobina = ""
             else:
                 seen_bobine.add(bobina)
 
         unit_eff = p_netto if p_netto > 0 else (p_unit * parse_sconti_cascata(sconti))
 
-        # Riallineamento automatico moltiplicatore se coerente con importo dichiarato di riga
-        if imp_dich is not None and abs(molt - 1.0) > 1e-9 and qty > 0 and unit_eff > 0:
-            imp_with_molt = round(qty * molt * unit_eff, 2)
-            imp_no_molt = round(qty * unit_eff, 2)
-            if abs(imp_dich - imp_no_molt) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_molt) > SQUARING_TOLERANCE_EUR:
-                note_str = _append_note(
-                    note_str,
-                    f"Molt. corretto automaticamente {molt} -> 1.0 (coerente con importo dichiarato).",
-                )
-                molt = 1.0
-            elif abs(imp_dich - imp_with_molt) > SQUARING_TOLERANCE_EUR:
+        # Applicazione regola utente SET_DIVISORE se la riga non ha un moltiplicatore esplicito (< 1.0)
+        if rule_mult is not None and abs(rule_mult - 1.0) > 1e-9 and abs(molt - 1.0) <= 1e-9:
+            apply_rule_div = True
+            if imp_dich is not None and qty > 0 and unit_eff > 0:
+                imp_as_is = round(qty * unit_eff, 2)
+                imp_with_rule = round(qty * rule_mult * unit_eff, 2)
+                # Non forzare il divisore se la riga quadrava gia' esattamente con 1.0
+                if abs(imp_dich - imp_as_is) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_rule) > SQUARING_TOLERANCE_EUR:
+                    apply_rule_div = False
+            if apply_rule_div:
+                molt = rule_mult
+                div_msg = f"Applicato divisore da regola utente SET_DIVISORE (molt={molt})."
+                note_str = _append_note(note_str, div_msg)
+                if collect_corrections is not None:
+                    collect_corrections.append(f"Riga {idx}: {div_msg}")
+
+        # Riallineamento automatico moltiplicatore (anche quando Gemini ha lasciato 1.0 dimenticando /10../10000!)
+        if imp_dich is not None and qty > 0 and unit_eff > 0:
+            imp_curr = round(qty * molt * unit_eff, 2)
+            if abs(imp_dich - imp_curr) > SQUARING_TOLERANCE_EUR:
                 for candidate in VALID_MULTIPLIERS:
                     if abs(candidate - molt) <= 1e-9:
                         continue
                     if abs(imp_dich - round(qty * candidate * unit_eff, 2)) <= SQUARING_TOLERANCE_EUR:
-                        note_str = _append_note(
-                            note_str,
-                            f"Molt. riallineato {molt} -> {candidate} (coerente con importo dichiarato).",
+                        molt_msg = (
+                            f"Molt. riallineato automaticamente {molt} -> {candidate} "
+                            f"(coerente con importo dichiarato {imp_dich:.2f})."
                         )
+                        note_str = _append_note(note_str, molt_msg)
+                        if collect_corrections is not None:
+                            collect_corrections.append(f"Riga {idx}: {molt_msg}")
                         molt = candidate
                         break
 

@@ -1,11 +1,12 @@
 """Salvataggio non distruttivo documenti (Smart Merge) con applicazione rigorosa delle Regole 1–4."""
 
+import json
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.config import DEFAULT_AZIENDA_ID, SQUARING_TOLERANCE_EUR
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
-from backend.domain.rules_engine import list_rules
+from backend.domain.rules_engine import apply_rules_to_text, list_rules
 from backend.domain.validators import (
     check_recipient_matches_company,
     compute_ddt_key,
@@ -62,10 +63,51 @@ def save_extracted_document(
     template_layout_warning: str = "",
     azienda_id: str = DEFAULT_AZIENDA_ID,
 ) -> Tuple[int, str, bool]:
-    """Salva o unisce (Smart Merge) un documento applicando le regole contabili e di classificazione."""
+    """Salva o unisce (Smart Merge) un documento applicando regole contabili, regole post-Gemini (anche su scansioni) e tracciamento correzioni."""
     anno, mese, data_norm = parse_doc_date(data_ddt)
     tipo_norm, ddt_guard_reason = enforce_no_blind_ddt_classification(tipo_documento, extracted_text=extracted_text)
-    righe_norm, tot_calc = recalc_lines_and_total(righe_in)
+
+    # Regole utente eseguite ANCHE dopo Gemini (così funzionano al 100% sulle scansioni prive di testo locale!)
+    active_rules = list_rules(only_active=True)
+    auto_corrections: List[str] = []
+    rows_text = "\n".join(
+        f"{r.get('codice_articolo', '')} {r.get('descrizione', '')} {r.get('note', '')} {r.get('note_riga', '')}"
+        for r in (righe_in or [])
+    )
+    post_ai_text = "\n".join(
+        p
+        for p in (
+            extracted_text,
+            fornitore,
+            destinatario_nome,
+            destinatario_piva,
+            tipo_norm,
+            numero_ddt,
+            nota_a_mano,
+            motivo_extra,
+            rows_text,
+        )
+        if str(p or "").strip()
+    )
+    post_rules = apply_rules_to_text(post_ai_text, current_tipo=tipo_norm, rules=active_rules)
+    rule_divisore = post_rules.get("divisore")
+    if post_rules.get("matched_rules"):
+        for mr in post_rules["matched_rules"]:
+            az = mr.get("azione_tipo")
+            if az in ("SET_TIPO_DOCUMENTO", "SKIP_TO_REVIEW", "SET_DIVISORE"):
+                auto_corrections.append(
+                    f"Regola '{mr.get('nome')}' applicata ({az}: {mr.get('azione_valore')})."
+                )
+        if post_rules.get("skip_to_review"):
+            tipo_norm = "DA_REVISIONARE"
+        elif post_rules.get("tipo_documento") and post_rules["tipo_documento"] != tipo_norm:
+            tipo_norm = post_rules["tipo_documento"]
+
+    righe_norm, tot_calc = recalc_lines_and_total(
+        righe_in,
+        default_divisor=rule_divisore,
+        collect_corrections=auto_corrections,
+    )
     ddt_key = compute_ddt_key(fornitore, numero_ddt, tipo_norm)
 
     merged = False
@@ -142,7 +184,6 @@ def save_extracted_document(
             tot_calc = round(sum(float(r.get("importo_calcolato") or 0.0) for r in righe_to_insert), 2)
 
         tot_confronto, squad = compute_squaring(imponibile, totale_dichiarato, tot_calc)
-        active_rules = list_rules(only_active=True)
         prof = get_company_profile()
         ok_comp, comp_reason = check_recipient_matches_company(
             destinatario_nome, destinatario_piva, profile=prof, active_rules=active_rules
@@ -192,6 +233,28 @@ def save_extracted_document(
         device_id = get_setting("device_id")
         az_norm = str(azienda_id or DEFAULT_AZIENDA_ID).strip() or DEFAULT_AZIENDA_ID
 
+        extra_obj: Dict[str, Any] = {}
+        if existing:
+            prev_extra_row = conn.execute("SELECT extra_json FROM documenti WHERE id = ?", (doc_id,)).fetchone()
+            if prev_extra_row and prev_extra_row["extra_json"]:
+                try:
+                    loaded = json.loads(prev_extra_row["extra_json"])
+                    if isinstance(loaded, dict):
+                        extra_obj = loaded
+                except Exception:
+                    extra_obj = {}
+        if merged and isinstance(extra_obj.get("auto_corrections"), list):
+            seen_corr = set(extra_obj["auto_corrections"])
+            combined_corr = list(extra_obj["auto_corrections"])
+            for c_msg in auto_corrections:
+                if c_msg not in seen_corr:
+                    seen_corr.add(c_msg)
+                    combined_corr.append(c_msg)
+            extra_obj["auto_corrections"] = combined_corr
+        else:
+            extra_obj["auto_corrections"] = auto_corrections
+        extra_json_str = json.dumps(extra_obj, ensure_ascii=False)
+
         if existing:
             key_to_store = ddt_key
             if replace_existing:
@@ -211,7 +274,7 @@ def save_extracted_document(
                     ddt_cieco=?, modello_ai=?, source_type=?, source_channel=?,
                     valuta=?, area_fiscale=?, tasso_cambio=?, controvalore_eur=?,
                     qualita_scansione=?, nota_scansione=?, nota_a_mano=?,
-                    template_usato_id=?, template_layout_warning=?,
+                    template_usato_id=?, template_layout_warning=?, extra_json=?,
                     updated_by_device=?, updated_at=datetime('now', 'localtime')
                 WHERE id=?
                 """,
@@ -223,7 +286,7 @@ def save_extracted_document(
                     1 if ddt_cieco else 0, modello_ai, source_type, source_channel,
                     valuta_norm, area_norm, tasso_cambio, controvalore_eur,
                     str(qualita_scansione or ""), str(nota_scansione or ""), str(nota_a_mano or ""),
-                    template_usato_id, str(template_layout_warning or ""),
+                    template_usato_id, str(template_layout_warning or ""), extra_json_str,
                     device_id, doc_id,
                 ),
             )
@@ -241,11 +304,11 @@ def save_extracted_document(
                     ddt_cieco, modello_ai, source_type, source_channel,
                     valuta, area_fiscale, tasso_cambio, controvalore_eur,
                     qualita_scansione, nota_scansione, nota_a_mano,
-                    template_usato_id, template_layout_warning
+                    template_usato_id, template_layout_warning, extra_json
                 ) VALUES (
                     ?, ?, ?, datetime('now', 'localtime'),
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -257,7 +320,7 @@ def save_extracted_document(
                     1 if ddt_cieco else 0, modello_ai, source_type, source_channel,
                     valuta_norm, area_norm, tasso_cambio, controvalore_eur,
                     str(qualita_scansione or ""), str(nota_scansione or ""), str(nota_a_mano or ""),
-                    template_usato_id, str(template_layout_warning or ""),
+                    template_usato_id, str(template_layout_warning or ""), extra_json_str,
                 ),
             )
             doc_id = int(cur.lastrowid)

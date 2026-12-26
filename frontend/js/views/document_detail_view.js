@@ -70,6 +70,13 @@ export async function renderDocumentDetailView(root, docId, ctx) {
           </div>
         </div>
 
+        <div id="autoCorrectionsBox" class="panel ${(d.auto_corrections || []).length ? "" : "hidden"}" style="border-left:4px solid var(--primary);background:rgba(37,99,235,0.08);margin-bottom:12px;padding:10px 14px;">
+          <div style="font-weight:700;margin-bottom:4px;">🔧 Correzioni automatiche applicate (${(d.auto_corrections || []).length})</div>
+          <ul style="margin:0;padding-left:18px;font-size:13px;">
+            ${(d.auto_corrections || []).map((c) => `<li>${esc(c)}</li>`).join("")}
+          </ul>
+        </div>
+
         <div id="templateProposalBox" class="panel hidden" style="border-left:4px solid var(--primary);margin-bottom:12px;"></div>
 
         <div class="form-grid">
