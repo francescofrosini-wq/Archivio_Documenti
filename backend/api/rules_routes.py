@@ -35,6 +35,10 @@ class TemplatePayload(BaseModel):
     fornitore_key: str = ""
     fornitore_label: str = ""
     tipo_documento: str = "DDT"
+    variante: str = "DEFAULT"
+    attivo: bool = True
+    area_fiscale: str = "IT"
+    parole_riconoscimento: str = ""
     schema_colonne: List[Dict[str, Any]] = Field(default_factory=list)
     istruzioni_ai: str = ""
     approvato: bool = True
@@ -105,3 +109,18 @@ def api_templates_save(payload: TemplatePayload) -> Dict[str, Any]:
         return {"ok": True, "template": saved}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/templates/{template_id}/toggle", dependencies=[Depends(verify_local_mutation)])
+def api_templates_toggle(template_id: int) -> Dict[str, Any]:
+    updated = db.toggle_template_active(template_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Template non trovato.")
+    return {"ok": True, "template": updated}
+
+
+@router.delete("/templates/{template_id}", dependencies=[Depends(verify_local_mutation)])
+def api_templates_delete(template_id: int) -> Dict[str, Any]:
+    if not db.delete_template(template_id):
+        raise HTTPException(status_code=404, detail="Template non trovato.")
+    return {"ok": True, "deleted_id": template_id}

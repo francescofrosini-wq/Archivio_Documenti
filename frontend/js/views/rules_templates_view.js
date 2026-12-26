@@ -8,41 +8,64 @@ let templatesCache = [];
 
 export async function renderTemplatesView(root) {
   root.innerHTML = `
-    <div class="page-header"><h1>🧩 Fornitori &amp; Template di Estrazione</h1></div>
+    <div class="page-header">
+      <h1>🧩 Fornitori &amp; Template di Estrazione (35–50+ Multi-Tipo)</h1>
+      <input id="tplSearchInput" placeholder="🔎 Cerca fornitore, tipo, variante o area..." style="width:280px;" />
+    </div>
     <div class="panel">
-      <h3 style="margin-top:0;">Nuovo / Modifica Template</h3>
+      <h3 style="margin-top:0;">Nuovo / Modifica Template Fornitore</h3>
       <div class="form-grid">
         <div class="field"><label for="tFornKey">Chiave breve (es. COMOLI)</label><input id="tFornKey" /></div>
         <div class="field"><label for="tFornLabel">Ragione Sociale Fornitore</label><input id="tFornLabel" /></div>
         <div class="field"><label for="tTipoDoc">Tipo Documento</label>
           <select id="tTipoDoc">
-            ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "OFFERTA", "PREVENTIVO", "LISTINO"]
+            ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "CONTO_VISIONE", "OFFERTA", "PREVENTIVO", "LISTINO"]
               .map((t) => `<option value="${t}">${t}</option>`).join("")}
           </select>
         </div>
+        <div class="field"><label for="tVariante">Variante (es. DEFAULT, V2_2026)</label><input id="tVariante" value="DEFAULT" /></div>
+        <div class="field"><label for="tAreaFiscale">Area Fiscale</label>
+          <select id="tAreaFiscale">
+            <option value="IT">IT — Italia</option>
+            <option value="UE">UE — Unione Europea</option>
+            <option value="EXTRA_UE">EXTRA_UE — Extra-UE</option>
+          </select>
+        </div>
+        <div class="field"><label for="tParole">Parole riconoscimento (nome, P.IVA, VAT)</label><input id="tParole" placeholder="Es. COMOLI, FERRARI, 00123456789" /></div>
       </div>
       <div class="field" style="margin-bottom:10px;">
         <label for="tIstruzioniAi">Istruzioni precise colonne / layout per Gemini</label>
         <textarea id="tIstruzioniAi" rows="4"></textarea>
       </div>
-      <button type="button" id="btnSaveTpl" class="primary sm">💾 Salva Template</button>
+      <div class="inline-row">
+        <label class="inline-row" style="gap:5px;cursor:pointer;">
+          <input type="checkbox" id="tAttivo" checked style="width:auto;" />
+          <span>Template attivo</span>
+        </label>
+        <button type="button" id="btnSaveTpl" class="primary sm">💾 Approva e Salva Template</button>
+      </div>
     </div>
     <div class="panel">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>ID</th><th>Chiave</th><th>Fornitore</th><th>Tipo</th><th>Stato</th><th>Istruzioni AI</th><th></th></tr></thead>
+          <thead><tr><th>ID</th><th>Fornitore</th><th>Tipo / Variante</th><th>Area</th><th>Salute / Stato</th><th>Parole chiave &amp; Istruzioni</th><th>Azioni</th></tr></thead>
           <tbody id="templatesTbody"></tbody>
         </table>
       </div>
     </div>
   `;
 
+  document.getElementById("tplSearchInput")?.addEventListener("input", () => renderTemplatesRows());
   document.getElementById("btnSaveTpl")?.addEventListener("click", (e) =>
     withBusy(e.currentTarget, async () => {
       await apiPostJson("/api/templates", {
         fornitore_key: document.getElementById("tFornKey").value,
         fornitore_label: document.getElementById("tFornLabel").value,
         tipo_documento: document.getElementById("tTipoDoc").value,
+        variante: document.getElementById("tVariante").value || "DEFAULT",
+        area_fiscale: document.getElementById("tAreaFiscale").value || "IT",
+        parole_riconoscimento: document.getElementById("tParole").value || "",
+        attivo: document.getElementById("tAttivo").checked,
         istruzioni_ai: document.getElementById("tIstruzioniAi").value,
         approvato: true,
       });
@@ -55,21 +78,51 @@ export async function renderTemplatesView(root) {
 }
 
 export async function loadTemplatesTable() {
-  const tb = document.getElementById("templatesTbody");
-  if (!tb) return;
   const d = await apiJson("/api/templates");
   templatesCache = d.templates || [];
-  tb.innerHTML = templatesCache.map((t, idx) => `
-    <tr>
-      <td>#${t.id}</td>
-      <td><strong>${esc(t.fornitore_key)}</strong></td>
-      <td>${esc(t.fornitore_label)}</td>
-      <td>${esc(t.tipo_documento)}</td>
-      <td><span class="badge ${t.approvato ? "ok" : "warn"}">${t.approvato ? "APPROVATO" : "BOZZA"}</span></td>
-      <td style="max-width:380px;">${esc(t.istruzioni_ai)}</td>
-      <td><button type="button" class="sm" data-edit-tpl="${idx}">✏️ Modifica</button></td>
-    </tr>
-  `).join("") || `<tr><td colspan="7" class="hint">Nessun template salvato.</td></tr>`;
+  renderTemplatesRows();
+}
+
+function renderTemplatesRows() {
+  const tb = document.getElementById("templatesTbody");
+  if (!tb) return;
+  const q = (document.getElementById("tplSearchInput")?.value || "").trim().toLowerCase();
+  const filtered = templatesCache.filter((t) => {
+    if (!q) return true;
+    const hay = `${t.fornitore_key} ${t.fornitore_label} ${t.tipo_documento} ${t.variante} ${t.area_fiscale} ${t.parole_riconoscimento}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  tb.innerHTML = filtered.map((t) => {
+    const idx = templatesCache.indexOf(t);
+    const isAct = Number(t.attivo ?? 1) === 1;
+    const warnBadge = Number(t.layout_warning || 0) === 1
+      ? `<span class="badge warn" title="Fallimenti consecutivi recenti: il fornitore potrebbe aver cambiato grafica">⚠️ Layout forse cambiato</span>`
+      : "";
+    return `
+      <tr>
+        <td>#${t.id}</td>
+        <td><strong>${esc(t.fornitore_label || t.fornitore_key)}</strong><div class="hint">${esc(t.fornitore_key)} · usi: ${t.utilizzo_count || 0}</div></td>
+        <td><span class="badge info">${esc(t.tipo_documento)}</span><div class="hint">${esc(t.variante || "DEFAULT")}</div></td>
+        <td>${esc(t.area_fiscale || "IT")}</td>
+        <td>
+          <span class="badge ${isAct ? "ok" : "err"}">${isAct ? "ATTIVO" : "DISATTIVO"}</span>
+          ${warnBadge}
+        </td>
+        <td style="max-width:340px;">
+          <div class="hint" style="margin-bottom:4px;">🔑 ${esc(t.parole_riconoscimento || "--")}</div>
+          <div>${esc(t.istruzioni_ai)}</div>
+        </td>
+        <td>
+          <div class="inline-row">
+            <button type="button" class="sm" data-edit-tpl="${idx}">✏️ Modifica</button>
+            <button type="button" class="sm" data-toggle-tpl="${t.id}">${isAct ? "⏸" : "▶"}</button>
+            <button type="button" class="sm err" data-del-tpl="${t.id}">✕</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join("") || `<tr><td colspan="7" class="hint">Nessun template trovato.</td></tr>`;
 
   tb.querySelectorAll("[data-edit-tpl]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -78,8 +131,27 @@ export async function loadTemplatesTable() {
       document.getElementById("tFornKey").value = t.fornitore_key || "";
       document.getElementById("tFornLabel").value = t.fornitore_label || "";
       document.getElementById("tTipoDoc").value = t.tipo_documento || "DDT";
+      document.getElementById("tVariante").value = t.variante || "DEFAULT";
+      document.getElementById("tAreaFiscale").value = t.area_fiscale || "IT";
+      document.getElementById("tParole").value = t.parole_riconoscimento || "";
+      document.getElementById("tAttivo").checked = Number(t.attivo ?? 1) === 1;
       document.getElementById("tIstruzioniAi").value = t.istruzioni_ai || "";
-      toast(`Template ${t.fornitore_key} caricato`);
+      toast(`Template ${t.fornitore_key} (${t.tipo_documento}) caricato`);
+    });
+  });
+  tb.querySelectorAll("[data-toggle-tpl]").forEach((btn) => {
+    btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+      await apiPostJson(`/api/templates/${btn.dataset.toggleTpl}/toggle`);
+      broadcastEvent("TEMPLATES_UPDATED");
+      await loadTemplatesTable();
+    }));
+  });
+  tb.querySelectorAll("[data-del-tpl]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!(await showConfirm("Elimina Template", `Eliminare definitivamente il template #${btn.dataset.delTpl}?`))) return;
+      await apiDelete(`/api/templates/${btn.dataset.delTpl}`);
+      broadcastEvent("TEMPLATES_UPDATED");
+      await loadTemplatesTable();
     });
   });
 }
@@ -96,7 +168,9 @@ export async function renderRulesView(root) {
           <select id="rAzione">
             <option value="SET_TIPO_DOCUMENTO">Imposta Tipo Documento</option>
             <option value="SKIP_TO_REVIEW">Ferma in locale (DA_REVISIONARE senza AI)</option>
+            <option value="SCARTA_IN_LOCALE">Scarta in locale (blocca prima di Gemini)</option>
             <option value="CHECK_AZIENDA_ETICHETTA">Etichetta controllo azienda</option>
+            <option value="SET_DIVISORE">Imposta divisore prezzo (/10, /100, /1000)</option>
           </select>
         </div>
         <div class="field"><label for="rValore">Valore azione</label><input id="rValore" placeholder="Es. CONTO_VISIONE / FATTURA" /></div>

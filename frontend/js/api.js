@@ -36,7 +36,19 @@ export function apiDelete(url) {
   return apiJson(url, { method: "DELETE" });
 }
 
-export function apiUploadBatch(fileList, { splitScanned = true, forcePro = false } = {}) {
+export function apiPrecheckBatch(fileList, { discardBlank = true } = {}) {
+  const fd = new FormData();
+  for (const file of fileList) {
+    fd.append("files", file);
+  }
+  const qs = new URLSearchParams({ discard_blank: String(!!discardBlank) });
+  return apiJson(`/api/precheck-batch?${qs.toString()}`, { method: "POST", body: fd });
+}
+
+export function apiUploadBatch(
+  fileList,
+  { splitScanned = true, forcePro = false, intakeMode = "AUTO", discardBlank = true, skipPagesMap = null } = {}
+) {
   const fd = new FormData();
   for (const file of fileList) {
     fd.append("files", file);
@@ -44,6 +56,11 @@ export function apiUploadBatch(fileList, { splitScanned = true, forcePro = false
   const qs = new URLSearchParams({
     split_scanned: String(!!splitScanned),
     force_pro: String(!!forcePro),
+    intake_mode: String(intakeMode || "AUTO"),
+    discard_blank: String(!!discardBlank),
   });
+  if (skipPagesMap && Object.keys(skipPagesMap).length > 0) {
+    qs.set("skip_pages_json", JSON.stringify(skipPagesMap));
+  }
   return apiJson(`/api/upload-batch?${qs.toString()}`, { method: "POST", body: fd });
 }

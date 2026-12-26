@@ -17,13 +17,14 @@ from backend.config import SQUARING_TOLERANCE_EUR
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.reconciliation import reconcile_month
 from backend.domain.rules_engine import analyze_document_for_review
-from backend.domain.smart_merge import save_extracted_document
-from backend.domain.validators import compute_ddt_key, normalize_tipo_doc
+from backend.domain.smart_merge import merge_orphan_into_document, save_extracted_document
+from backend.domain.validators import compute_ddt_key, norm_vendor_key, normalize_tipo_doc
 from backend.pipeline.gemini_client import (
     analyze_document_gaps_with_gemini,
     extract_pdf_with_gemini,
     propose_template_from_pdf,
 )
+from backend.pipeline.template_selector import find_targeted_templates_for_vendor, format_templates_block
 from backend.storage import database as db
 from backend.storage.file_archive import (
     archive_document_file,
@@ -38,6 +39,15 @@ router = APIRouter(prefix="/api", tags=["documents"])
 
 class ExtractPagesPayload(BaseModel):
     pages: List[int] = Field(default_factory=list)
+
+
+class ReprocessPayload(BaseModel):
+    mode: str = "flash"  # flash | pro | free
+    template_id: Optional[int] = None
+
+
+class MergeIntoPayload(BaseModel):
+    target_doc_id: int
 
 
 def _to_optional_float(val: Any) -> Optional[float]:
@@ -90,6 +100,97 @@ def api_document_detail(doc_id: int) -> Dict[str, Any]:
     return {"ok": True, "document": doc}
 
 
+@router.get("/documents/{doc_id}/neighbors")
+def api_document_neighbors(doc_id: int) -> Dict[str, Any]:
+    """Restituisce precedente, successivo e prossimo documento DA_REVISIONARE/SQUADRATURA per navigazione rapida."""
+    all_docs = [d for d in db.list_documents() if str(d.get("stato") or "").upper() != "SCARTATO"]
+    ids = [int(d["id"]) for d in all_docs]
+    prev_id = None
+    next_id = None
+    if doc_id in ids:
+        idx = ids.index(doc_id)
+        if idx > 0:
+            prev_id = ids[idx - 1]
+        if idx < len(ids) - 1:
+            next_id = ids[idx + 1]
+
+    review_ids = [
+        int(d["id"])
+        for d in all_docs
+        if str(d.get("stato") or "").upper() in ("DA_REVISIONARE", "SQUADRATURA")
+    ]
+    others_review = [rid for rid in review_ids if rid != doc_id]
+    next_review_id = None
+    if others_review:
+        after = [rid for rid in others_review if rid < doc_id]  # lista ordinata DESC per id
+        next_review_id = after[0] if after else others_review[0]
+
+    return {
+        "ok": True,
+        "prev_id": prev_id,
+        "next_id": next_id,
+        "next_review_id": next_review_id,
+        "remaining_review_count": len(others_review),
+    }
+
+
+@router.get("/documents/{doc_id}/merge-candidates")
+def api_document_merge_candidates(doc_id: int) -> Dict[str, Any]:
+    """Suggerisce i migliori documenti madre in cui unire un documento orfano (stesso fornitore/data in cima)."""
+    src = db.get_document_detail(doc_id)
+    if not src:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    src_vend = norm_vendor_key(str(src.get("fornitore") or ""))
+    src_date = str(src.get("data_ddt") or "")[:10]
+    src_ym = (src.get("anno"), src.get("mese"))
+
+    candidates = []
+    for d in db.list_documents():
+        if int(d["id"]) == doc_id or str(d.get("stato") or "").upper() == "SCARTATO":
+            continue
+        score = 0
+        d_vend = norm_vendor_key(str(d.get("fornitore") or ""))
+        if src_vend and d_vend and (src_vend in d_vend or d_vend in src_vend):
+            score += 50
+        if src_date and str(d.get("data_ddt") or "")[:10] == src_date:
+            score += 30
+        elif (d.get("anno"), d.get("mese")) == src_ym:
+            score += 10
+        if str(d.get("stato") or "").upper() in ("SQUADRATURA", "DA_REVISIONARE"):
+            score += 15
+        candidates.append(
+            {
+                "id": d["id"],
+                "fornitore": d.get("fornitore") or "",
+                "tipo_documento": d.get("tipo_documento") or "",
+                "numero_ddt": d.get("numero_ddt") or "",
+                "data_ddt": d.get("data_ddt") or "",
+                "stato": d.get("stato") or "",
+                "totale_calcolato": d.get("totale_calcolato") or 0.0,
+                "score": score,
+            }
+        )
+    candidates.sort(key=lambda c: (-c["score"], -int(c["id"])))
+    return {"ok": True, "candidates": candidates[:40]}
+
+
+@router.post("/documents/{doc_id}/merge-into", dependencies=[Depends(verify_local_mutation)])
+def api_document_merge_into(doc_id: int, payload: MergeIntoPayload) -> Dict[str, Any]:
+    """Unisce righe e PDF di doc_id (orfano) dentro target_doc_id ed elimina l'orfano."""
+    try:
+        res = merge_orphan_into_document(doc_id, payload.target_doc_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        **res,
+        "document": db.get_document_detail(res["target_doc_id"]),
+        "message": f"Documento #{doc_id} unito in #{res['target_doc_id']} (+{res['added_rows']} righe) ed eliminato.",
+    }
+
+
 @router.get("/documents/{doc_id}/pdf")
 def api_document_pdf(doc_id: int) -> FileResponse:
     doc = db.get_document_detail(doc_id)
@@ -129,6 +230,22 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
     tot_ivato = _to_optional_float(payload["totale_ivato"]) if "totale_ivato" in payload else existing.get("totale_ivato")
     data_scad = payload.get("data_scadenza", existing.get("data_scadenza"))
     rif_ddt = payload.get("riferimenti_ddt", existing.get("riferimenti_ddt"))
+    valuta = (str(payload.get("valuta", existing.get("valuta") or "EUR")).strip().upper() or "EUR")[:8]
+    area_fiscale = str(payload.get("area_fiscale", existing.get("area_fiscale") or "IT")).strip().upper()
+    if area_fiscale not in ("IT", "UE", "EXTRA_UE"):
+        area_fiscale = "IT"
+    tasso_cambio = _to_optional_float(payload["tasso_cambio"]) if "tasso_cambio" in payload else existing.get("tasso_cambio")
+    controvalore_eur = (
+        _to_optional_float(payload["controvalore_eur"])
+        if "controvalore_eur" in payload
+        else existing.get("controvalore_eur")
+    )
+    nota_a_mano = str(payload.get("nota_a_mano", existing.get("nota_a_mano") or "")).strip()
+    if valuta == "EUR":
+        tasso_cambio = None
+        controvalore_eur = None
+    elif tasso_cambio and controvalore_eur is None and (imponibile or totale_dich):
+        controvalore_eur = round(float(imponibile or totale_dich or 0.0) * float(tasso_cambio), 2)
 
     righe_input = (
         payload.get("righe")
@@ -173,14 +290,18 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
             SET ddt_key=?, fornitore=?, destinatario_nome=?, destinatario_piva=?, tipo_documento=?,
                 numero_ddt=?, data_ddt=?, anno=?, mese=?, pdf_path=?, totale_calcolato=?,
                 totale_dichiarato=?, imponibile=?, iva_importo=?, totale_ivato=?, data_scadenza=?,
-                riferimenti_ddt=?, squadratura=?, stato=?, motivo_revisione=?
+                riferimenti_ddt=?, squadratura=?, stato=?, motivo_revisione=?,
+                valuta=?, area_fiscale=?, tasso_cambio=?, controvalore_eur=?, nota_a_mano=?,
+                updated_by_device=?, updated_at=datetime('now', 'localtime')
             WHERE id=?
             """,
             (
                 key_to_store, fornitore, dest_nome, dest_piva, tipo_doc,
                 numero_ddt, data_norm, anno, mese, new_pdf_path, tot_calc,
                 totale_dich, imponibile, iva_imp, tot_ivato, data_scad,
-                rif_ddt, squad, stato_final, motivo_rev, doc_id,
+                rif_ddt, squad, stato_final, motivo_rev,
+                valuta, area_fiscale, tasso_cambio, controvalore_eur, nota_a_mano,
+                db.get_setting("device_id"), doc_id,
             ),
         )
         if "righe" in payload and isinstance(payload.get("righe"), list):
@@ -278,21 +399,51 @@ def api_document_extract_pdf_pages(doc_id: int, payload: ExtractPagesPayload) ->
     }
 
 
-@router.post("/documents/{doc_id}/reprocess-pro", dependencies=[Depends(verify_local_mutation)])
-def api_document_reprocess_pro(doc_id: int) -> Dict[str, Any]:
+def _run_document_reprocess(doc_id: int, mode: str = "pro", template_id: Optional[int] = None) -> Dict[str, Any]:
     doc = db.get_document_detail(doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Documento non trovato.")
     src_pdf = resolve_archived_path(doc.get("pdf_path"))
     if not src_pdf:
-        raise HTTPException(status_code=404, detail="PDF archiviato non disponibile per rielaborazione PRO.")
+        raise HTTPException(status_code=404, detail="PDF archiviato non disponibile per rielaborazione.")
 
-    set_activity(True, "AI_PRO", f"Rielaborazione PRO documento #{doc_id}...", 35)
+    mode_norm = (mode or "flash").strip().lower()
+    force_pro = mode_norm == "pro"
+    free_reading = mode_norm == "free"
+
+    templates_block: Optional[str] = None
+    used_tpl_id: Optional[int] = None
+    used_tpl_label = ""
+    if not free_reading:
+        if template_id:
+            chosen = db.get_template_by_id(template_id)
+            if not chosen:
+                raise HTTPException(status_code=404, detail=f"Template #{template_id} non trovato.")
+            templates_block = format_templates_block([chosen])
+            used_tpl_id = int(chosen["id"])
+            used_tpl_label = str(chosen.get("fornitore_label") or chosen.get("fornitore_key") or "")
+        else:
+            vendor_tpls = find_targeted_templates_for_vendor(
+                str(doc.get("fornitore") or ""),
+                str(doc.get("tipo_documento") or ""),
+            )
+            if vendor_tpls:
+                templates_block = format_templates_block(vendor_tpls)
+                used_tpl_id = int(vendor_tpls[0]["id"])
+                used_tpl_label = str(vendor_tpls[0].get("fornitore_label") or vendor_tpls[0].get("fornitore_key") or "")
+
+    phase_lbl = "AI_FREE" if free_reading else ("AI_PRO" if force_pro else "AI_FLASH")
+    set_activity(True, phase_lbl, f"Rielaborazione ({mode_norm.upper()}) documento #{doc_id}...", 35)
     try:
         pdf_bytes = src_pdf.read_bytes()
-        extracted, model_name, elapsed = extract_pdf_with_gemini(pdf_bytes, force_pro=True)
+        extracted, model_name, elapsed = extract_pdf_with_gemini(
+            pdf_bytes,
+            force_pro=force_pro,
+            templates_block=templates_block,
+            free_reading=free_reading,
+        )
         if not extracted.documenti:
-            raise RuntimeError("Nessun documento restituito dal modello PRO.")
+            raise RuntimeError("Nessun documento restituito dal modello AI.")
         first = extracted.documenti[0]
         new_id, stato, _merged = save_extracted_document(
             fornitore=first.fornitore,
@@ -314,12 +465,40 @@ def api_document_reprocess_pro(doc_id: int) -> Dict[str, Any]:
             righe_in=[r.model_dump() for r in first.righe],
             replace_existing=True,
             target_doc_id=doc_id,
+            valuta=first.valuta,
+            area_fiscale=first.area_fiscale,
+            qualita_scansione=first.qualita_scansione,
+            nota_scansione=first.nota_scansione,
+            nota_a_mano=first.nota_a_mano,
+            template_usato_id=used_tpl_id,
+            template_layout_warning="",
         )
-        set_activity(False, "COMPLETATO", f"Doc #{new_id} rielaborato con {model_name} in {elapsed}s (stato: {stato})", 100)
-        return {"ok": True, "document": db.get_document_detail(new_id), "model": model_name, "elapsed": elapsed}
+        if used_tpl_id:
+            db.record_template_outcome(used_tpl_id, success=(stato == "OK"))
+            if stato in ("SQUADRATURA", "DA_REVISIONARE"):
+                warn_txt = (
+                    f"Il template '{used_tpl_label}' potrebbe non combaciare più con questo layout "
+                    "(forse il fornitore ha cambiato grafica): prova 'Riprova lettura libera' o 'Aggiorna Template'."
+                )
+                with db.get_conn() as conn:
+                    conn.execute("UPDATE documenti SET template_layout_warning = ? WHERE id = ?", (warn_txt, new_id))
+        set_activity(False, "COMPLETATO", f"Doc #{new_id} rielaborato ({mode_norm}) con {model_name} in {elapsed}s (stato: {stato})", 100)
+        return {"ok": True, "document": db.get_document_detail(new_id), "model": model_name, "elapsed": elapsed, "mode": mode_norm}
     except Exception as exc:
-        set_activity(False, "ERRORE", f"Errore PRO #{doc_id}: {exc}", 0)
+        set_activity(False, "ERRORE", f"Errore rielaborazione #{doc_id}: {exc}", 0)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/documents/{doc_id}/reprocess", dependencies=[Depends(verify_local_mutation)])
+def api_document_reprocess(doc_id: int, payload: Optional[ReprocessPayload] = None) -> Dict[str, Any]:
+    """Rielabora il documento con Flash (template mirato o scelto), PRO oppure lettura libera (senza template)."""
+    req = payload or ReprocessPayload()
+    return _run_document_reprocess(doc_id, mode=req.mode, template_id=req.template_id)
+
+
+@router.post("/documents/{doc_id}/reprocess-pro", dependencies=[Depends(verify_local_mutation)])
+def api_document_reprocess_pro(doc_id: int) -> Dict[str, Any]:
+    return _run_document_reprocess(doc_id, mode="pro")
 
 
 @router.post("/documents/{doc_id}/analyze-gaps", dependencies=[Depends(verify_local_mutation)])

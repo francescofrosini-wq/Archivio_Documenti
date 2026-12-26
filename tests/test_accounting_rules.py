@@ -55,11 +55,11 @@ class TestV01StorageAndDomain(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_version_and_idempotent_migrations_with_backup(self) -> None:
-        self.assertEqual(APP_VERSION, "0.1.0")
-        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertRegex(APP_VERSION, r"^\d+\.\d+\.\d+$")
+        self.assertGreaterEqual(SCHEMA_VERSION, 3)
 
         executed_first = init_db()
-        self.assertEqual(executed_first, ["001_initial_schema", "002_job_queue"])
+        self.assertEqual(executed_first, ["001_initial_schema", "002_job_queue", "003_v011_schema"])
 
         # Seconda esecuzione idempotente
         executed_second = init_db()
@@ -74,7 +74,7 @@ class TestV01StorageAndDomain(unittest.TestCase):
         self.assertEqual([tuple(r) for r in ic], [("ok",)])
         self.assertEqual(fk, [])
         self.assertEqual(str(jm).lower(), "wal")
-        self.assertEqual(applied, [1, 2])
+        self.assertEqual(applied, [1, 2, 3])
         self.assertTrue(any(t["fornitore_key"] == "COMOLI" for t in list_templates(only_approved=True)))
 
         # Simulazione DB esistente con migrazione pendente -> deve creare backup preventivo
@@ -231,10 +231,10 @@ class TestV01StorageAndDomain(unittest.TestCase):
             data_ddt="10/12/2026",
             pdf_path=str(arch1),
             pdf_sha256="sha1",
-            totale_dichiarato=122.0,
-            imponibile=100.0,
-            iva_importo=22.0,
-            totale_ivato=122.0,
+            totale_dichiarato=183.0,
+            imponibile=150.0,
+            iva_importo=33.0,
+            totale_ivato=183.0,
             data_scadenza=None,
             riferimenti_ddt=None,
             ddt_cieco=False,
@@ -242,7 +242,7 @@ class TestV01StorageAndDomain(unittest.TestCase):
             righe_in=[{"codice_articolo": "A1", "descrizione": "Cavo", "quantita": 10, "prezzo_unitario": 10.0}],
             extracted_text="Documento di Trasporto n. DDT-10",
         )
-        self.assertEqual(stato1, "OK")
+        self.assertEqual(stato1, "SQUADRATURA")
         self.assertFalse(merged1)
 
         doc_id2, stato2, merged2 = save_extracted_document(

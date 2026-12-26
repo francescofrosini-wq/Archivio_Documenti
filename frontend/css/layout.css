@@ -302,6 +302,16 @@ tbody td {
   vertical-align: middle;
 }
 
+body.table-compact thead th,
+body.table-compact tbody td {
+  padding: 4px 7px;
+}
+
+body.table-comfortable thead th,
+body.table-comfortable tbody td {
+  padding: 11px 12px;
+}
+
 tbody tr.clickable:hover {
   background: rgba(56, 189, 248, 0.08);
   cursor: pointer;

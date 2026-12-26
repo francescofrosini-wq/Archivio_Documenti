@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -132,13 +133,21 @@ def add_log(livello: str, modulo: str, messaggio: str, documento_id: Optional[in
         pass
 
 
-def list_logs(livello: Optional[str] = None, q: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
-    """Elenca i log più recenti filtrati per livello o parola chiave."""
+def list_logs(
+    livello: Optional[str] = None,
+    q: Optional[str] = None,
+    limit: int = 200,
+    modulo: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Elenca i log più recenti filtrati per livello, modulo o parola chiave."""
     clauses: List[str] = []
     params: List[Any] = []
     if livello:
         clauses.append("UPPER(livello) = ?")
         params.append(livello.strip().upper())
+    if modulo:
+        clauses.append("UPPER(modulo) = ?")
+        params.append(modulo.strip().upper())
     if q:
         clauses.append("(messaggio LIKE ? OR modulo LIKE ?)")
         like_q = f"%{q.strip()}%"
@@ -213,6 +222,22 @@ def find_document_by_sha256(sha256_hex: str) -> Optional[Dict[str, Any]]:
     return dict(row) if row else None
 
 
+def _enrich_doc_extra(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Espone in modo leggibile auto_corrections e auto_corrections_count estratti da extra_json."""
+    corrs: List[str] = []
+    raw_extra = doc.get("extra_json")
+    if raw_extra:
+        try:
+            obj = json.loads(raw_extra)
+            if isinstance(obj, dict) and isinstance(obj.get("auto_corrections"), list):
+                corrs = [str(x) for x in obj["auto_corrections"] if str(x).strip()]
+        except Exception:
+            corrs = []
+    doc["auto_corrections"] = corrs
+    doc["auto_corrections_count"] = len(corrs)
+    return doc
+
+
 def list_documents(
     anno: Optional[int] = None,
     mese: Optional[int] = None,
@@ -249,7 +274,7 @@ def list_documents(
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with get_conn() as conn:
         rows = conn.execute(f"SELECT * FROM documenti {where} ORDER BY id DESC", tuple(params)).fetchall()
-    return [dict(r) for r in rows]
+    return [_enrich_doc_extra(dict(r)) for r in rows]
 
 
 def get_document_detail(doc_id: int) -> Optional[Dict[str, Any]]:
@@ -258,7 +283,7 @@ def get_document_detail(doc_id: int) -> Optional[Dict[str, Any]]:
         row = conn.execute("SELECT * FROM documenti WHERE id = ?", (int(doc_id),)).fetchone()
         if not row:
             return None
-        doc = dict(row)
+        doc = _enrich_doc_extra(dict(row))
         righe_rows = conn.execute(
             "SELECT * FROM righe WHERE documento_id = ? ORDER BY id ASC", (int(doc_id),)
         ).fetchall()
@@ -289,12 +314,18 @@ def _norm_template_key(val: str) -> str:
     return re.sub(r"[^A-Z0-9]+", "", str(val or "").upper())
 
 
-def list_templates(only_approved: bool = False) -> List[Dict[str, Any]]:
-    """Elenca i template di estrazione per fornitore."""
-    where = "WHERE approvato = 1" if only_approved else ""
+def list_templates(only_approved: bool = False, only_active: bool = False) -> List[Dict[str, Any]]:
+    """Elenca i template di estrazione per fornitore (ordinati per uso/nome, senza limiti fissi)."""
+    clauses: List[str] = []
+    if only_approved:
+        clauses.append("approvato = 1")
+    if only_active:
+        clauses.append("attivo = 1")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with get_conn() as conn:
         rows = conn.execute(
-            f"SELECT * FROM template_fornitore {where} ORDER BY fornitore_label ASC, tipo_documento ASC"
+            f"SELECT * FROM template_fornitore {where} "
+            f"ORDER BY utilizzo_count DESC, fornitore_label ASC, tipo_documento ASC, variante ASC"
         ).fetchall()
     out: List[Dict[str, Any]] = []
     for r in rows:
@@ -307,13 +338,27 @@ def list_templates(only_approved: bool = False) -> List[Dict[str, Any]]:
     return out
 
 
+def get_template_by_id(template_id: int) -> Optional[Dict[str, Any]]:
+    """Restituisce un singolo template fornitore per ID."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM template_fornitore WHERE id = ?", (int(template_id),)).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["schema_colonne"] = json.loads(d.get("schema_colonne_json") or "[]")
+    except Exception:
+        d["schema_colonne"] = []
+    return d
+
+
 def get_template_for_doc(fornitore: str, tipo_documento: str = "DDT") -> Optional[Dict[str, Any]]:
-    """Trova il template approvato corrispondente a fornitore e tipo documento."""
+    """Trova il template attivo e approvato corrispondente a fornitore e tipo documento."""
     f_norm = _norm_template_key(fornitore)
     t_norm = str(tipo_documento or "DDT").strip().upper()
     if not f_norm:
         return None
-    for tpl in list_templates(only_approved=True):
+    for tpl in list_templates(only_approved=True, only_active=True):
         if str(tpl.get("tipo_documento") or "").upper() != t_norm:
             continue
         k = _norm_template_key(tpl.get("fornitore_key") or "")
@@ -323,36 +368,62 @@ def get_template_for_doc(fornitore: str, tipo_documento: str = "DDT") -> Optiona
 
 
 def upsert_template(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Crea o aggiorna un template fornitore."""
+    """Crea o aggiorna un template fornitore multi-tipo/variante con area fiscale e parole di riconoscimento."""
     label = str(data.get("fornitore_label") or data.get("fornitore_key") or "").strip()
     key = _norm_template_key(data.get("fornitore_key") or label)
     if not key:
         raise ValueError("fornitore_key o fornitore_label obbligatorio.")
     tipo = str(data.get("tipo_documento") or "DDT").strip().upper()
+    variante = str(data.get("variante") or "DEFAULT").strip().upper() or "DEFAULT"
+    attivo = 1 if data.get("attivo", True) else 0
+    area_fiscale = str(data.get("area_fiscale") or "IT").strip().upper()
+    if area_fiscale not in ("IT", "UE", "EXTRA_UE"):
+        area_fiscale = "IT"
+    parole = str(data.get("parole_riconoscimento") or "").strip()
+    if not parole:
+        parole = f"{key}, {label}" if label and label.upper() != key.upper() else key
     cols = data.get("schema_colonne")
     cols_json = json.dumps(cols, ensure_ascii=False) if isinstance(cols, list) else str(data.get("schema_colonne_json") or "[]")
     istruzioni = str(data.get("istruzioni_ai") or "").strip()
     approvato = 1 if data.get("approvato", True) else 0
+    azienda_id = str(data.get("azienda_id") or "DEFAULT").strip() or "DEFAULT"
+    device_id = get_setting("device_id")
 
     with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id, record_uuid FROM template_fornitore WHERE fornitore_key = ? AND tipo_documento = ? AND variante = ?",
+            (key, tipo, variante),
+        ).fetchone()
+        rec_uuid = str(existing["record_uuid"] or uuid.uuid4()) if existing else str(data.get("record_uuid") or uuid.uuid4())
         conn.execute(
             """
             INSERT INTO template_fornitore (
-                fornitore_key, fornitore_label, tipo_documento,
-                schema_colonne_json, istruzioni_ai, approvato, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
-            ON CONFLICT(fornitore_key, tipo_documento) DO UPDATE SET
+                record_uuid, azienda_id, fornitore_key, fornitore_label, tipo_documento,
+                variante, attivo, area_fiscale, parole_riconoscimento,
+                schema_colonne_json, istruzioni_ai, approvato, updated_by_device, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+            ON CONFLICT(fornitore_key, tipo_documento, variante) DO UPDATE SET
                 fornitore_label = excluded.fornitore_label,
+                attivo = excluded.attivo,
+                area_fiscale = excluded.area_fiscale,
+                parole_riconoscimento = excluded.parole_riconoscimento,
                 schema_colonne_json = excluded.schema_colonne_json,
                 istruzioni_ai = excluded.istruzioni_ai,
                 approvato = excluded.approvato,
+                consecutive_failures = 0,
+                layout_warning = 0,
+                updated_by_device = excluded.updated_by_device,
                 updated_at = datetime('now', 'localtime')
             """,
-            (key, label or key, tipo, cols_json, istruzioni, approvato),
+            (
+                rec_uuid, azienda_id, key, label or key, tipo,
+                variante, attivo, area_fiscale, parole,
+                cols_json, istruzioni, approvato, device_id,
+            ),
         )
         row = conn.execute(
-            "SELECT * FROM template_fornitore WHERE fornitore_key = ? AND tipo_documento = ?",
-            (key, tipo),
+            "SELECT * FROM template_fornitore WHERE fornitore_key = ? AND tipo_documento = ? AND variante = ?",
+            (key, tipo, variante),
         ).fetchone()
     res = dict(row)
     try:
@@ -360,3 +431,54 @@ def upsert_template(data: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         res["schema_colonne"] = []
     return res
+
+
+def toggle_template_active(template_id: int, attivo: Optional[bool] = None) -> Optional[Dict[str, Any]]:
+    """Attiva o disattiva un template senza eliminarlo."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT id, attivo FROM template_fornitore WHERE id = ?", (int(template_id),)).fetchone()
+        if not row:
+            return None
+        new_val = (1 if attivo else 0) if attivo is not None else (0 if int(row["attivo"] or 0) else 1)
+        conn.execute(
+            "UPDATE template_fornitore SET attivo = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+            (new_val, int(template_id)),
+        )
+    return get_template_by_id(template_id)
+
+
+def delete_template(template_id: int) -> bool:
+    """Elimina un template fornitore per ID."""
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM template_fornitore WHERE id = ?", (int(template_id),))
+        return cur.rowcount > 0
+
+
+def record_template_outcome(template_id: Optional[int], success: bool) -> Optional[Dict[str, Any]]:
+    """Aggiorna statistiche utilizzo e salute layout: dopo 2+ fallimenti consecutivi attiva layout_warning=1."""
+    if not template_id:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, utilizzo_count, consecutive_failures FROM template_fornitore WHERE id = ?",
+            (int(template_id),),
+        ).fetchone()
+        if not row:
+            return None
+        uses = int(row["utilizzo_count"] or 0) + 1
+        if success:
+            failures = 0
+            warn = 0
+        else:
+            failures = int(row["consecutive_failures"] or 0) + 1
+            warn = 1 if failures >= 2 else 0
+        conn.execute(
+            """
+            UPDATE template_fornitore
+            SET utilizzo_count = ?, consecutive_failures = ?, layout_warning = ?,
+                updated_at = datetime('now', 'localtime')
+            WHERE id = ?
+            """,
+            (uses, failures, warn, int(template_id)),
+        )
+    return get_template_by_id(template_id)

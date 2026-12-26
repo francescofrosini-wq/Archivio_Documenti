@@ -4,13 +4,14 @@ import hashlib
 import json
 import re
 import sqlite3
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.config import ensure_data_dirs
+from backend.config import DEFAULT_AZIENDA_ID, ensure_data_dirs
 from backend.domain.validators import ALLOWED_TIPI_DOC
-from backend.storage.database import get_conn
+from backend.storage.database import get_conn, get_setting
 from backend.version import APP_VERSION
 
 ALLOWED_AMBITI = {
@@ -21,6 +22,7 @@ ALLOWED_AMBITI = {
 ALLOWED_AZIONI = {
     "SET_TIPO_DOCUMENTO",
     "SKIP_TO_REVIEW",
+    "SCARTA_IN_LOCALE",
     "CHECK_AZIENDA_ETICHETTA",
     "SET_DIVISORE",
 }
@@ -77,14 +79,21 @@ def create_rule(data: Dict[str, Any], motivo: str = "Creazione") -> Dict[str, An
         azione_tipo = str(data.get("azione_tipo") or "SET_TIPO_DOCUMENTO").strip().upper()
         if azione_tipo not in ALLOWED_AZIONI:
             azione_tipo = "SET_TIPO_DOCUMENTO"
+        rec_uuid = str(data.get("record_uuid") or uuid.uuid4())
+        device_id = get_setting("device_id")
+        azienda_id = str(data.get("azienda_id") or DEFAULT_AZIENDA_ID).strip() or DEFAULT_AZIENDA_ID
         cur = conn.execute(
             """
             INSERT INTO regole (
+                record_uuid, azienda_id, updated_by_device,
                 rule_hash, nome, attiva, priorita, ambito, pattern_match,
                 is_regex, azione_tipo, azione_valore
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                rec_uuid,
+                azienda_id,
+                device_id,
                 r_hash,
                 str(data.get("nome") or "Regola senza nome").strip(),
                 1 if data.get("attiva", True) else 0,
@@ -235,6 +244,8 @@ def apply_rules_to_text(
     if tipo_out not in ALLOWED_TIPI_DOC:
         tipo_out = "DA_REVISIONARE"
     skip_to_review = False
+    discard_local = False
+    discard_rule_name = ""
     company_labels: List[str] = []
     divisore: Optional[float] = None
 
@@ -256,6 +267,9 @@ def apply_rules_to_text(
         elif azione == "SKIP_TO_REVIEW":
             skip_to_review = True
             tipo_out = "DA_REVISIONARE"
+        elif azione == "SCARTA_IN_LOCALE":
+            discard_local = True
+            discard_rule_name = str(r.get("nome") or valore or "Regola utente").strip()
         elif azione == "CHECK_AZIENDA_ETICHETTA" and valore:
             company_labels.append(valore)
         elif azione == "SET_DIVISORE":
@@ -269,6 +283,8 @@ def apply_rules_to_text(
     return {
         "tipo_documento": tipo_out,
         "skip_to_review": skip_to_review,
+        "discard_local": discard_local,
+        "discard_rule_name": discard_rule_name,
         "company_labels": company_labels,
         "divisore": divisore,
         "matched_rules": matched,
@@ -318,8 +334,12 @@ def propose_rule_from_chat(
     if not pattern:
         return None, "Indica tra virgolette il testo da intercettare (es. \"CONTO VISIONE\")."
 
+    azione_tipo = "SET_TIPO_DOCUMENTO"
     azione_valore = "DA_REVISIONARE"
-    if "fattura" in lower:
+    if "scarta" in lower and ("locale" in lower or "non inviare" in lower or "ignora" in lower):
+        azione_tipo = "SCARTA_IN_LOCALE"
+        azione_valore = "SCARTATO"
+    elif "fattura" in lower:
         azione_valore = "FATTURA"
     elif "nota" in lower and "credito" in lower:
         azione_valore = "NOTA_CREDITO"
@@ -341,7 +361,7 @@ def propose_rule_from_chat(
         "ambito": "CLASSIFICAZIONE",
         "pattern_match": pattern,
         "is_regex": False,
-        "azione_tipo": "SET_TIPO_DOCUMENTO",
+        "azione_tipo": azione_tipo,
         "azione_valore": azione_valore,
     }
-    return prop, f"Ho preparato una bozza di regola locale per '{pattern}' -> {azione_valore}."
+    return prop, f"Ho preparato una bozza di regola locale per '{pattern}' -> {azione_tipo} ({azione_valore})."

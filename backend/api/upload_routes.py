@@ -1,29 +1,49 @@
-"""Rotte API per caricamento singolo/multiplo, scrematura locale, coda persistente e worker Gemini Flash."""
+"""Rotte API per precontrollo locale, caricamento singolo/multiplo, divisione blocchi grandi e coda Gemini Flash."""
 
+import json
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 from backend.api.security import set_activity, verify_local_mutation
+from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, SQUARING_TOLERANCE_EUR
+from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.smart_merge import save_extracted_document
-from backend.domain.validators import normalize_tipo_doc
-from backend.pipeline.gemini_client import extract_prepared_group_with_flash
+from backend.domain.validators import norm_doc_num_key, norm_vendor_key, normalize_tipo_doc
+from backend.pipeline.gemini_client import (
+    extract_prepared_group_with_flash,
+    is_auto_pro_on_squaring_enabled,
+)
 from backend.pipeline.job_queue import (
     claim_next_pending_job,
+    discard_job_from_queue,
     enqueue_screened_batch,
+    force_send_filtered_job,
     get_queue_counts,
     list_jobs,
     mark_job_completed,
     mark_job_failed,
     retry_failed_jobs,
 )
-from backend.pipeline.local_screening import IncomingFile, screen_and_sort_batch
+from backend.pipeline.local_screening import IncomingFile, screen_and_sort_batch, validate_pdf_integrity
 from backend.pipeline.pdf_splitter import prepare_pdf_groups
-from backend.storage.database import add_log
-from backend.storage.file_archive import archive_document_file, parse_doc_date
+from backend.pipeline.scan_quality import analyze_pdf_quality, split_pdf_into_chunks
+from backend.pipeline.template_selector import (
+    find_targeted_templates_for_vendor,
+    format_templates_block,
+    select_initial_templates,
+)
+from backend.storage.database import (
+    add_log,
+    find_document_by_sha256,
+    get_setting,
+    list_templates,
+    record_template_outcome,
+)
+from backend.storage.file_archive import archive_document_file, compute_bytes_sha256, parse_doc_date
 
 router = APIRouter(prefix="/api", tags=["upload-queue"])
 
@@ -31,8 +51,137 @@ _WORKER_LOCK = threading.Lock()
 _WORKER_RUNNING = False
 
 
-def _process_single_job(job: Dict[str, Any], force_pro: bool = False, split_scanned: bool = True) -> List[int]:
-    """Elabora un singolo job in coda (split locale -> gate -> Gemini Flash -> Smart Merge)."""
+def _get_large_batch_thresholds() -> tuple[int, float]:
+    try:
+        max_pages = max(5, int(get_setting("large_batch_max_pages") or DEFAULT_LARGE_BATCH_PAGES))
+    except ValueError:
+        max_pages = DEFAULT_LARGE_BATCH_PAGES
+    try:
+        max_mb = max(2.0, float(get_setting("large_batch_max_mb") or DEFAULT_LARGE_BATCH_MB))
+    except ValueError:
+        max_mb = DEFAULT_LARGE_BATCH_MB
+    return max_pages, max_mb
+
+
+def _parse_skip_pages_map(raw_json: str) -> Dict[str, Set[int]]:
+    if not (raw_json or "").strip():
+        return {}
+    try:
+        parsed = json.loads(raw_json)
+    except Exception:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    out: Dict[str, Set[int]] = {}
+    for fname, pages in parsed.items():
+        if isinstance(pages, list):
+            out[str(fname)] = {int(p) for p in pages if str(p).isdigit() and int(p) > 0}
+    return out
+
+
+def _estimate_doc_needs_retry(doc_ext: Any) -> tuple[bool, bool]:
+    """Valuta in locale se un documento estratto rischia SQUADRATURA o DA_REVISIONARE prima di salvarlo."""
+    tipo_norm = normalize_tipo_doc(doc_ext.tipo_documento, fallback="DA_REVISIONARE")
+    _righe, tot_calc = recalc_lines_and_total([r.model_dump() for r in (doc_ext.righe or [])])
+    _ref, squad = compute_squaring(doc_ext.imponibile, doc_ext.totale_documento_dichiarato, tot_calc)
+    is_squaring = (
+        squad is not None
+        and squad > SQUARING_TOLERANCE_EUR
+        and tipo_norm not in ("OFFERTA", "PREVENTIVO", "LISTINO")
+    )
+    is_review = tipo_norm == "DA_REVISIONARE"
+    return is_squaring, is_review
+
+
+def _invoke_extract_group(grp: Any, force_pro: bool = False, templates_block: Optional[str] = None) -> tuple[Any, str, float]:
+    """Invoca extract_prepared_group_with_flash in modo retrocompatibile anche con mock a 2 parametri."""
+    try:
+        return extract_prepared_group_with_flash(
+            grp,
+            force_pro=force_pro,
+            templates_block=templates_block,
+        )
+    except TypeError:
+        return extract_prepared_group_with_flash(grp, force_pro=force_pro)
+
+
+def _extract_group_two_speed(grp: Any, force_pro: bool = False) -> tuple[Any, str, float, Optional[int], str]:
+    """Selezione Template a 2 velocità + 2° passaggio mirato Flash + fallback opzionale Gemini PRO su SQUADRATURA."""
+    all_tpls = list_templates(only_approved=True, only_active=True)
+    initial_tpls, strategy = select_initial_templates(grp.extracted_text, templates=all_tpls)
+    initial_ids = {int(t["id"]) for t in initial_tpls if t.get("id") is not None}
+    tpl_block = format_templates_block(initial_tpls)
+
+    extracted, model_name, elapsed = _invoke_extract_group(
+        grp,
+        force_pro=force_pro,
+        templates_block=tpl_block,
+    )
+    used_tpl_id: Optional[int] = None
+    used_tpl_label = ""
+    if strategy == "LOCAL_VENDOR_MATCH" and initial_tpls:
+        used_tpl_id = int(initial_tpls[0]["id"])
+        used_tpl_label = str(initial_tpls[0].get("fornitore_label") or initial_tpls[0].get("fornitore_key") or "")
+
+    # Velocità 2 (scansioni pure): se 1° giro dà SQUADRATURA/DA_REVISIONARE e il fornitore ha template non inclusi -> 2° giro mirato!
+    if strategy == "SCAN_TOP_USED" and extracted.documenti:
+        first_doc = extracted.documenti[0]
+        is_sq, is_rev = _estimate_doc_needs_retry(first_doc)
+        matched_vendor_tpls = find_targeted_templates_for_vendor(
+            first_doc.fornitore,
+            first_doc.tipo_documento,
+            templates=all_tpls,
+        )
+        if matched_vendor_tpls:
+            used_tpl_id = int(matched_vendor_tpls[0]["id"])
+            used_tpl_label = str(matched_vendor_tpls[0].get("fornitore_label") or matched_vendor_tpls[0].get("fornitore_key") or "")
+            missing_from_round1 = [t for t in matched_vendor_tpls if int(t["id"]) not in initial_ids]
+            if (is_sq or is_rev) and missing_from_round1:
+                add_log(
+                    "INFO",
+                    "AI_TEMPLATE",
+                    f"2° passaggio mirato Flash su '{first_doc.fornitore}' con {len(matched_vendor_tpls)} template dedicati.",
+                )
+                targeted_block = format_templates_block(matched_vendor_tpls)
+                extracted, model_name, elapsed2 = _invoke_extract_group(
+                    grp,
+                    force_pro=force_pro,
+                    templates_block=targeted_block,
+                )
+                elapsed = round(elapsed + elapsed2, 2)
+                tpl_block = targeted_block
+
+    # Fallback automatico a Gemini PRO sulle SQUADRATURE (solo se l'utente ha acceso la spunta in Impostazioni!)
+    if not force_pro and is_auto_pro_on_squaring_enabled() and extracted.documenti:
+        any_squaring = any(_estimate_doc_needs_retry(d)[0] for d in extracted.documenti)
+        if any_squaring:
+            add_log("INFO", "AI_PRO", "Spunta auto-PRO attiva: rilancio automatico con Gemini PRO per SQUADRATURA.")
+            try:
+                extracted, model_name, elapsed_pro = _invoke_extract_group(
+                    grp,
+                    force_pro=True,
+                    templates_block=tpl_block,
+                )
+                elapsed = round(elapsed + elapsed_pro, 2)
+            except Exception as exc:
+                add_log("WARN", "AI_PRO", f"Fallback automatico Gemini PRO fallito (mantengo risultato Flash): {exc}")
+
+    return extracted, model_name, elapsed, used_tpl_id, used_tpl_label
+
+
+def _is_missing_header_val(val: str) -> bool:
+    clean = str(val or "").strip().upper()
+    return not clean or clean in ("NON SPECIFICATO", "N/D", "ND", "SCONOSCIUTO", "-")
+
+
+def _process_single_job(
+    job: Dict[str, Any],
+    force_pro: bool = False,
+    split_scanned: bool = True,
+    intake_mode: str = "AUTO",
+    discard_blank: bool = True,
+) -> List[int]:
+    """Elabora un singolo job in coda (split locale + qualità -> gate -> Gemini Flash -> Smart Merge sicuro)."""
     job_id = int(job["id"])
     filename = str(job.get("filename") or f"job_{job_id}.pdf")
     stored_path = Path(str(job.get("stored_path") or ""))
@@ -45,12 +194,16 @@ def _process_single_job(job: Dict[str, Any], force_pro: bool = False, split_scan
         filename=filename,
         split_scanned_per_page=split_scanned,
         check_db_duplicates=True,
+        intake_mode=intake_mode,
+        discard_blank_pages=discard_blank,
     )
     if not groups:
-        raise RuntimeError(f"PDF '{filename}' privo di pagine elaborabili.")
+        raise RuntimeError(f"PDF '{filename}' privo di pagine utili elaborabili (solo fogli bianchi/scartati).")
 
     created_ids: List[int] = []
     total_groups = len(groups)
+    prev_continuation: Optional[Dict[str, Any]] = None
+
     for idx, grp in enumerate(groups, start=1):
         pct = 20 + int((idx - 1) / max(1, total_groups) * 70)
         set_activity(True, "AI_ESTRAZIONE", f"{filename}: gruppo {idx}/{total_groups} ({grp.note})", pct)
@@ -59,6 +212,7 @@ def _process_single_job(job: Dict[str, Any], force_pro: bool = False, split_scan
             if grp.duplicate_doc_id:
                 created_ids.append(grp.duplicate_doc_id)
             add_log("INFO", "PIPELINE", f"{filename} gruppo {idx}: saltato perché duplicato ({grp.note}).")
+            prev_continuation = None
             continue
 
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as g_tmp:
@@ -99,26 +253,70 @@ def _process_single_job(job: Dict[str, Any], force_pro: bool = False, split_scan
                     source_channel=str(job.get("source_channel") or "UPLOAD"),
                 )
                 created_ids.append(doc_id)
+                prev_continuation = None
                 continue
 
-            extracted, model_name, _elapsed = extract_prepared_group_with_flash(grp, force_pro=force_pro)
+            extracted, model_name, _elapsed, used_tpl_id, used_tpl_label = _extract_group_two_speed(
+                grp, force_pro=force_pro
+            )
             for doc_ext in extracted.documenti:
-                anno, mese, _data_iso = parse_doc_date(doc_ext.data_documento or grp.doc_date_local)
+                fornitore_val = doc_ext.fornitore
+                numero_val = doc_ext.numero_documento
                 tipo_norm = normalize_tipo_doc(doc_ext.tipo_documento, fallback="DA_REVISIONARE")
+                extra_notes: List[str] = []
+                if grp.quality_warning:
+                    extra_notes.append(f"Qualità scansione: {grp.quality_warning}")
+                if str(doc_ext.qualita_scansione or "").upper() in ("SCARSA", "ILLEGGIBILE"):
+                    extra_notes.append(
+                        f"AI qualita_scansione={doc_ext.qualita_scansione}"
+                        + (f": {doc_ext.nota_scansione}" if doc_ext.nota_scansione else "")
+                    )
+
+                # Abbinamento sicuro pagina N+1 priva di intestazione: MAI fusione forzata se appartiene ad altro doc!
+                if prev_continuation and _is_missing_header_val(numero_val):
+                    same_or_missing_vendor = _is_missing_header_val(fornitore_val) or (
+                        norm_vendor_key(fornitore_val) == norm_vendor_key(prev_continuation["fornitore"])
+                    )
+                    if same_or_missing_vendor and not _is_missing_header_val(prev_continuation["numero"]):
+                        fornitore_val = prev_continuation["fornitore"]
+                        numero_val = prev_continuation["numero"]
+                        if tipo_norm == "DA_REVISIONARE":
+                            tipo_norm = prev_continuation["tipo"]
+                        extra_notes.append(
+                            f"Continuazione automatica verificata su {fornitore_val} {numero_val}."
+                        )
+                    else:
+                        tipo_norm = "DA_REVISIONARE"
+                        extra_notes.append(
+                            "Possibile pagina di continuazione con fornitore ambiguo: usa 'Unisci a un altro documento'."
+                        )
+                elif prev_continuation and not _is_missing_header_val(numero_val):
+                    if norm_doc_num_key(numero_val) != norm_doc_num_key(prev_continuation["numero"]):
+                        prev_continuation = None
+
+                is_sq_pre, is_rev_pre = _estimate_doc_needs_retry(doc_ext)
+                layout_warn_msg = ""
+                if used_tpl_id and (is_sq_pre or is_rev_pre):
+                    layout_warn_msg = (
+                        f"Il template '{used_tpl_label or used_tpl_id}' potrebbe non combaciare più con questo layout "
+                        "(forse il fornitore ha cambiato grafica): prova 'Riprova lettura libera' o 'Aggiorna Template'."
+                    )
+
+                anno, mese, _data_iso = parse_doc_date(doc_ext.data_documento or grp.doc_date_local)
                 archived = archive_document_file(
                     g_tmp_path,
-                    fornitore=doc_ext.fornitore,
-                    numero_doc=doc_ext.numero_documento,
+                    fornitore=fornitore_val,
+                    numero_doc=numero_val,
                     anno=anno,
                     mese=mese,
                     tipo_documento=tipo_norm,
                 )
-                doc_id, _st, _merged = save_extracted_document(
-                    fornitore=doc_ext.fornitore,
+                doc_id, saved_stato, _merged = save_extracted_document(
+                    fornitore=fornitore_val,
                     destinatario_nome=doc_ext.destinatario_nome,
                     destinatario_piva=doc_ext.destinatario_piva,
                     tipo_documento=tipo_norm,
-                    numero_ddt=doc_ext.numero_documento,
+                    numero_ddt=numero_val,
                     data_ddt=doc_ext.data_documento or grp.doc_date_local,
                     pdf_path=str(archived),
                     pdf_sha256=grp.sha256,
@@ -131,10 +329,29 @@ def _process_single_job(job: Dict[str, Any], force_pro: bool = False, split_scan
                     ddt_cieco=doc_ext.ddt_cieco,
                     modello_ai=model_name,
                     righe_in=[r.model_dump() for r in doc_ext.righe],
+                    motivo_extra=" | ".join(extra_notes),
                     extracted_text=grp.extracted_text,
                     source_channel=str(job.get("source_channel") or "UPLOAD"),
+                    valuta=doc_ext.valuta,
+                    area_fiscale=doc_ext.area_fiscale,
+                    qualita_scansione=doc_ext.qualita_scansione,
+                    nota_scansione=doc_ext.nota_scansione,
+                    nota_a_mano=doc_ext.nota_a_mano,
+                    template_usato_id=used_tpl_id,
+                    template_layout_warning=layout_warn_msg,
                 )
+                if used_tpl_id:
+                    record_template_outcome(used_tpl_id, success=(saved_stato == "OK"))
                 created_ids.append(doc_id)
+
+                if bool(doc_ext.ha_pagina_successiva) and not _is_missing_header_val(numero_val):
+                    prev_continuation = {
+                        "fornitore": fornitore_val,
+                        "numero": numero_val,
+                        "tipo": tipo_norm,
+                    }
+                else:
+                    prev_continuation = None
         finally:
             g_tmp_path.unlink(missing_ok=True)
 
@@ -145,6 +362,8 @@ def process_pending_queue_sync(
     batch_id: Optional[str] = None,
     force_pro: bool = False,
     split_scanned: bool = True,
+    intake_mode: str = "AUTO",
+    discard_blank: bool = True,
 ) -> Dict[str, Any]:
     """Elabora in sequenza cronologica tutti i job IN_CODA (usato sia dal worker background sia dai test)."""
     processed = 0
@@ -159,7 +378,13 @@ def process_pending_queue_sync(
         date_tag = f" [{job['doc_date_local']}]" if job.get("doc_date_local") else ""
         set_activity(True, "CODA_AI", f"Elaborazione in ordine cronologico: {fname}{date_tag}...", 35)
         try:
-            doc_ids = _process_single_job(job, force_pro=force_pro, split_scanned=split_scanned)
+            doc_ids = _process_single_job(
+                job,
+                force_pro=force_pro,
+                split_scanned=split_scanned,
+                intake_mode=intake_mode,
+                discard_blank=discard_blank,
+            )
             mark_job_completed(jid, doc_ids)
             all_doc_ids.extend(doc_ids)
             processed += 1
@@ -173,7 +398,12 @@ def process_pending_queue_sync(
     return {"processed": processed, "failed": failed, "document_ids": all_doc_ids}
 
 
-def start_queue_worker_if_needed(force_pro: bool = False, split_scanned: bool = True) -> bool:
+def start_queue_worker_if_needed(
+    force_pro: bool = False,
+    split_scanned: bool = True,
+    intake_mode: str = "AUTO",
+    discard_blank: bool = True,
+) -> bool:
     """Avvia un worker background singolo se non è già attivo."""
     global _WORKER_RUNNING
     with _WORKER_LOCK:
@@ -184,7 +414,13 @@ def start_queue_worker_if_needed(force_pro: bool = False, split_scanned: bool = 
     def _run() -> None:
         global _WORKER_RUNNING
         try:
-            process_pending_queue_sync(batch_id=None, force_pro=force_pro, split_scanned=split_scanned)
+            process_pending_queue_sync(
+                batch_id=None,
+                force_pro=force_pro,
+                split_scanned=split_scanned,
+                intake_mode=intake_mode,
+                discard_blank=discard_blank,
+            )
         finally:
             with _WORKER_LOCK:
                 _WORKER_RUNNING = False
@@ -198,24 +434,178 @@ def is_queue_worker_running() -> bool:
         return _WORKER_RUNNING
 
 
+@router.post("/precheck-batch", dependencies=[Depends(verify_local_mutation)])
+async def api_precheck_batch(
+    files: List[UploadFile] = File(...),
+    discard_blank: bool = Query(default=True),
+) -> Dict[str, Any]:
+    """Precontrollo locale 100% gratuito prima dell'invio: tipo PDF, fogli bianchi, qualità, orientamento e blocchi grandi."""
+    if not files:
+        raise HTTPException(status_code=400, detail="Nessun file ricevuto per il precontrollo.")
+
+    max_pages, max_mb = _get_large_batch_thresholds()
+    items_out: List[Dict[str, Any]] = []
+    has_warnings = False
+    total_useful_pages = 0
+    total_blank_pages = 0
+    total_poor_pages = 0
+    any_large_batch = False
+
+    for f in files:
+        fname = f.filename or "documento.pdf"
+        content = await f.read()
+        sha = compute_bytes_sha256(content) if content else ""
+        integrity = validate_pdf_integrity(content, filename=fname)
+
+        if not integrity["ok"]:
+            has_warnings = True
+            items_out.append(
+                {
+                    "filename": fname,
+                    "ok": False,
+                    "error": integrity["reason"],
+                    "size_mb": integrity["size_mb"],
+                    "pdf_kind": "NON_VALIDO",
+                    "recommended_mode": "SINGOLO",
+                }
+            )
+            continue
+
+        dup = find_document_by_sha256(sha)
+        q_rep = analyze_pdf_quality(
+            integrity["reader"],
+            size_mb=integrity["size_mb"],
+            page_texts=integrity["page_texts"],
+            max_pages_threshold=max_pages,
+            max_mb_threshold=max_mb,
+            discard_blank=discard_blank,
+        )
+        rep_dict = q_rep.to_dict()
+        total_useful_pages += q_rep.useful_pages
+        total_blank_pages += len(q_rep.blank_pages)
+        total_poor_pages += len(q_rep.poor_pages)
+        if q_rep.is_large_batch:
+            any_large_batch = True
+        if q_rep.is_large_batch or q_rep.blank_pages or q_rep.poor_pages or q_rep.orientation_warnings or dup:
+            has_warnings = True
+
+        items_out.append(
+            {
+                "filename": fname,
+                "ok": True,
+                "size_mb": integrity["size_mb"],
+                "is_duplicate": bool(dup),
+                "duplicate_doc_id": int(dup["id"]) if dup else None,
+                **rep_dict,
+            }
+        )
+
+    recommended_mode = "PLICO" if any(i.get("recommended_mode") == "PLICO" for i in items_out if i.get("ok")) else "SINGOLO"
+    return {
+        "ok": True,
+        "thresholds": {"max_pages": max_pages, "max_mb": max_mb},
+        "recommended_mode": recommended_mode,
+        "has_warnings": has_warnings,
+        "any_large_batch": any_large_batch,
+        "totals": {
+            "files": len(items_out),
+            "useful_pages": total_useful_pages,
+            "blank_pages": total_blank_pages,
+            "poor_pages": total_poor_pages,
+        },
+        "files": items_out,
+    }
+
+
 @router.post("/upload-batch", dependencies=[Depends(verify_local_mutation)])
 async def api_upload_batch(
     files: List[UploadFile] = File(...),
     force_pro: bool = Query(default=False),
     split_scanned: bool = Query(default=True),
+    intake_mode: str = Query(default="AUTO"),
+    discard_blank: bool = Query(default=True),
+    skip_pages_json: str = Query(default=""),
+    max_pages_per_chunk: int = Query(default=0),
     sync_mode: bool = Query(default=False),
 ) -> Dict[str, Any]:
-    """Carica uno o più PDF, esegue scrematura + ordinamento cronologico in locale e accoda per Gemini Flash."""
+    """Carica PDF, divide automaticamente i blocchi grandi in locale, scarta fogli bianchi/scelti e accoda ordinati."""
     if not files:
         raise HTTPException(status_code=400, detail="Nessun file ricevuto.")
 
-    set_activity(True, "SCREMATURA_LOCALE", f"Controllo integrità, hash e pertinenza su {len(files)} file...", 12)
-    incoming: List[IncomingFile] = []
-    for f in files:
-        content = await f.read()
-        incoming.append(IncomingFile(filename=f.filename or "documento.pdf", content=content, source_channel="UPLOAD"))
+    cfg_max_pages, _cfg_max_mb = _get_large_batch_thresholds()
+    chunk_limit = max_pages_per_chunk if max_pages_per_chunk > 0 else cfg_max_pages
+    skip_map = _parse_skip_pages_map(skip_pages_json)
+    mode_norm = (intake_mode or "AUTO").strip().upper()
+    if mode_norm not in ("AUTO", "SINGOLO", "PLICO"):
+        mode_norm = "AUTO"
+    effective_split_scanned = False if mode_norm == "SINGOLO" else split_scanned
 
-    batch_res = screen_and_sort_batch(incoming, check_db_duplicate=True)
+    set_activity(True, "SCREMATURA_LOCALE", f"Precontrollo, eventuale divisione blocchi e scrematura su {len(files)} file...", 12)
+
+    incoming: List[IncomingFile] = []
+    chunked_notices: List[str] = []
+    for f in files:
+        fname = f.filename or "documento.pdf"
+        content = await f.read()
+        integrity = validate_pdf_integrity(content, filename=fname)
+        if not integrity["ok"]:
+            incoming.append(IncomingFile(filename=fname, content=content, source_channel="UPLOAD"))
+            continue
+
+        skip_set = skip_map.get(fname, set())
+        file_mode = mode_norm
+        if file_mode == "AUTO":
+            file_mode = "SINGOLO" if integrity["pdf_kind"] == "PDF_NATIVO" else "PLICO"
+
+        needs_rewrite = (
+            bool(skip_set)
+            or (file_mode == "PLICO" and integrity["total_pages"] > chunk_limit)
+            or (discard_blank and integrity["pdf_kind"] != "PDF_NATIVO")
+        )
+        if needs_rewrite:
+            chunks, q_rep = split_pdf_into_chunks(
+                content,
+                base_filename=fname,
+                max_pages_per_chunk=chunk_limit,
+                discard_blank=discard_blank,
+                skip_page_numbers=skip_set,
+                intake_mode=file_mode,
+            )
+            if not chunks:
+                chunked_notices.append(f"{fname}: nessuna pagina utile rimasta (solo fogli bianchi/scartati).")
+                continue
+            if len(chunks) > 1:
+                chunked_notices.append(
+                    f"{fname} ({q_rep.useful_pages} pag. utili): diviso automaticamente in {len(chunks)} sotto-blocchi locali."
+                )
+            for part in chunks:
+                incoming.append(IncomingFile(filename=part.filename, content=part.pdf_bytes, source_channel="UPLOAD"))
+        else:
+            incoming.append(IncomingFile(filename=fname, content=content, source_channel="UPLOAD"))
+
+    if not incoming:
+        msg = "Nessuna pagina utile da elaborare (tutti i fogli erano bianchi o scartati)."
+        set_activity(False, "SCREMATO_LOCALE", msg, 100)
+        return {
+            "ok": True,
+            "batch_id": "",
+            "summary": {
+                "total_received": len(files),
+                "ready_for_processing": 0,
+                "ready_for_ai": 0,
+                "skip_to_review_local": 0,
+                "duplicates_skipped": 0,
+                "invalid_rejected": 0,
+                "irrelevant_filtered": 0,
+            },
+            "chunked_notices": chunked_notices,
+            "ordered_queue": [],
+            "skipped_local": [],
+            "sync_result": None,
+            "message": msg,
+        }
+
+    batch_res = screen_and_sort_batch(incoming, check_db_duplicate=True, discard_blank=discard_blank)
     enq = enqueue_screened_batch(batch_res)
     summary = enq["summary"]
 
@@ -223,9 +613,12 @@ async def api_upload_batch(
         {
             "filename": x.filename,
             "doc_date_local": x.doc_date_local or "SENZA DATA",
+            "date_source": x.date_source,
+            "pdf_kind": x.pdf_kind,
             "is_scanned": x.is_scanned,
             "needs_ai": x.needs_ai,
             "reason": x.reason,
+            "quality_summary": x.quality_summary,
         }
         for x in batch_res["ordered_ready"]
     ]
@@ -241,18 +634,31 @@ async def api_upload_batch(
     ]
 
     msg = (
-        f"Ricevuti {summary['total_received']} PDF: "
+        f"Ricevuti {summary['total_received']} elementi: "
         f"{summary['ready_for_processing']} ordinati e accodati per Gemini Flash, "
         f"{summary['duplicates_skipped']} duplicati saltati, "
         f"{summary['invalid_rejected'] + summary['irrelevant_filtered']} filtrati in locale."
     )
+    if chunked_notices:
+        msg += " " + " ".join(chunked_notices)
 
     sync_exec: Optional[Dict[str, Any]] = None
     if summary["ready_for_processing"] > 0:
         if sync_mode:
-            sync_exec = process_pending_queue_sync(batch_id=enq["batch_id"], force_pro=force_pro, split_scanned=split_scanned)
+            sync_exec = process_pending_queue_sync(
+                batch_id=enq["batch_id"],
+                force_pro=force_pro,
+                split_scanned=effective_split_scanned,
+                intake_mode=mode_norm,
+                discard_blank=discard_blank,
+            )
         else:
-            start_queue_worker_if_needed(force_pro=force_pro, split_scanned=split_scanned)
+            start_queue_worker_if_needed(
+                force_pro=force_pro,
+                split_scanned=effective_split_scanned,
+                intake_mode=mode_norm,
+                discard_blank=discard_blank,
+            )
     else:
         set_activity(False, "SCREMATO_LOCALE", msg, 100)
 
@@ -260,6 +666,7 @@ async def api_upload_batch(
         "ok": True,
         "batch_id": enq["batch_id"],
         "summary": summary,
+        "chunked_notices": chunked_notices,
         "ordered_queue": ordered_preview,
         "skipped_local": skipped_items,
         "sync_result": sync_exec,
@@ -272,11 +679,17 @@ async def api_upload_single(
     file: UploadFile = File(...),
     force_pro: bool = Query(default=False),
     split_scanned: bool = Query(default=True),
+    intake_mode: str = Query(default="AUTO"),
+    discard_blank: bool = Query(default=True),
 ) -> Dict[str, Any]:
     """Compatibilità upload singolo: applica comunque scrematura locale completa prima di Gemini Flash."""
     content = await file.read()
     filename = file.filename or "upload.pdf"
-    batch_res = screen_and_sort_batch([IncomingFile(filename=filename, content=content)], check_db_duplicate=True)
+    batch_res = screen_and_sort_batch(
+        [IncomingFile(filename=filename, content=content)],
+        check_db_duplicate=True,
+        discard_blank=discard_blank,
+    )
 
     if batch_res["invalid"]:
         raise HTTPException(status_code=400, detail=batch_res["invalid"][0].reason)
@@ -291,7 +704,13 @@ async def api_upload_single(
         return {"ok": True, "filtered_local": True, "document_ids": [], "message": irr.reason}
 
     enq = enqueue_screened_batch(batch_res)
-    exec_res = process_pending_queue_sync(batch_id=enq["batch_id"], force_pro=force_pro, split_scanned=split_scanned)
+    exec_res = process_pending_queue_sync(
+        batch_id=enq["batch_id"],
+        force_pro=force_pro,
+        split_scanned=split_scanned,
+        intake_mode=intake_mode,
+        discard_blank=discard_blank,
+    )
     if exec_res["failed"] > 0 and not exec_res["document_ids"]:
         jobs = list_jobs(batch_id=enq["batch_id"], limit=5)
         err_msg = jobs[0].get("error_message") if jobs else "Errore elaborazione documento."
@@ -327,3 +746,35 @@ def api_queue_retry_failed(batch_id: Optional[str] = Query(default=None)) -> Dic
     if retried > 0:
         start_queue_worker_if_needed()
     return {"ok": True, "retried": retried, "message": f"Rimessi in coda {retried} file."}
+
+
+@router.post("/jobs/{job_id}/force-send", dependencies=[Depends(verify_local_mutation)])
+def api_job_force_send(job_id: int, sync_mode: bool = Query(default=False)) -> Dict[str, Any]:
+    """Forza l'invio a Gemini Flash di un file scartato in locale (rete di salvataggio)."""
+    try:
+        job = force_send_filtered_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job #{job_id} non trovato.")
+
+    sync_res = None
+    if sync_mode:
+        sync_res = process_pending_queue_sync(batch_id=str(job.get("batch_id") or ""))
+    else:
+        start_queue_worker_if_needed()
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "sync_result": sync_res,
+        "message": f"Job #{job_id} ({job['filename']}) rimesso in coda con invio forzato a Gemini Flash.",
+    }
+
+
+@router.post("/jobs/{job_id}/discard", dependencies=[Depends(verify_local_mutation)])
+def api_job_discard(job_id: int) -> Dict[str, Any]:
+    """Scarta manualmente un job dalla coda escludendolo dai lavori utili."""
+    ok = discard_job_from_queue(job_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Job #{job_id} non trovato.")
+    return {"ok": True, "job_id": job_id, "message": f"Job #{job_id} scartato dal plico."}

@@ -3,9 +3,11 @@
 import { apiJson, apiPostJson } from "./api.js";
 import { parseRoute } from "./router.js";
 import {
+  DENSITY_KEY,
   FONT_KEY,
   THEME_KEY,
   applyFontSize,
+  applyTableDensity,
   applyTheme,
   initGlobalModals,
   showConfirm,
@@ -191,6 +193,7 @@ function initSidebarAndGlobals() {
   onSyncEvent(async (msg) => {
     if (msg.type === "THEME_CHANGED") applyTheme(msg.payload?.mode || "dark", false);
     if (msg.type === "FONT_CHANGED") applyFontSize(msg.payload?.preset || "normal", false);
+    if (msg.type === "DENSITY_CHANGED") applyTableDensity(msg.payload?.density || "normal", false);
     if (msg.type === "DOC_UPDATED" || msg.type === "DOC_DELETED" || msg.type === "SYNC_COMPLETED") {
       await refreshStatus();
       if (currentRoute?.name === "documents") await loadDocumentsTable(ctx);
@@ -207,6 +210,7 @@ function initSidebarAndGlobals() {
 
 applyTheme(localStorage.getItem(THEME_KEY) || "dark", false);
 applyFontSize(localStorage.getItem(FONT_KEY) || "normal", false);
+applyTableDensity(localStorage.getItem(DENSITY_KEY) || "normal", false);
 initSidebarAndGlobals();
 refreshStatus().then(() => renderCurrentRoute());
 setInterval(refreshStatus, 2500);

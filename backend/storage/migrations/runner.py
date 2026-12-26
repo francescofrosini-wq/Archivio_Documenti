@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from backend.storage.migrations import m001_initial_schema, m002_job_queue
+from backend.storage.migrations import m001_initial_schema, m002_job_queue, m003_v011_schema
 from backend.version import APP_VERSION, SCHEMA_VERSION
 
 MigrationSpec = Tuple[int, str, Callable[[sqlite3.Connection], None]]
@@ -12,6 +12,7 @@ MigrationSpec = Tuple[int, str, Callable[[sqlite3.Connection], None]]
 MIGRATIONS: List[MigrationSpec] = [
     (1, "001_initial_schema", m001_initial_schema.upgrade),
     (2, "002_job_queue", m002_job_queue.upgrade),
+    (3, "003_v011_schema", m003_v011_schema.upgrade),
 ]
 
 

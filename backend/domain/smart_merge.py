@@ -1,17 +1,19 @@
 """Salvataggio non distruttivo documenti (Smart Merge) con applicazione rigorosa delle Regole 1–4."""
 
+import json
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.config import SQUARING_TOLERANCE_EUR
+from backend.config import DEFAULT_AZIENDA_ID, SQUARING_TOLERANCE_EUR
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
-from backend.domain.rules_engine import list_rules
+from backend.domain.rules_engine import apply_rules_to_text, list_rules
 from backend.domain.validators import (
     check_recipient_matches_company,
     compute_ddt_key,
     enforce_no_blind_ddt_classification,
     norm_vendor_key,
 )
-from backend.storage.database import add_log, get_company_profile, get_conn
+from backend.storage.database import add_log, get_company_profile, get_conn, get_setting
 from backend.storage.file_archive import merge_pdf_files, parse_doc_date
 
 
@@ -50,11 +52,62 @@ def save_extracted_document(
     source_channel: str = "UPLOAD",
     replace_existing: bool = False,
     target_doc_id: Optional[int] = None,
+    valuta: str = "EUR",
+    area_fiscale: str = "IT",
+    tasso_cambio: Optional[float] = None,
+    controvalore_eur: Optional[float] = None,
+    qualita_scansione: str = "",
+    nota_scansione: str = "",
+    nota_a_mano: str = "",
+    template_usato_id: Optional[int] = None,
+    template_layout_warning: str = "",
+    azienda_id: str = DEFAULT_AZIENDA_ID,
 ) -> Tuple[int, str, bool]:
-    """Salva o unisce (Smart Merge) un documento applicando le regole contabili e di classificazione."""
+    """Salva o unisce (Smart Merge) un documento applicando regole contabili, regole post-Gemini (anche su scansioni) e tracciamento correzioni."""
     anno, mese, data_norm = parse_doc_date(data_ddt)
     tipo_norm, ddt_guard_reason = enforce_no_blind_ddt_classification(tipo_documento, extracted_text=extracted_text)
-    righe_norm, tot_calc = recalc_lines_and_total(righe_in)
+
+    # Regole utente eseguite ANCHE dopo Gemini (così funzionano al 100% sulle scansioni prive di testo locale!)
+    active_rules = list_rules(only_active=True)
+    auto_corrections: List[str] = []
+    rows_text = "\n".join(
+        f"{r.get('codice_articolo', '')} {r.get('descrizione', '')} {r.get('note', '')} {r.get('note_riga', '')}"
+        for r in (righe_in or [])
+    )
+    post_ai_text = "\n".join(
+        p
+        for p in (
+            extracted_text,
+            fornitore,
+            destinatario_nome,
+            destinatario_piva,
+            tipo_norm,
+            numero_ddt,
+            nota_a_mano,
+            motivo_extra,
+            rows_text,
+        )
+        if str(p or "").strip()
+    )
+    post_rules = apply_rules_to_text(post_ai_text, current_tipo=tipo_norm, rules=active_rules)
+    rule_divisore = post_rules.get("divisore")
+    if post_rules.get("matched_rules"):
+        for mr in post_rules["matched_rules"]:
+            az = mr.get("azione_tipo")
+            if az in ("SET_TIPO_DOCUMENTO", "SKIP_TO_REVIEW", "SET_DIVISORE"):
+                auto_corrections.append(
+                    f"Regola '{mr.get('nome')}' applicata ({az}: {mr.get('azione_valore')})."
+                )
+        if post_rules.get("skip_to_review"):
+            tipo_norm = "DA_REVISIONARE"
+        elif post_rules.get("tipo_documento") and post_rules["tipo_documento"] != tipo_norm:
+            tipo_norm = post_rules["tipo_documento"]
+
+    righe_norm, tot_calc = recalc_lines_and_total(
+        righe_in,
+        default_divisor=rule_divisore,
+        collect_corrections=auto_corrections,
+    )
     ddt_key = compute_ddt_key(fornitore, numero_ddt, tipo_norm)
 
     merged = False
@@ -97,6 +150,16 @@ def save_extracted_document(
             )
         elif existing:
             doc_id = int(existing["id"])
+            # Protezione Smart Merge su documenti gia' confermati OK: non mescolare silenziosamente nuove righe!
+            if str(existing["stato"] or "").upper() == "OK":
+                add_log(
+                    "WARN",
+                    "SMART_MERGE",
+                    f"Doc #{doc_id} ({ddt_key[:12]}) già confermato OK: fusione automatica bloccata per sicurezza.",
+                    documento_id=doc_id,
+                )
+                return doc_id, "OK", False
+
             merged = True
             final_pdf_path = merge_pdf_files(existing["pdf_path"], pdf_path, doc_id)
             prev_rows = [
@@ -131,7 +194,6 @@ def save_extracted_document(
             tot_calc = round(sum(float(r.get("importo_calcolato") or 0.0) for r in righe_to_insert), 2)
 
         tot_confronto, squad = compute_squaring(imponibile, totale_dichiarato, tot_calc)
-        active_rules = list_rules(only_active=True)
         prof = get_company_profile()
         ok_comp, comp_reason = check_recipient_matches_company(
             destinatario_nome, destinatario_piva, profile=prof, active_rules=active_rules
@@ -174,6 +236,34 @@ def save_extracted_document(
             stato = "OK"
 
         motivo_revisione = " | ".join(m for m in motivi if m)
+        valuta_norm = (str(valuta or "EUR").strip().upper() or "EUR")[:8]
+        area_norm = str(area_fiscale or "IT").strip().upper()
+        if area_norm not in ("IT", "UE", "EXTRA_UE"):
+            area_norm = "IT"
+        device_id = get_setting("device_id")
+        az_norm = str(azienda_id or DEFAULT_AZIENDA_ID).strip() or DEFAULT_AZIENDA_ID
+
+        extra_obj: Dict[str, Any] = {}
+        if existing:
+            prev_extra_row = conn.execute("SELECT extra_json FROM documenti WHERE id = ?", (doc_id,)).fetchone()
+            if prev_extra_row and prev_extra_row["extra_json"]:
+                try:
+                    loaded = json.loads(prev_extra_row["extra_json"])
+                    if isinstance(loaded, dict):
+                        extra_obj = loaded
+                except Exception:
+                    extra_obj = {}
+        if merged and isinstance(extra_obj.get("auto_corrections"), list):
+            seen_corr = set(extra_obj["auto_corrections"])
+            combined_corr = list(extra_obj["auto_corrections"])
+            for c_msg in auto_corrections:
+                if c_msg not in seen_corr:
+                    seen_corr.add(c_msg)
+                    combined_corr.append(c_msg)
+            extra_obj["auto_corrections"] = combined_corr
+        else:
+            extra_obj["auto_corrections"] = auto_corrections
+        extra_json_str = json.dumps(extra_obj, ensure_ascii=False)
 
         if existing:
             key_to_store = ddt_key
@@ -191,7 +281,11 @@ def save_extracted_document(
                     pdf_sha256=?, destinatario_nome=?, destinatario_piva=?, pdf_path=?,
                     totale_calcolato=?, totale_dichiarato=?, imponibile=?, iva_importo=?, totale_ivato=?,
                     data_scadenza=?, riferimenti_ddt=?, squadratura=?, stato=?, motivo_revisione=?,
-                    ddt_cieco=?, modello_ai=?, source_type=?, source_channel=?
+                    ddt_cieco=?, modello_ai=?, source_type=?, source_channel=?,
+                    valuta=?, area_fiscale=?, tasso_cambio=?, controvalore_eur=?,
+                    qualita_scansione=?, nota_scansione=?, nota_a_mano=?,
+                    template_usato_id=?, template_layout_warning=?, extra_json=?,
+                    updated_by_device=?, updated_at=datetime('now', 'localtime')
                 WHERE id=?
                 """,
                 (
@@ -199,27 +293,44 @@ def save_extracted_document(
                     pdf_sha256, destinatario_nome, destinatario_piva, final_pdf_path,
                     tot_calc, totale_dichiarato, imponibile, iva_importo, totale_ivato,
                     data_scadenza, riferimenti_ddt, squad, stato, motivo_revisione,
-                    1 if ddt_cieco else 0, modello_ai, source_type, source_channel, doc_id,
+                    1 if ddt_cieco else 0, modello_ai, source_type, source_channel,
+                    valuta_norm, area_norm, tasso_cambio, controvalore_eur,
+                    str(qualita_scansione or ""), str(nota_scansione or ""), str(nota_a_mano or ""),
+                    template_usato_id, str(template_layout_warning or ""), extra_json_str,
+                    device_id, doc_id,
                 ),
             )
             conn.execute("DELETE FROM righe WHERE documento_id = ?", (doc_id,))
         else:
+            rec_uuid = str(uuid.uuid4())
             cur = conn.execute(
                 """
                 INSERT INTO documenti (
+                    record_uuid, azienda_id, updated_by_device, updated_at,
                     ddt_key, pdf_sha256, fornitore, destinatario_nome, destinatario_piva,
                     tipo_documento, numero_ddt, data_ddt, anno, mese, pdf_path,
                     totale_calcolato, totale_dichiarato, imponibile, iva_importo, totale_ivato,
                     data_scadenza, riferimenti_ddt, squadratura, stato, motivo_revisione,
-                    ddt_cieco, modello_ai, source_type, source_channel
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ddt_cieco, modello_ai, source_type, source_channel,
+                    valuta, area_fiscale, tasso_cambio, controvalore_eur,
+                    qualita_scansione, nota_scansione, nota_a_mano,
+                    template_usato_id, template_layout_warning, extra_json
+                ) VALUES (
+                    ?, ?, ?, datetime('now', 'localtime'),
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
                 """,
                 (
+                    rec_uuid, az_norm, device_id,
                     ddt_key, pdf_sha256, fornitore, destinatario_nome, destinatario_piva,
                     tipo_norm, numero_ddt, data_norm, anno, mese, final_pdf_path,
                     tot_calc, totale_dichiarato, imponibile, iva_importo, totale_ivato,
                     data_scadenza, riferimenti_ddt, squad, stato, motivo_revisione,
                     1 if ddt_cieco else 0, modello_ai, source_type, source_channel,
+                    valuta_norm, area_norm, tasso_cambio, controvalore_eur,
+                    str(qualita_scansione or ""), str(nota_scansione or ""), str(nota_a_mano or ""),
+                    template_usato_id, str(template_layout_warning or ""), extra_json_str,
                 ),
             )
             doc_id = int(cur.lastrowid)
@@ -241,3 +352,135 @@ def save_extracted_document(
             )
 
     return doc_id, stato, merged
+
+
+def merge_orphan_into_document(source_doc_id: int, target_doc_id: int) -> Dict[str, Any]:
+    """Unisce righe e PDF di un documento orfano (source) dentro il documento madre (target) ed elimina l'orfano."""
+    src_id = int(source_doc_id)
+    tgt_id = int(target_doc_id)
+    if src_id == tgt_id:
+        raise ValueError("Impossibile unire un documento con sé stesso.")
+
+    with get_conn() as conn:
+        src_doc = conn.execute("SELECT * FROM documenti WHERE id = ?", (src_id,)).fetchone()
+        tgt_doc = conn.execute("SELECT * FROM documenti WHERE id = ?", (tgt_id,)).fetchone()
+        if not src_doc:
+            raise LookupError(f"Documento orfano #{src_id} non trovato.")
+        if not tgt_doc:
+            raise LookupError(f"Documento destinazione #{tgt_id} non trovato.")
+
+        row_cols = (
+            "codice_articolo, codice_bobina, descrizione, unita_misura, quantita, moltiplicatore, "
+            "prezzo_unitario, sconti, prezzo_netto, importo_calcolato, importo_dichiarato, "
+            "aliquota_iva, note"
+        )
+        tgt_rows = [
+            dict(r)
+            for r in conn.execute(f"SELECT {row_cols} FROM righe WHERE documento_id = ? ORDER BY id ASC", (tgt_id,)).fetchall()
+        ]
+        src_rows = [
+            dict(r)
+            for r in conn.execute(f"SELECT {row_cols} FROM righe WHERE documento_id = ? ORDER BY id ASC", (src_id,)).fetchall()
+        ]
+
+        seen_keys = {_row_dedup_key(r) for r in tgt_rows}
+        combined_rows = list(tgt_rows)
+        added_rows = 0
+        skipped_rows = 0
+        for r in src_rows:
+            rk = _row_dedup_key(r)
+            if rk not in seen_keys:
+                seen_keys.add(rk)
+                combined_rows.append(r)
+                added_rows += 1
+            else:
+                skipped_rows += 1
+
+        recalc_corrs: List[str] = []
+        righe_final, tot_calc = recalc_lines_and_total(combined_rows, collect_corrections=recalc_corrs)
+        imponibile = tgt_doc["imponibile"] if tgt_doc["imponibile"] is not None else src_doc["imponibile"]
+        tot_dich = tgt_doc["totale_dichiarato"] if tgt_doc["totale_dichiarato"] is not None else src_doc["totale_dichiarato"]
+        tot_ref, squad = compute_squaring(imponibile, tot_dich, tot_calc)
+
+        merged_pdf_path = merge_pdf_files(tgt_doc["pdf_path"], src_doc["pdf_path"], tgt_id)
+        tipo_norm = str(tgt_doc["tipo_documento"] or "DA_REVISIONARE").strip().upper()
+        cur_stato = str(tgt_doc["stato"] or "DA_REVISIONARE").strip().upper()
+        cur_motivo = str(tgt_doc["motivo_revisione"] or "").strip()
+
+        if tipo_norm == "DA_REVISIONARE":
+            new_stato = "DA_REVISIONARE"
+        elif squad is not None and squad > SQUARING_TOLERANCE_EUR and tipo_norm not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
+            new_stato = "SQUADRATURA"
+            cur_motivo = f"Squadratura di {squad:.2f} € (calc={tot_calc:.2f}, rif={float(tot_ref or 0.0):.2f})."
+        elif cur_stato in ("SQUADRATURA", "DA_REVISIONARE") and (squad is None or squad <= SQUARING_TOLERANCE_EUR):
+            new_stato = "OK"
+            cur_motivo = ""
+        else:
+            new_stato = cur_stato
+
+        extra_obj: Dict[str, Any] = {}
+        if tgt_doc["extra_json"]:
+            try:
+                parsed = json.loads(tgt_doc["extra_json"])
+                if isinstance(parsed, dict):
+                    extra_obj = parsed
+            except Exception:
+                extra_obj = {}
+        corrs = list(extra_obj.get("auto_corrections") or []) if isinstance(extra_obj.get("auto_corrections"), list) else []
+        corrs.append(f"Unito manualmente documento orfano #{src_id} (+{added_rows} righe, {skipped_rows} duplicate saltate, PDF unito).")
+        corrs.extend(recalc_corrs)
+        extra_obj["auto_corrections"] = corrs
+
+        conn.execute(
+            """
+            UPDATE documenti
+            SET pdf_path = ?, imponibile = ?, totale_dichiarato = ?, totale_calcolato = ?,
+                squadratura = ?, stato = ?, motivo_revisione = ?, extra_json = ?,
+                updated_by_device = ?, updated_at = datetime('now', 'localtime')
+            WHERE id = ?
+            """,
+            (
+                merged_pdf_path,
+                imponibile,
+                tot_dich,
+                tot_calc,
+                squad,
+                new_stato,
+                cur_motivo,
+                json.dumps(extra_obj, ensure_ascii=False),
+                get_setting("device_id"),
+                tgt_id,
+            ),
+        )
+        conn.execute("DELETE FROM righe WHERE documento_id = ?", (tgt_id,))
+        for r in righe_final:
+            conn.execute(
+                """
+                INSERT INTO righe (
+                    documento_id, codice_articolo, codice_bobina, descrizione, unita_misura,
+                    quantita, moltiplicatore, prezzo_unitario, sconti, prezzo_netto,
+                    importo_calcolato, importo_dichiarato, aliquota_iva, note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tgt_id, r["codice_articolo"], r.get("codice_bobina", ""), r["descrizione"], r["unita_misura"],
+                    r["quantita"], r["moltiplicatore"], r["prezzo_unitario"], r["sconti"], r["prezzo_netto"],
+                    r["importo_calcolato"], r["importo_dichiarato"], r["aliquota_iva"], r["note"],
+                ),
+            )
+        conn.execute("DELETE FROM documenti WHERE id = ?", (src_id,))
+
+    add_log(
+        "INFO",
+        "MERGE_ORPHAN",
+        f"Unito documento orfano #{src_id} in #{tgt_id} (+{added_rows} righe, tot={tot_calc:.2f}, stato={new_stato}).",
+        documento_id=tgt_id,
+    )
+    return {
+        "target_doc_id": tgt_id,
+        "deleted_orphan_id": src_id,
+        "added_rows": added_rows,
+        "skipped_rows": skipped_rows,
+        "totale_calcolato": tot_calc,
+        "stato": new_stato,
+    }
