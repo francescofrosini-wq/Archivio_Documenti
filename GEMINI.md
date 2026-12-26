@@ -46,6 +46,10 @@ Ogni regola seguente deve essere applicata **in codice deterministico** e copert
   3. *Specifica & Coda:* a quadrature concluse, le decisioni vengono consolidate in `docs/specifica_vX.Y.Z.md` e trasformate in task in `CODA_LAVORI.md`.
   4. *Branch, Backup & Sviluppo solo dopo `AUTORIZZO`:* prima di scrivere codice si crea il branch dedicato e i backup/checkpoint di sicurezza, poi si sviluppa e si valida con test automatici.
 - **Modalità sola-diagnosi e Gate `AUTORIZZO`:** nessuna modifica su disco o scrittura di file senza un messaggio utente contenente `AUTORIZZO` seguito dai `filepath` o dagli `ID` di coda approvati. Durante analisi, diagnosi e progettazione è vietato modificare file applicativi.
+- **Comando rapido `Promemoria` (unica eccezione fluida al gate per sole note):** quando l'utente inizia un messaggio con `Promemoria` (es. `Promemoria: ...` o `Promemoria per <progetto/versione>: ...`), l'assistente analizza brevemente l'idea, la categorizza e la salva direttamente senza chiedere un secondo `AUTORIZZO`:
+  - **senza progetto specifico / nuovo modulo futuro** → nella categoria adatta di `docs/idee_e_promemoria.md`;
+  - **con progetto, modulo o versione specifica** → direttamente nelle note da analizzare di quel progetto/specifica (es. `docs/specifica_vX.Y.Z.md`).
+  *(Questa eccezione vale **esclusivamente** per annotare promemoria in `docs/idee_e_promemoria.md` o nelle note di progetto; per codice, script, configurazioni o documenti tecnici resta obbligatorio `AUTORIZZO`.)*
 - **Branch dedicati e Backup automatici nel flusso:**
   - *Protezione codice (Git):* ogni nuova versione o ciclo di migliorie (es. `v0.1.1`, `v0.2.0`) parte aprendo un **branch Git dedicato** dal punto stabile precedente, salva un commit pulito prima e dopo ogni blocco di lavoro e chiude con un tag di versione solo a test verdi.
   - *Protezione dati (SQLite):* prima di ogni migrazione schema, import Sync o reset database viene sempre generato un backup automatico consistente nella cartella dati locale (`backups/`).
