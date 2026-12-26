@@ -21,6 +21,7 @@ ALLOWED_AMBITI = {
 ALLOWED_AZIONI = {
     "SET_TIPO_DOCUMENTO",
     "SKIP_TO_REVIEW",
+    "SCARTA_IN_LOCALE",
     "CHECK_AZIENDA_ETICHETTA",
     "SET_DIVISORE",
 }
@@ -235,6 +236,8 @@ def apply_rules_to_text(
     if tipo_out not in ALLOWED_TIPI_DOC:
         tipo_out = "DA_REVISIONARE"
     skip_to_review = False
+    discard_local = False
+    discard_rule_name = ""
     company_labels: List[str] = []
     divisore: Optional[float] = None
 
@@ -256,6 +259,9 @@ def apply_rules_to_text(
         elif azione == "SKIP_TO_REVIEW":
             skip_to_review = True
             tipo_out = "DA_REVISIONARE"
+        elif azione == "SCARTA_IN_LOCALE":
+            discard_local = True
+            discard_rule_name = str(r.get("nome") or valore or "Regola utente").strip()
         elif azione == "CHECK_AZIENDA_ETICHETTA" and valore:
             company_labels.append(valore)
         elif azione == "SET_DIVISORE":
@@ -269,6 +275,8 @@ def apply_rules_to_text(
     return {
         "tipo_documento": tipo_out,
         "skip_to_review": skip_to_review,
+        "discard_local": discard_local,
+        "discard_rule_name": discard_rule_name,
         "company_labels": company_labels,
         "divisore": divisore,
         "matched_rules": matched,
@@ -318,8 +326,12 @@ def propose_rule_from_chat(
     if not pattern:
         return None, "Indica tra virgolette il testo da intercettare (es. \"CONTO VISIONE\")."
 
+    azione_tipo = "SET_TIPO_DOCUMENTO"
     azione_valore = "DA_REVISIONARE"
-    if "fattura" in lower:
+    if "scarta" in lower and ("locale" in lower or "non inviare" in lower or "ignora" in lower):
+        azione_tipo = "SCARTA_IN_LOCALE"
+        azione_valore = "SCARTATO"
+    elif "fattura" in lower:
         azione_valore = "FATTURA"
     elif "nota" in lower and "credito" in lower:
         azione_valore = "NOTA_CREDITO"
@@ -341,7 +353,7 @@ def propose_rule_from_chat(
         "ambito": "CLASSIFICAZIONE",
         "pattern_match": pattern,
         "is_regex": False,
-        "azione_tipo": "SET_TIPO_DOCUMENTO",
+        "azione_tipo": azione_tipo,
         "azione_valore": azione_valore,
     }
-    return prop, f"Ho preparato una bozza di regola locale per '{pattern}' -> {azione_valore}."
+    return prop, f"Ho preparato una bozza di regola locale per '{pattern}' -> {azione_tipo} ({azione_valore})."

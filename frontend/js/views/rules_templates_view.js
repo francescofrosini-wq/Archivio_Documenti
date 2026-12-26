@@ -96,7 +96,9 @@ export async function renderRulesView(root) {
           <select id="rAzione">
             <option value="SET_TIPO_DOCUMENTO">Imposta Tipo Documento</option>
             <option value="SKIP_TO_REVIEW">Ferma in locale (DA_REVISIONARE senza AI)</option>
+            <option value="SCARTA_IN_LOCALE">Scarta in locale (blocca prima di Gemini)</option>
             <option value="CHECK_AZIENDA_ETICHETTA">Etichetta controllo azienda</option>
+            <option value="SET_DIVISORE">Imposta divisore prezzo (/10, /100, /1000)</option>
           </select>
         </div>
         <div class="field"><label for="rValore">Valore azione</label><input id="rValore" placeholder="Es. CONTO_VISIONE / FATTURA" /></div>

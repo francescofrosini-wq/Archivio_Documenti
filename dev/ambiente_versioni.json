@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "updated_by": "UFFICIO",
-  "updated_at": "2026-12-26T14:26:31",
+  "updated_at": "2026-12-26T16:13:08",
   "python_version": "3.14.0",
   "python_min_supported": "3.12",
-  "requirements_lock_sha256": "056bc147836386854a8090906390ae8297019a2d72bad756725ff944d05f7ed3",
+  "requirements_lock_sha256": "c3a5f538ec6e56079153aa37be8f27980b43cd962ca38054c1b59406b1b60ae3",
   "software": {
     "python": {
       "label": "Python",

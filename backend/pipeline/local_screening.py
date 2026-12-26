@@ -1,8 +1,8 @@
-"""Scrematura e ordinamento locale prima di Gemini Flash (Regola 5): integrità, SHA-256, pertinenza e data."""
+"""Scrematura e ordinamento locale prima di Gemini Flash (Regola 5): integrità, qualità, SHA-256, pertinenza e data."""
 
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -10,10 +10,12 @@ from pypdf import PdfReader
 
 from backend.config import MAX_PDF_MB
 from backend.domain.rules_engine import apply_rules_to_text
+from backend.pipeline.scan_quality import analyze_pdf_quality, classify_pdf_kind
 from backend.storage.database import find_document_by_sha256
 from backend.storage.file_archive import compute_bytes_sha256
 
 _STRONG_RELEVANCE_KEYWORDS = (
+    # Italiano
     "d.d.t",
     "ddt",
     "documento di trasporto",
@@ -31,21 +33,48 @@ _STRONG_RELEVANCE_KEYWORDS = (
     "partita iva",
     "p.iva",
     "p. iva",
+    # Europeo (EN / DE / FR / ES)
+    "invoice",
+    "credit note",
+    "delivery note",
+    "packing list",
+    "proforma",
+    "rechnung",
+    "lieferschein",
+    "gutschrift",
+    "facture",
+    "bon de livraison",
+    "avoir",
+    "albaran",
+    "albarán",
+    "factura",
 )
 
 _WEAK_RELEVANCE_KEYWORDS = (
     "iva",
+    "vat",
+    "mwst",
+    "ust-id",
+    "tva",
     "codice fiscale",
     "totale",
+    "subtotal",
+    "net amount",
     "euro",
     "€",
+    "usd",
+    "gbp",
+    "chf",
     "quantita",
     "quantità",
     "q.ta",
     "q.tà",
+    "qty",
     "prezzo",
+    "unit price",
     "sconto",
     "sconti",
+    "discount",
     "articolo",
     "bobina",
     "fornitore",
@@ -62,12 +91,12 @@ _WEAK_RELEVANCE_KEYWORDS = (
 )
 
 _DATE_WITH_CONTEXT_RE = re.compile(
-    r"(?:data(?:\s+(?:doc(?:umento)?|ddt|fattura|emissione))?|del|emess[oa]\s+il)\s*[:\-]?\s*"
+    r"(?:data(?:\s+(?:doc(?:umento)?|ddt|fattura|emissione))?|del|emess[oa]\s+il|date|datum)\s*[:\-]?\s*"
     r"(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}|\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2})",
     flags=re.IGNORECASE,
 )
-_GENERIC_DMY_RE = re.compile(r"\b(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})\b")
-_GENERIC_YMD_RE = re.compile(r"\b(20\d{2})[\/\-\._](\d{1,2})[\/\-\._](\d{1,2})\b")
+_GENERIC_DMY_RE = re.compile(r"(?<!\d)(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})(?!\d)")
+_GENERIC_YMD_RE = re.compile(r"(?<!\d)(20\d{2})[\/\-\._](\d{1,2})[\/\-\._](\d{1,2})(?!\d)")
 _FILENAME_COMPACT_YMD_RE = re.compile(r"(?<!\d)(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)")
 _PDF_META_DATE_RE = re.compile(r"D:(20\d{2})(\d{2})(\d{2})")
 _PIVA_RE = re.compile(r"\b\d{11}\b")
@@ -108,6 +137,9 @@ class ScreeningResult:
     extracted_text: str
     pdf_bytes: bytes
     original_index: int = 0
+    pdf_kind: str = "PDF_NATIVO"
+    discarded_by_rule: bool = False
+    quality_summary: Dict[str, Any] = field(default_factory=dict)
 
 
 def _try_build_iso_date(year: int, month: int, day: int) -> Optional[str]:
@@ -133,8 +165,13 @@ def _parse_date_token(token: str) -> Optional[str]:
     return None
 
 
-def extract_local_date(full_text: str, reader: Optional[PdfReader], filename: str) -> Tuple[str, str]:
-    """Estrae una data preliminare in locale (testo -> nome file -> metadati PDF) per l'ordinamento cronologico."""
+def extract_local_date(
+    full_text: str,
+    reader: Optional[PdfReader],
+    filename: str,
+    ignore_metadata: bool = False,
+) -> Tuple[str, str]:
+    """Estrae una data preliminare in locale (testo -> nome file -> metadati PDF, ignorando /CreationDate su scansioni)."""
     if full_text:
         m_ctx = _DATE_WITH_CONTEXT_RE.search(full_text)
         if m_ctx:
@@ -160,7 +197,7 @@ def extract_local_date(full_text: str, reader: Optional[PdfReader], filename: st
             if iso_c:
                 return iso_c, "FILENAME"
 
-    if reader is not None:
+    if reader is not None and not ignore_metadata:
         try:
             meta = reader.metadata or {}
             for key in ("/CreationDate", "/ModDate"):
@@ -178,39 +215,50 @@ def extract_local_date(full_text: str, reader: Optional[PdfReader], filename: st
 
 def validate_pdf_integrity(pdf_bytes: bytes, filename: str = "documento.pdf") -> Dict[str, Any]:
     """Verifica integrità PDF in locale: non vuoto, header %PDF-, limite peso, non cifrato, leggibile, >0 pagine."""
+    empty = {
+        "ok": False,
+        "size_mb": 0.0,
+        "total_pages": 0,
+        "text_pages": 0,
+        "page_texts": [],
+        "full_text": "",
+        "reader": None,
+        "pdf_kind": "SCANSIONE",
+    }
     if not pdf_bytes:
-        return {"ok": False, "reason": f"{filename}: file vuoto (0 byte).", "size_mb": 0.0, "total_pages": 0, "text_pages": 0, "full_text": "", "reader": None}
+        return {**empty, "reason": f"{filename}: file vuoto (0 byte)."}
 
     size_mb = round(len(pdf_bytes) / (1024 * 1024), 2)
+    empty["size_mb"] = size_mb
     if not pdf_bytes.startswith(b"%PDF-"):
-        return {"ok": False, "reason": f"{filename}: intestazione PDF non valida (manca %PDF-).", "size_mb": size_mb, "total_pages": 0, "text_pages": 0, "full_text": "", "reader": None}
+        return {**empty, "reason": f"{filename}: intestazione PDF non valida (manca %PDF-)."}
     if size_mb > MAX_PDF_MB:
-        return {"ok": False, "reason": f"{filename}: file troppo grande ({size_mb:.2f} MB > limite {MAX_PDF_MB} MB).", "size_mb": size_mb, "total_pages": 0, "text_pages": 0, "full_text": "", "reader": None}
+        return {**empty, "reason": f"{filename}: file troppo grande ({size_mb:.2f} MB > limite {MAX_PDF_MB} MB)."}
 
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))
     except Exception as exc:
-        return {"ok": False, "reason": f"{filename}: PDF corrotto o illeggibile ({exc}).", "size_mb": size_mb, "total_pages": 0, "text_pages": 0, "full_text": "", "reader": None}
+        return {**empty, "reason": f"{filename}: PDF corrotto o illeggibile ({exc})."}
 
     if getattr(reader, "is_encrypted", False):
-        return {"ok": False, "reason": f"{filename}: PDF protetto da password/cifrato (non elaborabile).", "size_mb": size_mb, "total_pages": 0, "text_pages": 0, "full_text": "", "reader": None}
+        return {**empty, "reason": f"{filename}: PDF protetto da password/cifrato (non elaborabile)."}
 
     try:
         total_pages = len(reader.pages)
     except Exception as exc:
-        return {"ok": False, "reason": f"{filename}: struttura pagine PDF danneggiata ({exc}).", "size_mb": size_mb, "total_pages": 0, "text_pages": 0, "full_text": "", "reader": None}
+        return {**empty, "reason": f"{filename}: struttura pagine PDF danneggiata ({exc})."}
 
     if total_pages == 0:
-        return {"ok": False, "reason": f"{filename}: PDF senza pagine (0 pagine).", "size_mb": size_mb, "total_pages": 0, "text_pages": 0, "full_text": "", "reader": None}
+        return {**empty, "reason": f"{filename}: PDF senza pagine (0 pagine)."}
 
-    text_parts: List[str] = []
+    page_texts: List[str] = []
     text_pages = 0
     for page in reader.pages:
         try:
             txt = (page.extract_text() or "").strip()
         except Exception:
             txt = ""
-        text_parts.append(txt)
+        page_texts.append(txt)
         if len(txt) >= 30:
             text_pages += 1
 
@@ -220,8 +268,10 @@ def validate_pdf_integrity(pdf_bytes: bytes, filename: str = "documento.pdf") ->
         "size_mb": size_mb,
         "total_pages": total_pages,
         "text_pages": text_pages,
-        "full_text": "\n".join(text_parts).strip(),
+        "page_texts": page_texts,
+        "full_text": "\n".join(page_texts).strip(),
         "reader": reader,
+        "pdf_kind": classify_pdf_kind(total_pages, text_pages),
     }
 
 
@@ -229,14 +279,29 @@ def evaluate_local_relevance(
     full_text: str,
     is_scanned: bool,
     rules: Optional[List[Dict[str, Any]]] = None,
+    filename: str = "",
 ) -> Dict[str, Any]:
-    """Filtro di pertinenza locale: applica regole utente, scarta testi estranei, preserva sempre le scansioni."""
-    rule_res = apply_rules_to_text(full_text, current_tipo="DA_REVISIONARE", rules=rules)
+    """Filtro di pertinenza locale: applica regole utente (inclusa SCARTA_IN_LOCALE), preserva sempre le scansioni."""
+    rule_target = f"{filename}\n{full_text}".strip()
+    rule_res = apply_rules_to_text(rule_target, current_tipo="DA_REVISIONARE", rules=rules)
+
+    if rule_res.get("discard_local"):
+        rname = rule_res.get("discard_rule_name") or "SCARTA_IN_LOCALE"
+        return {
+            "is_relevant": False,
+            "needs_ai": False,
+            "skip_to_review": False,
+            "discarded_by_rule": True,
+            "tipo_locale": "DA_REVISIONARE",
+            "reason": f"Scartato in locale da regola utente '{rname}' (SCARTA_IN_LOCALE).",
+        }
+
     if rule_res["skip_to_review"]:
         return {
             "is_relevant": True,
             "needs_ai": False,
             "skip_to_review": True,
+            "discarded_by_rule": False,
             "tipo_locale": "DA_REVISIONARE",
             "reason": "Intercettato in locale da regola utente SKIP_TO_REVIEW (invio AI saltato).",
         }
@@ -246,6 +311,7 @@ def evaluate_local_relevance(
             "is_relevant": True,
             "needs_ai": True,
             "skip_to_review": False,
+            "discarded_by_rule": False,
             "tipo_locale": "DA_REVISIONARE",
             "reason": "PDF scansionato senza testo selezionabile: preservato e inoltrato a Gemini Flash.",
         }
@@ -255,6 +321,7 @@ def evaluate_local_relevance(
             "is_relevant": True,
             "needs_ai": True,
             "skip_to_review": False,
+            "discarded_by_rule": False,
             "tipo_locale": rule_res["tipo_documento"],
             "reason": f"Pertinente per regola utente ({rule_res['tipo_documento']}).",
         }
@@ -265,6 +332,7 @@ def evaluate_local_relevance(
             "is_relevant": True,
             "needs_ai": True,
             "skip_to_review": False,
+            "discarded_by_rule": False,
             "tipo_locale": "DA_REVISIONARE",
             "reason": "Documento fiscale/logistico pertinente rilevato in locale.",
         }
@@ -277,6 +345,7 @@ def evaluate_local_relevance(
             "is_relevant": True,
             "needs_ai": True,
             "skip_to_review": False,
+            "discarded_by_rule": False,
             "tipo_locale": "DA_REVISIONARE",
             "reason": "Segnali contabili/commerciali rilevati in locale.",
         }
@@ -285,6 +354,7 @@ def evaluate_local_relevance(
         "is_relevant": False,
         "needs_ai": False,
         "skip_to_review": False,
+        "discarded_by_rule": False,
         "tipo_locale": "DA_REVISIONARE",
         "reason": "Scartato in locale: testo leggibile privo di riferimenti fiscali, contabili o logistici.",
     }
@@ -306,8 +376,9 @@ def screen_and_sort_batch(
     incoming_files: List[IncomingFile],
     check_db_duplicate: bool = True,
     rules: Optional[List[Dict[str, Any]]] = None,
+    discard_blank: bool = True,
 ) -> Dict[str, Any]:
-    """Esegue l'intera scrematura locale (integrità -> SHA-256 -> pertinenza -> data -> ordinamento cronologico)."""
+    """Esegue l'intera scrematura locale (integrità -> qualità -> SHA-256 -> pertinenza -> data -> ordinamento)."""
     ready: List[ScreeningResult] = []
     duplicates: List[ScreeningResult] = []
     invalid: List[ScreeningResult] = []
@@ -343,11 +414,14 @@ def screen_and_sort_batch(
                     extracted_text="",
                     pdf_bytes=b"",
                     original_index=idx,
+                    pdf_kind="SCANSIONE",
                 )
             )
             continue
 
-        # Deduplicazione intra-lotto
+        pdf_kind = integrity["pdf_kind"]
+        is_scanned = pdf_kind == "SCANSIONE"
+
         if file_sha in seen_batch_hashes:
             duplicates.append(
                 ScreeningResult(
@@ -361,7 +435,7 @@ def screen_and_sort_batch(
                     is_duplicate=True,
                     duplicate_doc_id=None,
                     duplicate_source="BATCH",
-                    is_scanned=(integrity["total_pages"] > 0 and integrity["text_pages"] == 0),
+                    is_scanned=is_scanned,
                     is_relevant=True,
                     needs_ai=False,
                     skip_to_review=False,
@@ -372,12 +446,12 @@ def screen_and_sort_batch(
                     extracted_text="",
                     pdf_bytes=b"",
                     original_index=idx,
+                    pdf_kind=pdf_kind,
                 )
             )
             continue
         seen_batch_hashes.add(file_sha)
 
-        # Deduplicazione contro DB locale
         if check_db_duplicate:
             existing = find_document_by_sha256(file_sha)
             if existing:
@@ -393,7 +467,7 @@ def screen_and_sort_batch(
                         is_duplicate=True,
                         duplicate_doc_id=int(existing["id"]),
                         duplicate_source="DB",
-                        is_scanned=(integrity["total_pages"] > 0 and integrity["text_pages"] == 0),
+                        is_scanned=is_scanned,
                         is_relevant=True,
                         needs_ai=False,
                         skip_to_review=False,
@@ -404,14 +478,34 @@ def screen_and_sort_batch(
                         extracted_text="",
                         pdf_bytes=b"",
                         original_index=idx,
+                        pdf_kind=pdf_kind,
                     )
                 )
                 continue
 
-        is_scanned = integrity["total_pages"] > 0 and integrity["text_pages"] == 0
+        quality_rep = analyze_pdf_quality(
+            integrity["reader"],
+            size_mb=integrity["size_mb"],
+            page_texts=integrity["page_texts"],
+            discard_blank=discard_blank,
+        )
+
         full_text = integrity["full_text"]
-        rel = evaluate_local_relevance(full_text, is_scanned=is_scanned, rules=rules)
-        doc_date_local, date_source = extract_local_date(full_text, integrity["reader"], fname)
+        rel = evaluate_local_relevance(full_text, is_scanned=is_scanned, rules=rules, filename=fname)
+        # Sulle scansioni ignoriamo /CreationDate (data scanner) per non falsare l'ordinamento
+        doc_date_local, date_source = extract_local_date(
+            full_text,
+            integrity["reader"],
+            fname,
+            ignore_metadata=is_scanned,
+        )
+
+        date_tag = f" [data: {date_source}]" if date_source != "NONE" else " [data: nessuna]"
+        reason_enriched = f"{rel['reason']}{date_tag}"
+        if quality_rep.blank_pages and discard_blank:
+            reason_enriched += f" | Fogli bianchi esclusi: {len(quality_rep.blank_pages)}"
+        if quality_rep.poor_pages:
+            reason_enriched += f" | Avvisi qualità scansione: {len(quality_rep.poor_pages)} pag."
 
         res = ScreeningResult(
             filename=fname,
@@ -431,10 +525,14 @@ def screen_and_sort_batch(
             tipo_locale=rel["tipo_locale"],
             doc_date_local=doc_date_local,
             date_source=date_source,
-            reason=rel["reason"],
+            reason=reason_enriched,
             extracted_text=full_text,
-            pdf_bytes=item.content if rel["is_relevant"] else b"",
+            # Conserviamo i bytes anche per gli scartati pertinenti/regola così 'Forza invio' funziona in 1 clic
+            pdf_bytes=item.content,
             original_index=idx,
+            pdf_kind=pdf_kind,
+            discarded_by_rule=bool(rel.get("discarded_by_rule")),
+            quality_summary=quality_rep.to_dict(),
         )
 
         if not rel["is_relevant"]:

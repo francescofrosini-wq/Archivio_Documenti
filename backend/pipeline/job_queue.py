@@ -1,4 +1,4 @@
-"""Coda lavori persistente su SQLite per elaborazioni locali e invii ordinati a Gemini Flash."""
+"""Coda lavori persistente su SQLite per elaborazioni locali, rete di salvataggio (Forza invio) e invii ordinati a Gemini."""
 
 import json
 import uuid
@@ -58,13 +58,14 @@ def enqueue_screened_batch(batch_result: Dict[str, Any], batch_id: Optional[str]
                 INSERT INTO job_queue (
                     batch_id, filename, stored_path, file_sha256, source_type, source_channel,
                     doc_date_local, priority_order, status, is_scanned, needs_ai, local_reason
-                ) VALUES (?, ?, ?, ?, 'PDF', ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     bid,
                     item.filename,
                     stored_path,
                     item.file_sha256,
+                    item.pdf_kind or "PDF",
                     item.source_channel,
                     item.doc_date_local,
                     order_idx,
@@ -83,12 +84,13 @@ def enqueue_screened_batch(batch_result: Dict[str, Any], batch_id: Optional[str]
                 INSERT INTO job_queue (
                     batch_id, filename, stored_path, file_sha256, source_type, source_channel,
                     doc_date_local, priority_order, status, is_scanned, needs_ai, local_reason, result_doc_ids
-                ) VALUES (?, ?, '', ?, 'PDF', ?, '', 0, ?, ?, 0, ?, ?)
+                ) VALUES (?, ?, '', ?, ?, ?, '', 0, ?, ?, 0, ?, ?)
                 """,
                 (
                     bid,
                     item.filename,
                     item.file_sha256,
+                    item.pdf_kind or "PDF",
                     item.source_channel,
                     JOB_STATUS_DUPLICATE,
                     1 if item.is_scanned else 0,
@@ -97,18 +99,41 @@ def enqueue_screened_batch(batch_result: Dict[str, Any], batch_id: Optional[str]
                 ),
             )
 
-        for item in invalid + irrelevant:
+        for idx_inv, item in enumerate(invalid, start=1):
             conn.execute(
                 """
                 INSERT INTO job_queue (
                     batch_id, filename, stored_path, file_sha256, source_type, source_channel,
                     doc_date_local, priority_order, status, is_scanned, needs_ai, local_reason
-                ) VALUES (?, ?, '', ?, 'PDF', ?, ?, 0, ?, ?, 0, ?)
+                ) VALUES (?, ?, '', ?, 'PDF_INVALIDO', ?, ?, 0, ?, 0, 0, ?)
                 """,
                 (
                     bid,
                     item.filename,
                     item.file_sha256,
+                    item.source_channel,
+                    item.doc_date_local,
+                    JOB_STATUS_FILTERED,
+                    item.reason,
+                ),
+            )
+
+        # Per i file integri ma filtrati (pertinenza o regola SCARTA_IN_LOCALE) conserviamo lo staging per 'Forza invio'
+        for idx_irr, item in enumerate(irrelevant, start=1):
+            stored_path = _persist_staging_pdf(bid, 9000 + idx_irr, item)
+            conn.execute(
+                """
+                INSERT INTO job_queue (
+                    batch_id, filename, stored_path, file_sha256, source_type, source_channel,
+                    doc_date_local, priority_order, status, is_scanned, needs_ai, local_reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?)
+                """,
+                (
+                    bid,
+                    item.filename,
+                    stored_path,
+                    item.file_sha256,
+                    item.pdf_kind or "PDF",
                     item.source_channel,
                     item.doc_date_local,
                     JOB_STATUS_FILTERED,
@@ -135,7 +160,7 @@ def list_jobs(
     status: Optional[str] = None,
     limit: int = 100,
 ) -> List[Dict[str, Any]]:
-    """Restituisce i job della coda filtrati per lotto o stato."""
+    """Restituisce i job della coda filtrati per lotto o stato, indicando se è possibile forzare l'invio a Gemini."""
     clauses: List[str] = []
     params: List[Any] = []
     if batch_id:
@@ -158,6 +183,10 @@ def list_jobs(
             d["result_doc_ids"] = json.loads(d.get("result_doc_ids") or "[]")
         except Exception:
             d["result_doc_ids"] = []
+        spath = str(d.get("stored_path") or "").strip()
+        d["can_force_send"] = bool(
+            d.get("status") == JOB_STATUS_FILTERED and spath and Path(spath).exists()
+        )
         out.append(d)
     return out
 
@@ -189,6 +218,50 @@ def claim_next_pending_job(batch_id: Optional[str] = None) -> Optional[Dict[str,
         )
         updated = conn.execute("SELECT * FROM job_queue WHERE id = ?", (jid,)).fetchone()
     return dict(updated) if updated else None
+
+
+def force_send_filtered_job(job_id: int) -> Optional[Dict[str, Any]]:
+    """Rete di salvataggio: forza l'invio a Gemini Flash di un job SCARTATO_LOCALE (se il PDF di staging è presente)."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM job_queue WHERE id = ?", (int(job_id),)).fetchone()
+        if not row:
+            return None
+        spath = str(row["stored_path"] or "").strip()
+        if not spath or not Path(spath).exists():
+            raise ValueError("File PDF temporaneo non più disponibile per questo elemento scartato.")
+        prev_reason = str(row["local_reason"] or "").strip()
+        new_reason = f"Invio forzato manualmente dall'utente (era: {prev_reason})"[:500]
+        conn.execute(
+            """
+            UPDATE job_queue
+            SET status = ?, needs_ai = 1, error_message = '', local_reason = ?,
+                updated_at = datetime('now', 'localtime')
+            WHERE id = ?
+            """,
+            (JOB_STATUS_PENDING, new_reason, int(job_id)),
+        )
+        updated = conn.execute("SELECT * FROM job_queue WHERE id = ?", (int(job_id),)).fetchone()
+    add_log("INFO", "JOB_QUEUE", f"Job #{job_id}: forzato invio manuale a Gemini Flash.")
+    return dict(updated) if updated else None
+
+
+def discard_job_from_queue(job_id: int, reason: str = "Scartato manualmente dall'utente") -> bool:
+    """Scarta un job dalla coda rimuovendolo dai lavori attivi e dal conteggio utile."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT id, stored_path FROM job_queue WHERE id = ?", (int(job_id),)).fetchone()
+        if not row:
+            return False
+        conn.execute(
+            """
+            UPDATE job_queue
+            SET status = ?, needs_ai = 0, local_reason = ?, error_message = '',
+                updated_at = datetime('now', 'localtime')
+            WHERE id = ?
+            """,
+            (JOB_STATUS_FILTERED, str(reason or "Scartato manualmente")[:500], int(job_id)),
+        )
+    add_log("INFO", "JOB_QUEUE", f"Job #{job_id}: scartato manualmente ({reason}).")
+    return True
 
 
 def mark_job_completed(job_id: int, doc_ids: List[int], note: str = "") -> None:

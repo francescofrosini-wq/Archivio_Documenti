@@ -52,6 +52,7 @@ RUNTIME_ROOT_PACKAGES = [
     "python-multipart",
     "google-genai",
     "pypdf",
+    "pillow",
     "openpyxl",
     "pydantic",
 ]
