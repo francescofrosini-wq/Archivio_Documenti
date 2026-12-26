@@ -80,6 +80,12 @@ Ogni versione intermedia (`v0.1.0`, `v0.2.0`, ...) è un **rilascio completo, te
 - **Blindatura Sicurezza Applicativa (prima di `v1.0.0`):**
   - Rendere obbligatorio `X-Local-Token` su tutte le mutazioni in `backend/api/security.py` + validazione rigorosa header `Host` (`127.0.0.1` / `localhost`) contro attacchi *CSRF* e *DNS rebinding*.
   - Firma digitale Windows (*Code Signing OV/EV* o *Microsoft Artifact Signing*) sull'installer finale `.exe`.
+- **Architettura Multi-Postazione e Rete (5 Scenari coperti senza server cloud nostri):**
+  1. **1 PC Locale (`LOCAL_SINGLE`):** SQLite WAL su `127.0.0.1:8765` (già pronto).
+  2. **2 PC su Reti Diverse a turni (`LOCAL_SYNC`):** Cartella Sync cloud del cliente + ZIP snapshot + `record_uuid` per futura fusione incrementale (già attivo).
+  3. **2–4 PC nella stessa rete LAN (`LAN_SERVER` su SQLite):** PC Principale in ufficio + altri PC collegati via browser con login semplice utente/PIN.
+  4. **5–20+ PC nella stessa rete LAN (`LAN_SERVER` su PostgreSQL):** stesso backend/UI con connettore PostgreSQL dentro `backend/storage/`.
+  5. **2+ PC su Reti Diverse in simultanea:** modalità `LAN_SERVER` combinata con **VPN privata cifrata del cliente** (es. Tailscale / WireGuard — zero server cloud nostri, GDPR blindato, tempo reale vero) e/o Sync incrementale per record tramite `record_uuid` + `updated_at` + `updated_by_device` (+ predisposizione `azienda_id` per futuro multi-azienda).
 
 ### `v1.0.0` — Rilascio Stabile di Produzione
 - Collaudo completo end-to-end sui 2 PC con cartella Sync condivisa.
