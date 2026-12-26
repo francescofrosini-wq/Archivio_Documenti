@@ -61,6 +61,9 @@ if exist "%CD%\dev\check_ambiente.py" (
     "%VENV_PY%" "%CD%\dev\check_ambiente.py" --controllo-segreti
 )
 
+REM Aggiornamento automatico registro tempi, risorse Gemini, crescita e costi (Casa <-> Ufficio)
+if exist "%CD%\dev\report_tempi_risorse.py" "%VENV_PY%" "%CD%\dev\report_tempi_risorse.py"
+
 REM Salva fotografia versioni ambiente e lockfile aggiornato solo se i test sono verdi
 if "%TESTS_OK%"=="1" (
     if exist "%CD%\dev\check_ambiente.py" (
