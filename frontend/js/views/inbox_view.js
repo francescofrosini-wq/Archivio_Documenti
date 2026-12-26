@@ -1,10 +1,11 @@
 /* Vista Ingresso & Coda: precontrollo scansioni, modalità Singolo/Plico, fogli bianchi, blocchi grandi e Forza invio */
 
 import { apiJson, apiPostJson, apiPrecheckBatch, apiUploadBatch } from "../api.js";
-import { esc, statusBadgeClass, toast, updateActivityBanner, withBusy } from "../ui_helpers.js";
+import { copyText, esc, statusBadgeClass, toast, updateActivityBanner, withBusy } from "../ui_helpers.js";
 import { broadcastEvent, openInNewWindow } from "../window_sync.js";
 
 let lastBatchSummary = null;
+let lastQueueSnapshot = null;
 let pendingFiles = [];
 let precheckData = null;
 let poorPageDecisions = {}; // { "filename::page": "DISCARD" | "SEND" }
@@ -18,10 +19,12 @@ function pdfKindLabel(raw) {
 }
 
 export async function renderInboxView(root, ctx) {
+  const discardBlankInit = ctx.lastStatus?.discard_blank_default !== false;
   root.innerHTML = `
     <div class="page-header">
       <h1>📥 Ingresso Documenti &amp; Coda Gemini Flash</h1>
       <div class="inline-row">
+        <button type="button" id="btnCopyQueueSummary" class="sm">📋 Copia esito lotto / coda</button>
         <button type="button" id="btnRetryFailed" class="warn sm">↻ Riprova errori</button>
         <button type="button" id="btnRefreshQueue" class="sm">🔄 Aggiorna coda</button>
       </div>
@@ -41,7 +44,7 @@ export async function renderInboxView(root, ctx) {
           </label>
         </div>
         <label class="inline-row" style="gap:5px;cursor:pointer;">
-          <input type="checkbox" id="chkDiscardBlank" checked style="width:auto;" />
+          <input type="checkbox" id="chkDiscardBlank" ${discardBlankInit ? "checked" : ""} style="width:auto;" />
           <span>Scarta fogli bianchi (retro vuoto)</span>
         </label>
       </div>
@@ -101,6 +104,28 @@ export async function renderInboxView(root, ctx) {
 
   document.getElementById("chkDiscardBlank")?.addEventListener("change", async () => {
     if (pendingFiles.length) await runPrecheckOnly(pendingFiles, ctx);
+  });
+
+  document.getElementById("btnCopyQueueSummary")?.addEventListener("click", (e) => {
+    const lines = ["=== ESITO LOTTO & CODA INGRESSO ==="];
+    if (lastBatchSummary) {
+      const s = lastBatchSummary.summary || {};
+      lines.push(
+        `Ultimo lotto (${lastBatchSummary.batch_id || "locale"}): ${lastBatchSummary.message || ""}`,
+        `Ricevuti=${s.total_received ?? 0} | Pronti AI=${s.ready_for_ai ?? 0} | Duplicati=${s.duplicates_skipped ?? 0} | Scartati=${(s.invalid_rejected ?? 0) + (s.irrelevant_filtered ?? 0)}`,
+        ""
+      );
+    }
+    const q = lastQueueSnapshot || {};
+    const c = q.counts || {};
+    lines.push(
+      `Coda: in_coda=${c.in_coda ?? 0} | in_elab=${c.in_elaborazione ?? 0} | completati=${c.completati ?? 0} | duplicati=${c.duplicati ?? 0} | filtrati=${c.scartati_locali ?? 0} | errori=${c.errori ?? 0}`
+    );
+    for (const j of (q.jobs || []).slice(0, 50)) {
+      const reason = j.error_message ? `Errore: ${j.error_message}` : (j.local_reason || "");
+      lines.push(`- #${j.id} | ${j.filename} | ${j.doc_date_local || "--"} | ${j.status}${reason ? ` | ${reason}` : ""}`);
+    }
+    copyText(lines.join("\n"), e.currentTarget, "Esito lotto/coda copiato negli appunti");
   });
 
   document.getElementById("btnRefreshQueue")?.addEventListener("click", () => refreshInboxQueue(ctx));
@@ -324,6 +349,7 @@ export async function refreshInboxQueue(ctx) {
   if (!tb) return;
   try {
     const d = await apiJson("/api/queue?limit=120");
+    lastQueueSnapshot = d;
     const c = d.counts || {};
     const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v ?? 0); };
     setTxt("qPending", c.in_coda);

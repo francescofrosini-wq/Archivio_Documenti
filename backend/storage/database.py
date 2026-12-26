@@ -133,13 +133,21 @@ def add_log(livello: str, modulo: str, messaggio: str, documento_id: Optional[in
         pass
 
 
-def list_logs(livello: Optional[str] = None, q: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
-    """Elenca i log più recenti filtrati per livello o parola chiave."""
+def list_logs(
+    livello: Optional[str] = None,
+    q: Optional[str] = None,
+    limit: int = 200,
+    modulo: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Elenca i log più recenti filtrati per livello, modulo o parola chiave."""
     clauses: List[str] = []
     params: List[Any] = []
     if livello:
         clauses.append("UPPER(livello) = ?")
         params.append(livello.strip().upper())
+    if modulo:
+        clauses.append("UPPER(modulo) = ?")
+        params.append(modulo.strip().upper())
     if q:
         clauses.append("(messaggio LIKE ? OR modulo LIKE ?)")
         like_q = f"%{q.strip()}%"

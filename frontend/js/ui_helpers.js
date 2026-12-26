@@ -4,6 +4,7 @@ import { broadcastEvent } from "./window_sync.js";
 
 export const THEME_KEY = "archivio_ui_theme";
 export const FONT_KEY = "archivio_ui_font_size";
+export const DENSITY_KEY = "archivio_ui_table_density";
 export const FONT_PRESETS = { compact: "12px", normal: "13px", large: "14.5px", xlarge: "16px" };
 
 let confirmResolver = null;
@@ -75,6 +76,51 @@ export function showConfirm(title, message) {
   });
 }
 
+export async function copyText(text, btn = null, toastMsg = "Copiato negli appunti") {
+  const val = String(text ?? "");
+  let ok = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(val);
+      ok = true;
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ok = document.execCommand("copy");
+      ta.remove();
+    } catch {
+      ok = false;
+    }
+  }
+  if (ok) {
+    if (btn) {
+      const orig = btn.dataset.origLabel || btn.textContent;
+      btn.dataset.origLabel = orig;
+      btn.textContent = "✅ Copiato!";
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => {
+        btn.textContent = orig;
+      }, 1600);
+    }
+    toast(toastMsg);
+  } else {
+    toast("Copia automatica non disponibile in questo browser");
+  }
+  return ok;
+}
+
 export function initGlobalModals() {
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
     btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
@@ -90,14 +136,12 @@ export function initGlobalModals() {
   document.getElementById("confirmCancelBtn")?.addEventListener("click", () => resolveConfirm(false));
   document.getElementById("confirmCloseBtn")?.addEventListener("click", () => resolveConfirm(false));
   document.getElementById("confirmOkBtn")?.addEventListener("click", () => resolveConfirm(true));
-  document.getElementById("btnCopyReport")?.addEventListener("click", () => {
-    navigator.clipboard?.writeText(document.getElementById("reportModalText").textContent || "");
-    toast("Report copiato negli appunti");
+  document.getElementById("btnCopyReport")?.addEventListener("click", (e) => {
+    copyText(document.getElementById("reportModalText")?.textContent || "", e.currentTarget, "Report copiato negli appunti");
   });
-  document.getElementById("btnCopyBanner")?.addEventListener("click", () => {
+  document.getElementById("btnCopyBanner")?.addEventListener("click", (e) => {
     const txt = `${document.getElementById("bannerPhase").textContent}: ${document.getElementById("bannerMessage").textContent}`;
-    navigator.clipboard?.writeText(txt);
-    toast("Stato copiato");
+    copyText(txt, e.currentTarget, "Stato copiato");
   });
 }
 
@@ -116,6 +160,15 @@ export function applyFontSize(preset, shouldBroadcast = false) {
   document.documentElement.style.setProperty("--ui-font-size", FONT_PRESETS[p] || "13px");
   localStorage.setItem(FONT_KEY, p);
   if (shouldBroadcast) broadcastEvent("FONT_CHANGED", { preset: p });
+}
+
+export function applyTableDensity(density, shouldBroadcast = false) {
+  const d = ["compact", "normal", "comfortable"].includes(density) ? density : "normal";
+  document.body.classList.remove("table-compact", "table-comfortable");
+  if (d === "compact") document.body.classList.add("table-compact");
+  if (d === "comfortable") document.body.classList.add("table-comfortable");
+  localStorage.setItem(DENSITY_KEY, d);
+  if (shouldBroadcast) broadcastEvent("DENSITY_CHANGED", { density: d });
 }
 
 export function updateActivityBanner(phase, msg, pct, visible = true) {

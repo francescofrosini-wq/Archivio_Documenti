@@ -1,8 +1,10 @@
 /* Vista Riconciliazione DDT <-> Fatture con apertura diretta dei documenti in nuove finestre */
 
 import { apiJson } from "../api.js";
-import { esc, formatEuro, toast } from "../ui_helpers.js";
+import { copyText, esc, formatEuro, toast } from "../ui_helpers.js";
 import { openInNewWindow } from "../window_sync.js";
+
+let lastReconcileReport = null;
 
 export async function renderReconcileView(root, ctx) {
   root.innerHTML = `
@@ -15,6 +17,7 @@ export async function renderReconcileView(root, ctx) {
           ${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${String(i + 1).padStart(2, "0")}</option>`).join("")}
         </select>
         <button type="button" id="btnRecRun" class="primary sm">🔄 Calcola</button>
+        <button type="button" id="btnCopyReconcile" class="sm">📋 Copia report</button>
       </div>
     </div>
 
@@ -47,6 +50,24 @@ export async function renderReconcileView(root, ctx) {
   `;
 
   document.getElementById("btnRecRun")?.addEventListener("click", () => loadReconcile(ctx));
+  document.getElementById("btnCopyReconcile")?.addEventListener("click", (e) => {
+    const rep = lastReconcileReport || {};
+    const lines = [
+      "=== REPORT RICONCILIAZIONE DDT <-> FATTURE ===",
+      `Totale DDT: ${rep.totale_ddt ?? 0} | Totale Fatture: ${rep.totale_fatture ?? 0} | Abbinamenti: ${(rep.abbinamenti || []).length} | DDT scoperti: ${(rep.ddt_senza_fattura || []).length}`,
+      "",
+      "--- DDT senza fattura collegata ---",
+      ...((rep.ddt_senza_fattura || []).length
+        ? rep.ddt_senza_fattura.map((x) => `- #${x.id} | ${x.fornitore} | DDT ${x.numero_ddt} del ${x.data_ddt} | ${formatEuro(x.totale_calcolato)}`)
+        : ["Nessun DDT scoperto."]),
+      "",
+      "--- Abbinamenti Fattura <-> DDT ---",
+      ...((rep.abbinamenti || []).length
+        ? rep.abbinamenti.map((x) => `- Fattura #${x.fattura_id} (${x.fattura_numero}) | ${x.fornitore} | ${x.data_fattura || ""} | DDT: ${(x.ddt_collegati || []).join(", ")}`)
+        : ["Nessun abbinamento registrato."]),
+    ];
+    copyText(lines.join("\n"), e.currentTarget, "Report riconciliazione copiato negli appunti");
+  });
   await loadReconcile(ctx);
 }
 
@@ -61,6 +82,7 @@ export async function loadReconcile(ctx) {
     const qs = params.toString();
     const d = await apiJson(qs ? `/api/reconcile?${qs}` : "/api/reconcile");
     const rep = d.report || {};
+    lastReconcileReport = rep;
 
     document.getElementById("recDdt").textContent = String(rep.totale_ddt ?? 0);
     document.getElementById("recFat").textContent = String(rep.totale_fatture ?? 0);

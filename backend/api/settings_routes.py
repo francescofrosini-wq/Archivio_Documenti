@@ -1,10 +1,11 @@
 """Rotte API per stato sistema, impostazioni, modelli AI, azienda, Sync 2 PC, backup, log e arresto."""
 
 import os
+import re
 import signal
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
@@ -46,6 +47,7 @@ class ModelsPayload(BaseModel):
 
 class AiPreferencesPayload(BaseModel):
     ai_auto_pro_on_squaring: Optional[bool] = None
+    discard_blank_default: Optional[bool] = None
     large_batch_max_pages: Optional[int] = None
     large_batch_max_mb: Optional[float] = None
 
@@ -119,6 +121,7 @@ def api_status() -> Dict[str, Any]:
         "models_flash": models["flash"],
         "models_pro": models["pro"],
         "ai_auto_pro_on_squaring": is_auto_pro_on_squaring_enabled(),
+        "discard_blank_default": (db.get_setting("discard_blank_default") or "1") != "0",
         "network_mode": get_network_mode(),
         "large_batch_max_pages": int(db.get_setting("large_batch_max_pages") or DEFAULT_LARGE_BATCH_PAGES),
         "large_batch_max_mb": float(db.get_setting("large_batch_max_mb") or DEFAULT_LARGE_BATCH_MB),
@@ -158,6 +161,8 @@ def api_set_models(payload: ModelsPayload) -> Dict[str, Any]:
 def api_set_ai_preferences(payload: AiPreferencesPayload) -> Dict[str, Any]:
     if payload.ai_auto_pro_on_squaring is not None:
         db.set_setting("ai_auto_pro_on_squaring", "1" if payload.ai_auto_pro_on_squaring else "0")
+    if payload.discard_blank_default is not None:
+        db.set_setting("discard_blank_default", "1" if payload.discard_blank_default else "0")
     if payload.large_batch_max_pages is not None:
         db.set_setting("large_batch_max_pages", str(max(5, int(payload.large_batch_max_pages))))
     if payload.large_batch_max_mb is not None:
@@ -165,6 +170,7 @@ def api_set_ai_preferences(payload: AiPreferencesPayload) -> Dict[str, Any]:
     return {
         "ok": True,
         "ai_auto_pro_on_squaring": is_auto_pro_on_squaring_enabled(),
+        "discard_blank_default": (db.get_setting("discard_blank_default") or "1") != "0",
         "large_batch_max_pages": int(db.get_setting("large_batch_max_pages") or DEFAULT_LARGE_BATCH_PAGES),
         "large_batch_max_mb": float(db.get_setting("large_batch_max_mb") or DEFAULT_LARGE_BATCH_MB),
     }
@@ -252,13 +258,88 @@ def api_sync_import(payload: SyncActionPayload) -> Dict[str, Any]:
     )
 
 
+_SECRET_REDACT_RE = re.compile(r"(AIza[0-9A-Za-z\-_]{20,}|sk-[0-9A-Za-z]{16,}|ghp_[0-9A-Za-z]{20,})")
+
+
+def _sanitize_diag_text(raw: str, active_api_key: str = "") -> str:
+    txt = str(raw or "")
+    if active_api_key and len(active_api_key) >= 8:
+        txt = txt.replace(active_api_key, "[REDACTED]")
+    return _SECRET_REDACT_RE.sub("[REDACTED]", txt)
+
+
+@router.get("/diagnostics")
+def api_diagnostics() -> Dict[str, Any]:
+    """Report diagnostico pronto da copiare per supporto: garantito zero API Key e zero password."""
+    active_key, key_src = get_effective_api_key()
+    st = api_status()
+    counts = st["counts"]
+    q_counts = st["queue_counts"]
+    sync_st = st["sync_status"] or {}
+
+    recent_issues: List[Dict[str, Any]] = []
+    for lg in db.list_logs(limit=250):
+        if str(lg.get("livello") or "").upper() in ("ERROR", "WARN"):
+            recent_issues.append(
+                {
+                    "created_at": lg.get("created_at") or "",
+                    "livello": lg.get("livello") or "",
+                    "modulo": lg.get("modulo") or "",
+                    "messaggio": _sanitize_diag_text(str(lg.get("messaggio") or ""), active_key),
+                }
+            )
+            if len(recent_issues) >= 20:
+                break
+
+    lines = [
+        f"=== DIAGNOSTICA {APP_NAME} v{APP_VERSION} ===",
+        f"Data report: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"Schema DB: v{SCHEMA_VERSION} | Modalità rete: {st['network_mode']}",
+        f"Sorgente API Key: {key_src} (valore MAI incluso)",
+        f"Modelli Flash: {', '.join(st['models_flash']) or 'N/D'}",
+        f"Modelli PRO: {', '.join(st['models_pro']) or 'N/D'}",
+        f"Auto PRO su squadratura: {'SI' if st['ai_auto_pro_on_squaring'] else 'NO'} | Scarta fogli bianchi: {'SI' if st['discard_blank_default'] else 'NO'}",
+        f"Soglia blocchi grandi: {st['large_batch_max_pages']} pag / {st['large_batch_max_mb']} MB",
+        f"Sync 2 PC: {'ATTIVO' if sync_st.get('configured') else 'NON CONFIGURATO'} — {_sanitize_diag_text(sync_st.get('message') or '', active_key)}",
+        f"Ultimo backup locale: {st['last_backup_at'] or 'N/D'}",
+        (
+            f"Documenti: tot={counts['total']} | OK={counts['ok']} | SQUADRATURA={counts['squadratura']} | "
+            f"DA_REVISIONARE={counts['da_revisionare']} | DDT_CIECO={counts['ddt_cieco']} | SCARTATI={counts['scartati']}"
+        ),
+        (
+            f"Coda: in_coda={q_counts.get('in_coda', 0)} | in_elab={q_counts.get('in_elaborazione', 0)} | "
+            f"completati={q_counts.get('completati', 0)} | errori={q_counts.get('errori', 0)}"
+        ),
+        "",
+        f"--- Ultimi {len(recent_issues)} avvisi/errori (WARN/ERROR) ---",
+    ]
+    if recent_issues:
+        for item in recent_issues:
+            lines.append(f"[{item['created_at']}] [{item['livello']}] [{item['modulo']}] {item['messaggio']}")
+    else:
+        lines.append("Nessun avviso o errore registrato.")
+
+    diag_text = _sanitize_diag_text("\n".join(lines), active_key)
+    return {
+        "ok": True,
+        "version": APP_VERSION,
+        "schema_version": SCHEMA_VERSION,
+        "api_key_source": key_src,
+        "counts": counts,
+        "queue_counts": q_counts,
+        "recent_issues": recent_issues,
+        "text": diag_text,
+    }
+
+
 @router.get("/logs")
 def api_logs(
     livello: Optional[str] = Query(default=None),
+    modulo: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
     limit: int = Query(default=200),
 ) -> Dict[str, Any]:
-    return {"ok": True, "logs": db.list_logs(livello=livello, q=q, limit=limit)}
+    return {"ok": True, "logs": db.list_logs(livello=livello, modulo=modulo, q=q, limit=limit)}
 
 
 @router.delete("/logs", dependencies=[Depends(verify_local_mutation)])

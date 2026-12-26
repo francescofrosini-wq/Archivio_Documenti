@@ -2,6 +2,7 @@
 
 import { apiDelete, apiJson, apiPostJson, apiPutJson } from "../api.js";
 import {
+  copyText,
   esc,
   openReportModal,
   showConfirm,
@@ -60,6 +61,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
       <div class="inline-row">
         <button type="button" id="btnOpenPdf" class="sm">📄 Apri PDF</button>
         <button type="button" id="btnTogglePdf" class="sm">◫ Affianca PDF</button>
+        <button type="button" id="btnCopyDocCard" class="sm">📋 Copia scheda</button>
         <button type="button" id="btnMergeOrphan" class="sm">🔗 Unisci</button>
         <button type="button" id="btnAnalyzeGaps" class="sm">🔎 Analisi AI</button>
         <button type="button" id="btnProposeTpl" class="sm">🧩 Proponi Template</button>
@@ -319,6 +321,29 @@ function bindDetailEvents(ctx) {
     if (activeNeighbors.next_review_id) ctx.navigate(`/documenti/${activeNeighbors.next_review_id}`);
     else ctx.navigate("/documenti");
   }));
+  document.getElementById("btnCopyDocCard")?.addEventListener("click", (e) => {
+    if (!activeDoc) return;
+    const d = activeDoc;
+    const lines = [
+      `=== SCHEDA DOCUMENTO #${d.id} ===`,
+      `Tipo: ${d.tipo_documento || ""} | Stato: ${d.stato || ""}`,
+      `Fornitore: ${d.fornitore || ""} | Numero: ${d.numero_ddt || ""} | Data: ${d.data_ddt || ""}`,
+      `Destinatario: ${d.destinatario_nome || ""} (P.IVA: ${d.destinatario_piva || "N/D"})`,
+      `Valuta: ${d.valuta || "EUR"} | Area: ${d.area_fiscale || "IT"} | Imponibile: ${d.imponibile ?? "--"} | Dichiarato: ${d.totale_dichiarato ?? "--"} | Calcolato: ${Number(d.totale_calcolato || 0).toFixed(2)}`,
+    ];
+    if (d.motivo_revisione) lines.push(`Motivo revisione: ${d.motivo_revisione}`);
+    if ((d.auto_corrections || []).length) {
+      lines.push("Correzioni automatiche:");
+      for (const c of d.auto_corrections) lines.push(`  - ${c}`);
+    }
+    lines.push("", `Righe (${(d.righe || []).length}):`);
+    (d.righe || []).forEach((r, idx) => {
+      lines.push(
+        `${idx + 1}. [${r.codice_articolo || "-"}] ${r.descrizione || ""} | Q=${r.quantita} ${r.unita_misura || ""} | Molt=${r.moltiplicatore} | PU=${r.prezzo_unitario} | Sc=${r.sconti} | Imp=${Number(r.importo_calcolato || 0).toFixed(2)}${r.codice_bobina ? ` | Bobina=${r.codice_bobina}` : ""}`
+      );
+    });
+    copyText(lines.join("\n"), e.currentTarget, `Scheda documento #${d.id} copiata negli appunti`);
+  });
   document.getElementById("btnMergeOrphan")?.addEventListener("click", () => openMergeOrphanPanel(activeDoc, ctx));
   document.getElementById("btnAddCompanyAlias")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const alias = (activeDoc.destinatario_nome || "").trim();
