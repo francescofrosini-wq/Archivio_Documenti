@@ -40,8 +40,15 @@ Ogni regola seguente deve essere applicata **in codice deterministico** e copert
 
 ## 4. Governance, Comunicazione e Sicurezza di Sviluppo
 - **Profilo Non-Programmatore:** rispondi sempre in italiano chiaro, dettagliato e strutturato, spiegando il *perché* di ogni scelta tecnica con esempi pratici e senza dare nulla per scontato.
+- **Flusso Standard Punto-per-Punto (per ogni nuova versione o ciclo di migliorie):**
+  1. *Scaletta concordata:* si definisce insieme l'elenco ordinato dei punti da analizzare.
+  2. *Analisi un punto alla volta (sola-diagnosi):* per ciascun punto si presenta *Stato attuale → Proposte di miglioramento → Domande mirate* fino a raggiungere la **quadratura definitiva** prima di passare al punto successivo.
+  3. *Specifica & Coda:* a quadrature concluse, le decisioni vengono consolidate in `docs/specifica_vX.Y.Z.md` e trasformate in task in `CODA_LAVORI.md`.
+  4. *Branch, Backup & Sviluppo solo dopo `AUTORIZZO`:* prima di scrivere codice si crea il branch dedicato e i backup/checkpoint di sicurezza, poi si sviluppa e si valida con test automatici.
 - **Modalità sola-diagnosi e Gate `AUTORIZZO`:** nessuna modifica su disco o scrittura di file senza un messaggio utente contenente `AUTORIZZO` seguito dai `filepath` o dagli `ID` di coda approvati. Durante analisi, diagnosi e progettazione è vietato modificare file applicativi.
-- **Checkpoint Git prima di blocchi di lavoro:** prima di avviare una nuova fase o ristrutturazione, salvare un commit Git pulito come punto di ripristino sicuro.
+- **Branch dedicati e Backup automatici nel flusso:**
+  - *Protezione codice (Git):* ogni nuova versione o ciclo di migliorie (es. `v0.1.1`, `v0.2.0`) parte aprendo un **branch Git dedicato** dal punto stabile precedente, salva un commit pulito prima e dopo ogni blocco di lavoro e chiude con un tag di versione solo a test verdi.
+  - *Protezione dati (SQLite):* prima di ogni migrazione schema, import Sync o reset database viene sempre generato un backup automatico consistente nella cartella dati locale (`backups/`).
 - **Registro di coda a stati (`CODA_LAVORI.md`):** ogni intervento pianificato è tracciato con `ID`, `Versione`, `File/Modulo`, `Descrizione`, `Dipendenze` e `Stato` (`IN_CODA` | `APPROVATO` | `FATTO` | `RIFIUTATO`).
 - **Rete di sicurezza automatica (Test obbligatori):** nessun task applicativo può passare a `FATTO` senza aver eseguito e superato i test automatici locali (veloci e gratuiti, senza chiamate API reali).
 - **Integrità dei file su disco e chiarezza in chat:** nei file salvati su disco sono severamente vietati segnaposto o omissioni (es. `# ... resto del codice`). In chat si presenta un riepilogo chiaro in italiano di cosa è cambiato, dove e perché (lasciando a Git il diff completo), mostrando codice solo quando utile o richiesto.
