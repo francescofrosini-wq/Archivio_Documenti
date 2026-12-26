@@ -140,7 +140,7 @@ export async function renderSettingsView(root, ctx) {
         <button type="button" id="btnBackupNow" class="sm">💾 Crea Backup ora</button>
         <button type="button" id="btnDbMaint" class="sm">🧹 Manutenzione VACUUM</button>
         <button type="button" id="btnDbReset" class="err sm">💥 Reset Archivio</button>
-        <span class="hint">Ultimo backup: ${esc(s.last_backup_at || "N/D")}</span>
+        <span id="sLastBackup" class="hint">Ultimo backup: ${esc(s.last_backup_at || "N/D")}</span>
       </div>
       <div id="sSyncMsg" class="hint">${esc(syncSt.message || "")}</div>
     </div>
@@ -281,6 +281,9 @@ function bindSettingsEvents(ctx) {
     const d = await apiPostJson("/api/backup");
     toast(`Backup creato: ${d.backup || "OK"}`);
     if (ctx.refreshStatus) await ctx.refreshStatus();
+    const st = ctx.lastStatus || (await apiJson("/api/status"));
+    const lbl = document.getElementById("sLastBackup");
+    if (lbl) lbl.textContent = `Ultimo backup: ${st.last_backup_at || "appena creato"}`;
   }));
   document.getElementById("btnDbMaint")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     await apiPostJson("/api/db/maintenance");

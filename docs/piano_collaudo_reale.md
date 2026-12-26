@@ -214,4 +214,4 @@ Produce automaticamente:
 
 | Data | Versione | Tipo Giro | PC | Eseguito da | Esito | Note / Difetti emersi |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| *(es. 2026-12-27)* | `v0.1.1` | Giro Rapido `★` | Casa / Ufficio | 🤖 + 👤 | *In attesa* | Prima esecuzione del protocollo sulla `v0.1.1` |
+| 2026-12-26 | `v0.1.1` | Giro Rapido `★` *(UI Chrome)* | Casa (`DEV 8766`) | 🤖 `[AGENT-DEV]` | **✅ PASS (dopo 4 fix)** | **PASS:** `TC-04`, `TC-18`, `TC-31`, `TC-37`, `TC-40`–`TC-45` (0 errori JS, 0 errori HTTP). Trovati e risolti subito 4 difetti UI reali (Modifica+Versioni/Rollback in `/regole`, CSS checkbox in `/impostazioni`, aggiornamento live `Ultimo backup:`, svuotamento form `/fornitori`). Da completare con drag&drop manuale: `TC-08..TC-15` (`/ingresso`) + test `👤` (`TC-02/03`, `TC-16`, `TC-50`) e file reali `R01..R07`. |

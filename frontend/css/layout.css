@@ -375,7 +375,8 @@ tbody tr.row-mismatch {
 .field label { font-size: calc(var(--ui-font-size) - 2px); color: var(--muted); font-weight: 600; }
 
 .inline-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.inline-row > input { flex: 1 1 220px; }
+.inline-row > input:not([type="checkbox"]):not([type="radio"]) { flex: 1 1 220px; }
+input[type="checkbox"], input[type="radio"] { width: auto; flex: 0 0 auto; margin: 0; }
 
 .detail-split {
   display: grid;

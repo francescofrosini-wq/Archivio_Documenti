@@ -5,6 +5,20 @@ import { esc, showConfirm, toast, withBusy } from "../ui_helpers.js";
 import { broadcastEvent } from "../window_sync.js";
 
 let templatesCache = [];
+let rulesCache = [];
+let editingRuleId = null;
+
+function clearTemplateForm() {
+  document.getElementById("tFornKey").value = "";
+  document.getElementById("tFornLabel").value = "";
+  document.getElementById("tTipoDoc").value = "DDT";
+  document.getElementById("tVariante").value = "DEFAULT";
+  document.getElementById("tAreaFiscale").value = "IT";
+  document.getElementById("tParole").value = "";
+  document.getElementById("tIstruzioniAi").value = "";
+  const chk = document.getElementById("tAttivo");
+  if (chk) chk.checked = true;
+}
 
 export async function renderTemplatesView(root) {
   root.innerHTML = `
@@ -43,6 +57,7 @@ export async function renderTemplatesView(root) {
           <span>Template attivo</span>
         </label>
         <button type="button" id="btnSaveTpl" class="primary sm">💾 Approva e Salva Template</button>
+        <button type="button" id="btnResetTpl" class="sm">↺ Pulisci</button>
       </div>
     </div>
     <div class="panel">
@@ -70,10 +85,12 @@ export async function renderTemplatesView(root) {
         approvato: true,
       });
       toast("Template salvato");
+      clearTemplateForm();
       broadcastEvent("TEMPLATES_UPDATED");
       await loadTemplatesTable();
     })
   );
+  document.getElementById("btnResetTpl")?.addEventListener("click", clearTemplateForm);
   await loadTemplatesTable();
 }
 
@@ -156,11 +173,73 @@ function renderTemplatesRows() {
   });
 }
 
+function resetRuleForm() {
+  editingRuleId = null;
+  const title = document.getElementById("ruleFormTitle");
+  if (title) title.textContent = "Nuova Regola Dichiarativa (eseguita in locale e post-Gemini)";
+  const btn = document.getElementById("btnCreateRule");
+  if (btn) btn.textContent = "➕ Salva Regola";
+  document.getElementById("btnCancelEditRule")?.classList.add("hidden");
+  document.getElementById("rNome").value = "";
+  document.getElementById("rPattern").value = "";
+  document.getElementById("rAzione").value = "SET_TIPO_DOCUMENTO";
+  document.getElementById("rValore").value = "";
+}
+
+async function openRuleVersionsPanel(ruleId) {
+  const box = document.getElementById("ruleVersionsBox");
+  if (!box) return;
+  box.classList.remove("hidden");
+  box.innerHTML = `<div class="hint">Caricamento cronologia regola #${esc(ruleId)}...</div>`;
+  const d = await apiJson(`/api/rules/${ruleId}/versions`);
+  const versions = d.versions || [];
+  const rowsHtml = versions.map((v) => {
+    let snap = {};
+    try { snap = JSON.parse(v.snapshot_json || "{}"); } catch { snap = {}; }
+    return `
+      <tr>
+        <td><strong>v${esc(v.versione)}</strong></td>
+        <td>${esc(v.created_at || "")}</td>
+        <td>${esc(v.motivo || "")}</td>
+        <td><strong>${esc(snap.nome || "")}</strong> · <code>${esc(snap.pattern_match || "")}</code> → ${esc(snap.azione_tipo || "")} (${esc(snap.azione_valore || "")})</td>
+        <td><button type="button" class="sm primary" data-rollback-rule="${ruleId}" data-rollback-ver="${v.id}">↩ Ripristina</button></td>
+      </tr>
+    `;
+  }).join("") || `<tr><td colspan="5" class="hint">Nessuna versione registrata.</td></tr>`;
+
+  box.innerHTML = `
+    <div class="page-header" style="margin-bottom:8px;">
+      <h3 style="margin:0;">🕒 Cronologia Versioni — Regola #${esc(ruleId)}</h3>
+      <button type="button" id="btnCloseRuleVersions" class="sm">✕ Chiudi</button>
+    </div>
+    <div class="table-wrap" style="max-height:240px;">
+      <table>
+        <thead><tr><th>Ver.</th><th>Data</th><th>Motivo</th><th>Contenuto salvato</th><th>Azione</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+  `;
+
+  document.getElementById("btnCloseRuleVersions")?.addEventListener("click", () => box.classList.add("hidden"));
+  box.querySelectorAll("[data-rollback-ver]").forEach((btn) => {
+    btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+      const rid = btn.dataset.rollbackRule;
+      const vid = btn.dataset.rollbackVer;
+      await apiPostJson(`/api/rules/${rid}/rollback/${vid}`);
+      toast(`Regola #${rid} ripristinata`);
+      broadcastEvent("RULES_UPDATED");
+      await loadRulesTable();
+      await openRuleVersionsPanel(rid);
+    }));
+  });
+}
+
 export async function renderRulesView(root) {
+  editingRuleId = null;
   root.innerHTML = `
     <div class="page-header"><h1>🛡️ Regole di Automazione Locale</h1></div>
     <div class="panel">
-      <h3 style="margin-top:0;">Nuova Regola Dichiarativa (eseguita in locale prima dell'AI)</h3>
+      <h3 id="ruleFormTitle" style="margin-top:0;">Nuova Regola Dichiarativa (eseguita in locale e post-Gemini)</h3>
       <div class="form-grid">
         <div class="field"><label for="rNome">Nome regola</label><input id="rNome" placeholder="Es. Conto Visione" /></div>
         <div class="field"><label for="rPattern">Testo da intercettare</label><input id="rPattern" placeholder="Es. CONTO VISIONE" /></div>
@@ -177,10 +256,12 @@ export async function renderRulesView(root) {
       </div>
       <div class="inline-row">
         <button type="button" id="btnCreateRule" class="primary sm">➕ Salva Regola</button>
+        <button type="button" id="btnCancelEditRule" class="sm hidden">✕ Annulla modifica</button>
         <input id="rChatMsg" placeholder="Oppure chiedi all'assistente: es. Se contiene 'PROFORMA' imposta PREVENTIVO" />
         <button type="button" id="btnRuleChat" class="sm">✨ Proponi con AI/Locale</button>
       </div>
     </div>
+    <div id="ruleVersionsBox" class="panel hidden" style="border-left:4px solid var(--primary);"></div>
     <div class="panel">
       <div class="table-wrap">
         <table>
@@ -191,16 +272,23 @@ export async function renderRulesView(root) {
     </div>
   `;
 
+  document.getElementById("btnCancelEditRule")?.addEventListener("click", resetRuleForm);
   document.getElementById("btnCreateRule")?.addEventListener("click", (e) =>
     withBusy(e.currentTarget, async () => {
-      await apiPostJson("/api/rules", {
+      const payload = {
         nome: document.getElementById("rNome").value || "Regola",
         pattern_match: document.getElementById("rPattern").value,
         azione_tipo: document.getElementById("rAzione").value,
         azione_valore: document.getElementById("rValore").value,
-        attiva: true,
-      });
-      toast("Regola salvata");
+      };
+      if (editingRuleId) {
+        await apiPutJson(`/api/rules/${editingRuleId}`, { ...payload, motivo: "Modifica da UI" });
+        toast(`Regola #${editingRuleId} aggiornata`);
+      } else {
+        await apiPostJson("/api/rules", { ...payload, attiva: true });
+        toast("Regola salvata");
+      }
+      resetRuleForm();
       broadcastEvent("RULES_UPDATED");
       await loadRulesTable();
     })
@@ -228,7 +316,8 @@ export async function loadRulesTable() {
   const tb = document.getElementById("rulesTbody");
   if (!tb) return;
   const d = await apiJson("/api/rules");
-  tb.innerHTML = (d.rules || []).map((r) => `
+  rulesCache = d.rules || [];
+  tb.innerHTML = rulesCache.map((r, idx) => `
     <tr>
       <td>#${r.id}</td>
       <td><button type="button" class="sm ${r.attiva ? "ok" : ""}" data-toggle-rule="${r.id}" data-active="${r.attiva ? 1 : 0}">${r.attiva ? "ON" : "OFF"}</button></td>
@@ -236,10 +325,36 @@ export async function loadRulesTable() {
       <td><code>${esc(r.pattern_match)}</code></td>
       <td>${esc(r.azione_tipo)}</td>
       <td>${esc(r.azione_valore)}</td>
-      <td><button type="button" class="sm err" data-del-rule="${r.id}">Elimina</button></td>
+      <td>
+        <div class="inline-row">
+          <button type="button" class="sm" data-edit-rule="${idx}">✏️ Modifica</button>
+          <button type="button" class="sm" data-versions-rule="${r.id}">🕒 Versioni</button>
+          <button type="button" class="sm err" data-del-rule="${r.id}">Elimina</button>
+        </div>
+      </td>
     </tr>
   `).join("") || `<tr><td colspan="7" class="hint" style="text-align:center;">Nessuna regola personalizzata attiva.</td></tr>`;
 
+  tb.querySelectorAll("[data-edit-rule]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const r = rulesCache[Number(btn.dataset.editRule)];
+      if (!r) return;
+      editingRuleId = r.id;
+      const title = document.getElementById("ruleFormTitle");
+      if (title) title.textContent = `Modifica Regola #${r.id} (salva nuova versione in cronologia)`;
+      const saveBtn = document.getElementById("btnCreateRule");
+      if (saveBtn) saveBtn.textContent = "💾 Aggiorna Regola";
+      document.getElementById("btnCancelEditRule")?.classList.remove("hidden");
+      document.getElementById("rNome").value = r.nome || "";
+      document.getElementById("rPattern").value = r.pattern_match || "";
+      document.getElementById("rAzione").value = r.azione_tipo || "SET_TIPO_DOCUMENTO";
+      document.getElementById("rValore").value = r.azione_valore || "";
+      toast(`Regola #${r.id} caricata per modifica`);
+    });
+  });
+  tb.querySelectorAll("[data-versions-rule]").forEach((btn) => {
+    btn.addEventListener("click", () => openRuleVersionsPanel(btn.dataset.versionsRule));
+  });
   tb.querySelectorAll("[data-toggle-rule]").forEach((btn) => {
     btn.addEventListener("click", () => withBusy(btn, async () => {
       const next = btn.dataset.active === "1" ? false : true;
@@ -253,6 +368,7 @@ export async function loadRulesTable() {
       const ok = await showConfirm("Elimina regola", `Eliminare la regola #${btn.dataset.delRule}?`);
       if (!ok) return;
       await apiDelete(`/api/rules/${btn.dataset.delRule}`);
+      if (String(editingRuleId) === String(btn.dataset.delRule)) resetRuleForm();
       broadcastEvent("RULES_UPDATED");
       await loadRulesTable();
     });
