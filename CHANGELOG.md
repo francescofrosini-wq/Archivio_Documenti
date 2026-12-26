@@ -4,6 +4,31 @@ Tutte le modifiche rilevanti del progetto vengono annotate qui in italiano chiar
 
 ---
 
+## [0.1.1] — 2026-12-26 (Scansioni Reali, 35–50+ Template Multi-Tipo, Guardie Contabili, Unione Orfani & Comodità UI)
+### Aggiunto
+- **Livello 1 — Precontrollo Scansioni & Blocchi Grandi (zero consumo AI):**
+  - Riconoscimento automatico `PDF nativo` / `Scansione` / `Misto` e scelta esplicita in *Ingresso* tra **📄 Documento singolo** e **📚 Plico scansionato**.
+  - Controllo locale qualità/orientamento/fogli bianchi tramite `Pillow` (licenza `MIT-CMU`), con scarto automatico dei retro vuoti (`[✓] Scarta fogli bianchi`) e scelta per singola pagina scarsa tra *Scarta dal plico* e *Invia comunque a Gemini*.
+  - Divisione automatica locale in sotto-blocchi ordinati per plichi oltre soglia (default 25 pagine / 15 MB), esclusione `/CreationDate` scanner sulle scansioni, pulsante **`▶ Forza invio a Gemini`** sulle righe filtrate e nuova regola **`SCARTA_IN_LOCALE`**.
+- **Livello 2 — 35–50+ Template Multi-Tipo, Cambio Layout & Fondamenta `m003`:**
+  - Migrazione SQLite `m003` (`SCHEMA_VERSION = 3`) con i 4 campi predisposti per futuro Sync incrementale/multi-postazione/multi-azienda (`record_uuid`, `updated_at`, `updated_by_device`, `azienda_id`), configurazione `modalita_rete` (`LOCAL_SINGLE` / `LOCAL_SYNC`) e campi `valuta`, `area_fiscale` (`IT` / `UE` / `EXTRA_UE`), `tasso_cambio`, `controvalore_eur` (nascosti per `EUR`), `qualita_scansione`, `nota_a_mano`.
+  - Chiave template estesa (`Fornitore + Tipo Documento + Variante`), rimosso vecchio limite a 12 template, selezione a 2 velocità (tutti i template del fornitore su testo locale + 2° passaggio mirato con Flash su scansioni), scheda `🧩 Proponi Template` leggibile e modificabile senza JSON grezzo.
+  - Autodifesa cambio layout: avviso dedicato con **`🔄 Riprova lettura libera (senza template)`**, **`🧩 Aggiorna / Crea Variante Template`** e badge salute **`⚠️ Layout forse cambiato`** dopo fallimenti consecutivi.
+  - Interruttore opzionale in Impostazioni per il passaggio automatico a **Gemini PRO su `SQUADRATURA`** (spento di default).
+- **Livello 3 — Guardie Matematiche, Regole su Scansioni & Trasparenza:**
+  - Regole utente eseguite **anche dopo Gemini** (funzionano al 100% sulle scansioni), attivazione reale di `SET_DIVISORE` con verifica di coerenza e guardia moltiplicatore attiva anche partendo da `1.0` (incluso il caso combinato con aliquota IVA finita negli sconti).
+  - Riquadro blu **`🔧 Correzioni automatiche applicate`** nel dettaglio documento e iconcina discreta `🔧` in elenco sui documenti `OK` sistemati automaticamente.
+- **Livello 4 — Unione Orfani, Protezione `OK` & Revisione Rapida:**
+  - Protezione Smart Merge sui documenti già confermati `OK` (blocca fusioni silenziose accidentali).
+  - Pulsante **`🔗 Unisci`** con candidati ordinati per fornitore/data: unisce righe anti-duplicati, accoda i PDF in un unico file multipagina, ricalcola stato/totale ed elimina il documento orfano dopo conferma.
+  - Navigazione rapida **`◀ Prec.`**, **`Succ. ▶`** e **`✅ Salva e prossimo da revisionare (N) ▶`**, più pulsante 1-clic **`➕ Aggiungi agli alias della mia azienda`** dentro il banner di intestatario non corrispondente.
+- **Livello 5 — Bottoni `📋 Copia`, Filtri Log & Impostazioni in 4 Sezioni:**
+  - Helper `📋 Copia` con conferma `✅ Copiato!` e fallback sicuro su `127.0.0.1` su **Diagnostica zero-segreti** (`/api/diagnostics`), **Log filtrati**, **Ingresso/Coda**, **Dettaglio Documento** e **Riconciliazione**.
+  - Impostazioni riorganizzate in 4 sezioni (*Aspetto & UI* con dimensione carattere e densità tabelle sincronizzate tra finestre, *Comportamento AI & Scansioni* con avviso privacy Google Pay-As-You-Go, *Azienda & Sync 2 PC*, *Log & Diagnostica* con filtri `ERROR`/`WARN`/`INFO` e Modulo).
+- **Rete di sicurezza automatica:** suite estesa a **37 test automatici locali** (zero consumo API), Ruff pulito, `pip-licenses` (zero GPL/AGPL), `pip-audit` e scansione anti-segreti.
+
+---
+
 ## [0.1.0] — 2026-12-26 (Fase 1 — Core Modulare, Scrematura Locale, Multi-Finestra, Sync 2 PC e Installer Unico)
 ### Aggiunto
 - **Architettura modulare con nomi pertinenti:** separazione pulita in `backend/` (`api/`, `domain/`, `pipeline/`, `storage/`), `frontend/` (`css/`, `js/views/`), `tests/`, `installer/` e `docs/`, senza numeri di versione nei nomi dei file. Versione unica letta da `backend/version.py`.

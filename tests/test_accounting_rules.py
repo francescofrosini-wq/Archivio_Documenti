@@ -55,7 +55,7 @@ class TestV01StorageAndDomain(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_version_and_idempotent_migrations_with_backup(self) -> None:
-        self.assertEqual(APP_VERSION, "0.1.0")
+        self.assertRegex(APP_VERSION, r"^\d+\.\d+\.\d+$")
         self.assertGreaterEqual(SCHEMA_VERSION, 3)
 
         executed_first = init_db()
