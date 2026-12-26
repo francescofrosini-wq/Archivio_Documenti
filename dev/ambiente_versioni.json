@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "updated_by": "UFFICIO",
+  "updated_at": "2026-12-26T14:26:31",
+  "python_version": "3.14.0",
+  "python_min_supported": "3.12",
+  "requirements_lock_sha256": "056bc147836386854a8090906390ae8297019a2d72bad756725ff944d05f7ed3",
+  "software": {
+    "python": {
+      "label": "Python",
+      "version": "3.14.0",
+      "winget_id": "Python.Python.3.14"
+    },
+    "git": {
+      "label": "Git",
+      "version": "2.56.1",
+      "winget_id": "Git.Git"
+    },
+    "dropbox": {
+      "label": "Dropbox",
+      "version": "283.4.6250",
+      "winget_id": "Dropbox.Dropbox"
+    },
+    "roboform": {
+      "label": "RoboForm",
+      "version": "10.0.4.4",
+      "winget_id": "SiberSystems.RoboForm"
+    },
+    "chrome": {
+      "label": "Google Chrome",
+      "version": "159.0.8154.113",
+      "winget_id": "Google.Chrome"
+    }
+  },
+  "dev_tools": {
+    "ruff": "0.17.8",
+    "pip-licenses": "5.5.5",
+    "pip-audit": "2.10.1"
+  }
+}

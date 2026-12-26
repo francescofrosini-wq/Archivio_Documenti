@@ -1,4 +1,5 @@
-# Strumenti SOLO per sviluppo, controllo qualita' e verifica licenze.
+# Strumenti SOLO per sviluppo, controllo qualita', licenze e sicurezza vulnerabilita'.
 # Questo file e la cartella dev/ NON vengono mai inclusi nel pacchetto rilasciato ai clienti.
 ruff>=0.8.0
 pip-licenses>=5.0.0
+pip-audit>=2.7.0

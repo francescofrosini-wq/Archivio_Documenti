@@ -1,0 +1,420 @@
+"""Controllo e sincronizzazione delle versioni ambiente tra PC Casa e PC Ufficio.
+
+Uso:
+  python dev/check_ambiente.py --snapshot [--aggiorna-lock]
+      Registra le versioni reali di questo PC in dev/ambiente_versioni.json
+      (e opzionalmente rigenera requirements.lock.txt delle sole librerie app).
+
+  python dev/check_ambiente.py --verifica [--interattivo]
+      Confronta questo PC con dev/ambiente_versioni.json dell'ultima sessione chiusa.
+      Mostra una tabella chiara e, con --interattivo, propone l'aggiornamento via winget
+      per i soli programmi Windows rimasti indietro.
+
+Codici di uscita (--verifica):
+  0  -> Ambiente allineato (o solo differenze non bloccanti)
+  10 -> Almeno un software Windows da aggiornare (utente ha scelto N o non interattivo)
+  20 -> Python e' stato aggiornato: necessario riaprire la finestra e ricreare .venv
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.metadata as importlib_metadata
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import winreg  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - non-Windows fallback
+    winreg = None
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+MANIFEST_PATH = PROJECT_ROOT / "dev" / "ambiente_versioni.json"
+LOCK_PATH = PROJECT_ROOT / "requirements.lock.txt"
+RUNTIME_ROOT_PACKAGES = [
+    "fastapi",
+    "uvicorn",
+    "python-multipart",
+    "google-genai",
+    "pypdf",
+    "openpyxl",
+    "pydantic",
+]
+
+# Software di sistema monitorati su entrambi i PC (facilmente ampliabile)
+TRACKED_SYSTEM_SOFTWARE: List[Dict[str, Any]] = [
+    {
+        "key": "python",
+        "label": "Python",
+        "winget_id": "Python.Python.3.14",
+        "registry_match": [],
+    },
+    {
+        "key": "git",
+        "label": "Git",
+        "winget_id": "Git.Git",
+        "registry_match": ["git"],
+    },
+    {
+        "key": "dropbox",
+        "label": "Dropbox",
+        "winget_id": "Dropbox.Dropbox",
+        "registry_match": ["dropbox"],
+    },
+    {
+        "key": "roboform",
+        "label": "RoboForm",
+        "winget_id": "SiberSystems.RoboForm",
+        "registry_match": ["roboform"],
+    },
+    {
+        "key": "chrome",
+        "label": "Google Chrome",
+        "winget_id": "Google.Chrome",
+        "registry_match": ["google chrome"],
+    },
+]
+
+
+def parse_version_tuple(raw: str) -> Tuple[int, ...]:
+    """Estrae una tupla numerica confrontabile da una stringa versione (es. '2.56.1.windows.2' -> (2, 56, 1))."""
+    if not raw:
+        return ()
+    m = re.search(r"(\d+(?:\.\d+)*)", str(raw))
+    if not m:
+        return ()
+    return tuple(int(part) for part in m.group(1).split("."))
+
+
+def compare_versions(local_ver: str, ref_ver: str) -> int:
+    """Confronta local_ver contro ref_ver: -1 se indietro, 0 se uguali, +1 se piu' recente."""
+    lv = parse_version_tuple(local_ver)
+    rv = parse_version_tuple(ref_ver)
+    if not lv or not rv:
+        return 0
+    max_len = max(len(lv), len(rv))
+    lv_pad = lv + (0,) * (max_len - len(lv))
+    rv_pad = rv + (0,) * (max_len - len(rv))
+    if lv_pad < rv_pad:
+        return -1
+    if lv_pad > rv_pad:
+        return 1
+    return 0
+
+
+def find_git_exe() -> Optional[str]:
+    """Individua git nel PATH o nel percorso standard Windows."""
+    found = shutil.which("git")
+    if found:
+        return found
+    std = Path(r"C:\Program Files\Git\cmd\git.exe")
+    return str(std) if std.exists() else None
+
+
+def detect_git_version() -> str:
+    git_exe = find_git_exe()
+    if not git_exe:
+        return ""
+    try:
+        out = subprocess.check_output([git_exe, "--version"], text=True, stderr=subprocess.DEVNULL, timeout=5)
+        m = re.search(r"(\d+\.\d+\.\d+)", out)
+        return m.group(1) if m else out.strip()
+    except Exception:
+        return ""
+
+
+def detect_registry_versions() -> List[Tuple[str, str]]:
+    """Legge velocemente (pochi ms) nome e versione dei programmi installati dal Registro Windows."""
+    if winreg is None:
+        return []
+    results: List[Tuple[str, str]] = []
+    roots = [
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ]
+    for root, subkey in roots:
+        try:
+            key = winreg.OpenKey(root, subkey)
+        except OSError:
+            continue
+        try:
+            idx = 0
+            while True:
+                try:
+                    child_name = winreg.EnumKey(key, idx)
+                    idx += 1
+                except OSError:
+                    break
+                try:
+                    child = winreg.OpenKey(key, child_name)
+                    try:
+                        name, _ = winreg.QueryValueEx(child, "DisplayName")
+                        try:
+                            ver, _ = winreg.QueryValueEx(child, "DisplayVersion")
+                        except OSError:
+                            ver = ""
+                        if name and ver:
+                            results.append((str(name).strip(), str(ver).strip()))
+                    except OSError:
+                        pass
+                    finally:
+                        winreg.CloseKey(child)
+                except OSError:
+                    continue
+        finally:
+            winreg.CloseKey(key)
+    return results
+
+
+def _match_registry_version(reg_entries: List[Tuple[str, str]], keywords: List[str]) -> str:
+    if not keywords:
+        return ""
+    for disp_name, disp_ver in reg_entries:
+        low = disp_name.lower()
+        for kw in keywords:
+            if kw in low:
+                m = re.search(r"(\d+(?:\.\d+)+)", disp_ver)
+                return m.group(1) if m else disp_ver
+    return ""
+
+
+def compute_file_sha256(path: Path) -> str:
+    if not path.exists():
+        return ""
+    h = hashlib.sha256()
+    h.update(path.read_bytes())
+    return h.hexdigest()
+
+
+def detect_dev_tool_version(package_name: str) -> str:
+    try:
+        return importlib_metadata.version(package_name)
+    except importlib_metadata.PackageNotFoundError:
+        return ""
+
+
+def regenerate_runtime_lockfile() -> int:
+    """Rigenera requirements.lock.txt contenente SOLO le librerie runtime applicative esatte."""
+    seen = set()
+    stack = list(RUNTIME_ROOT_PACKAGES)
+    while stack:
+        pkg = stack.pop().lower().replace("_", "-")
+        if pkg in seen:
+            continue
+        seen.add(pkg)
+        try:
+            dist = importlib_metadata.distribution(pkg)
+        except importlib_metadata.PackageNotFoundError:
+            continue
+        for req in dist.requires or []:
+            if "extra ==" in req:
+                continue
+            dep = re.split(r"[;(<>=!~\[]", req, maxsplit=1)[0].strip().lower().replace("_", "-")
+            if dep:
+                stack.append(dep)
+
+    pinned: List[str] = []
+    for dist in sorted(importlib_metadata.distributions(), key=lambda d: str(d.metadata["Name"]).lower()):
+        name = str(dist.metadata["Name"])
+        if name.lower().replace("_", "-") in seen:
+            pinned.append(f"{name}=={dist.version}")
+
+    header = [
+        f"# Versioni esatte delle sole librerie applicative (generato su Python {platform.python_version()}).",
+        "# Usato da dev/prepara_postazione.bat e dev/inizia_sessione.bat per ambiente identico al 100%.",
+        "# Rigenerato automaticamente a test verdi da dev/chiudi_sessione.bat.",
+    ]
+    LOCK_PATH.write_text("\n".join(header + pinned) + "\n", encoding="utf-8")
+    return len(pinned)
+
+
+def collect_local_environment() -> Dict[str, Any]:
+    """Raccoglie tutte le versioni reali rilevate sul PC corrente."""
+    reg_entries = detect_registry_versions()
+    py_ver = platform.python_version()
+    py_minor = f"{sys.version_info.major}.{sys.version_info.minor}"
+
+    software: Dict[str, Dict[str, str]] = {}
+    for item in TRACKED_SYSTEM_SOFTWARE:
+        key = item["key"]
+        if key == "python":
+            ver = py_ver
+            winget_id = f"Python.Python.{py_minor}"
+        elif key == "git":
+            ver = detect_git_version()
+            winget_id = item["winget_id"]
+        else:
+            ver = _match_registry_version(reg_entries, item["registry_match"])
+            winget_id = item["winget_id"]
+        software[key] = {
+            "label": item["label"],
+            "version": ver,
+            "winget_id": winget_id,
+        }
+
+    return {
+        "schema": 1,
+        "updated_by": os.environ.get("COMPUTERNAME") or socket.gethostname() or "PC",
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "python_version": py_ver,
+        "python_min_supported": "3.12",
+        "requirements_lock_sha256": compute_file_sha256(LOCK_PATH),
+        "software": software,
+        "dev_tools": {
+            "ruff": detect_dev_tool_version("ruff"),
+            "pip-licenses": detect_dev_tool_version("pip-licenses"),
+            "pip-audit": detect_dev_tool_version("pip-audit"),
+        },
+    }
+
+
+def cmd_snapshot(update_lock: bool) -> int:
+    if update_lock:
+        count = regenerate_runtime_lockfile()
+        print(f"[OK] requirements.lock.txt aggiornato ({count} librerie applicative, Python {platform.python_version()}).")
+    env_data = collect_local_environment()
+    MANIFEST_PATH.write_text(json.dumps(env_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"[OK] Fotografia ambiente salvata in dev/ambiente_versioni.json "
+        f"(PC: {env_data['updated_by']} | Python {env_data['python_version']} | Git {env_data['software']['git']['version'] or 'N/D'})."
+    )
+    return 0
+
+
+def _run_winget_upgrade(item: Dict[str, str]) -> bool:
+    winget = shutil.which("winget")
+    if not winget:
+        print("[ERRORE] winget non trovato su questo PC: aggiorna manualmente il programma.")
+        return False
+    wid = item["winget_id"]
+    print(f"\n[INFO] Aggiornamento {item['label']} ({wid}) tramite winget...")
+    cmd = [
+        winget,
+        "install",
+        "--id",
+        wid,
+        "--exact",
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+    ]
+    res = subprocess.run(cmd)
+    if res.returncode == 0:
+        print(f"[OK] {item['label']} aggiornato correttamente.")
+        return True
+    print(f"[AVVISO] winget ha restituito codice {res.returncode} per {item['label']}.")
+    return False
+
+
+def cmd_verify(interactive: bool) -> int:
+    if not MANIFEST_PATH.exists():
+        print("[INFO] File dev/ambiente_versioni.json non ancora presente: salto confronto versioni.")
+        return 0
+
+    try:
+        ref = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"[AVVISO] Impossibile leggere dev/ambiente_versioni.json: {exc}")
+        return 0
+
+    local = collect_local_environment()
+    ref_host = ref.get("updated_by", "altro PC")
+    ref_at = ref.get("updated_at", "")
+    print(f"\n[CONTROLLO AMBIENTE] Confronto con ultima sessione chiusa su {ref_host} ({ref_at})")
+    print("-" * 78)
+    print(f"{'Componente':<16} | {'Ultima sessione':<18} | {'Questo PC':<18} | Stato")
+    print("-" * 78)
+
+    outdated: List[Dict[str, str]] = []
+    ref_sw: Dict[str, Dict[str, str]] = ref.get("software", {})
+    local_sw: Dict[str, Dict[str, str]] = local.get("software", {})
+
+    for key, ref_item in ref_sw.items():
+        label = ref_item.get("label", key)
+        r_ver = str(ref_item.get("version") or "").strip()
+        l_item = local_sw.get(key, {})
+        l_ver = str(l_item.get("version") or "").strip()
+
+        if not r_ver:
+            status = "[OK] (non vincolato)"
+        elif not l_ver:
+            status = "[NON RILEVATO]"
+            if key in ("python", "git"):
+                outdated.append({"key": key, "label": label, "winget_id": ref_item.get("winget_id", "")})
+        else:
+            cmp_val = compare_versions(l_ver, r_ver)
+            if cmp_val < 0:
+                status = "[DA AGGIORNARE]"
+                outdated.append({"key": key, "label": label, "winget_id": ref_item.get("winget_id", "")})
+            elif cmp_val > 0:
+                status = "[PIU' RECENTE]"
+            else:
+                status = "[OK]"
+
+        print(f"{label:<16} | {r_ver or 'N/D':<18} | {l_ver or 'N/D':<18} | {status}")
+
+    print("-" * 78)
+
+    if not outdated:
+        print("[OK] Tutti i programmi principali di questo PC sono allineati o piu' recenti.")
+        return 0
+
+    print("\n[ATTENZIONE] Su questo PC risultano indietro questi programmi:")
+    for item in outdated:
+        print(f"   - {item['label']} (winget ID: {item['winget_id']})")
+
+    if not interactive:
+        return 10
+
+    try:
+        answer = input("\nVuoi aggiornare adesso i programmi segnalati tramite winget? (S/N): ").strip().lower()
+    except EOFError:
+        answer = "n"
+
+    if answer not in ("s", "si", "y", "yes"):
+        print("[INFO] Aggiornamento rimandato. Puoi comunque proseguire il lavoro.")
+        return 10
+
+    python_upgraded = False
+    for item in outdated:
+        ok = _run_winget_upgrade(item)
+        if ok and item["key"] == "python":
+            python_upgraded = True
+
+    if python_upgraded:
+        print(
+            "\n[IMPORTANTE] Python e' stato aggiornato! Chiudi questa finestra, riaprila e lancia\n"
+            "             dev\\prepara_postazione.bat per ricreare .venv con il nuovo Python."
+        )
+        return 20
+
+    print("\n[OK] Aggiornamento programmi completato. Se Git e' cambiato, riapri la finestra al termine.")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Controllo e sincronizzazione versioni ambiente Casa <-> Ufficio.")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--snapshot", action="store_true", help="Salva fotografia versioni in dev/ambiente_versioni.json")
+    group.add_argument("--verifica", action="store_true", help="Confronta questo PC con dev/ambiente_versioni.json")
+    parser.add_argument("--aggiorna-lock", action="store_true", help="Con --snapshot rigenera requirements.lock.txt")
+    parser.add_argument("--interattivo", action="store_true", help="Con --verifica propone upgrade S/N via winget")
+    args = parser.parse_args()
+
+    if args.snapshot:
+        return cmd_snapshot(update_lock=args.aggiorna_lock)
+    return cmd_verify(interactive=args.interattivo)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

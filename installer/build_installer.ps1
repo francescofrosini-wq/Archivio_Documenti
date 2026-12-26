@@ -88,7 +88,7 @@ echo.
 where python >nul 2>&1
 if %errorlevel% neq 0 (
     echo [ERRORE] Python non trovato su questo PC.
-    echo Installa Python 3.11 o 3.12 da https://www.python.org/downloads/
+    echo Installa Python 3.12+ (consigliato 3.14) da https://www.python.org/downloads/
     echo ricordando di spuntare "Add python.exe to PATH", poi rilancia questo file.
     pause
     exit /b 1

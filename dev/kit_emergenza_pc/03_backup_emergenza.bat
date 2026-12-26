@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-title 03 - Backup di Emergenza (USB / NAS / Dropbox Kit)
+title 03 - Backup di Emergenza (USB / NAS / Dropbox Business)
 
 set "KIT_DIR=%~dp0"
 if "%KIT_DIR:~-1%"=="\" set "KIT_DIR=%KIT_DIR:~0,-1%"
@@ -17,34 +17,36 @@ if errorlevel 1 (
     )
 )
 
-REM Rileva automaticamente la cartella Sync salvata nel DB locale (se presente)
+REM Rileva percorsi in subroutine pulite fuori dai blocchi IF
 set "DETECTED_SYNC="
-if exist "%REPO_DIR%\.venv\Scripts\python.exe" (
-    for /f "usebackq delims=" %%s in (`"%REPO_DIR%\.venv\Scripts\python.exe" -c "import os, sqlite3, pathlib; p=pathlib.Path(os.environ.get('LOCALAPPDATA',''))/'ArchivioDocumentiPro'/'archivio_documenti.db'; c=sqlite3.connect(str(p)) if p.exists() else None; r=c.execute(\"SELECT valore FROM impostazioni WHERE chiave='sync_folder'\").fetchone() if c else None; print(r[0].strip() if r and r[0] else '')" 2^>nul`) do set "DETECTED_SYNC=%%s"
-)
+call :DETECT_SYNC_FOLDER
 
-REM Data e ora leggibili per la cartella backup (AAAA-MM-GG_HHMM)
+set "DETECTED_DBX="
+call :DETECT_DROPBOX_ROOT
+
+REM Data e ora leggibili per la cartella backup
 for /f "usebackq delims=" %%t in (`powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd_HHmm'"`) do set "STAMP=%%t"
 
 :MENU
 cls
 echo ====================================================================
-echo   03 - BACKUP DI EMERGENZA (Regola 3-2-1: Dropbox + USB + NAS)
+echo   03 - BACKUP DI EMERGENZA - Regola 3-2-1: Dropbox + USB + NAS
 echo ====================================================================
 echo.
 echo   Scegli cosa vuoi fare:
 echo.
-echo   [1] Backup OFFLINE su Chiavetta USB / Disco Esterno (CONSIGLIATO 1 volta al mese)
-echo       Salva: Kit Emergenza + Dati Aziendali Sync + Codice Git completo (.bundle)
+echo   [1] Backup OFFLINE su Chiavetta USB / Disco Esterno ^(1 volta al mese^)
+echo       Salva: Kit Emergenza + Dati Aziendali Sync + Codice Git ^(.bundle^)
 echo.
-echo   [2] Backup su NAS di rete (es. \\NAS\Backup\Archivio_Documenti)
-echo       Stesso backup completo datato, pensato per quando aggiornerai il NAS
+echo   [2] Backup su NAS di rete ^(es. \\NAS\Backup\Archivio_Documenti^)
+echo       Stesso backup completo datato, pronto per quando aggiornerai il NAS
 echo.
 echo   [3] Aggiorna la copia di "Kit_Emergenza_PC" dentro Dropbox Business
-echo       Cosi' su un PC vergine hai sempre l'ultima versione pronta sul cloud
+echo       Rileva automaticamente Dropbox Business o apre "Sfoglia cartelle"
 echo.
 echo   [0] Esci
 echo.
+set "SCELTA="
 set /p "SCELTA=Digita 1, 2, 3 oppure 0 e premi INVIO: "
 
 if "%SCELTA%"=="1" goto :BACKUP_USB
@@ -60,6 +62,7 @@ echo   BACKUP OFFLINE SU CHIAVETTA USB / DISCO ESTERNO
 echo --------------------------------------------------------------------
 echo   Inserisci ora la chiavetta USB di emergenza nel PC.
 echo.
+set "USB_DRIVE="
 set /p "USB_DRIVE=Inserisci la lettera dell'unita' USB (es. E oppure F): "
 set "USB_DRIVE=%USB_DRIVE::=%"
 set "USB_DRIVE=%USB_DRIVE:\=%"
@@ -84,9 +87,11 @@ echo   BACKUP SU NAS DI RETE
 echo --------------------------------------------------------------------
 echo   Esempio percorso: \\NAS\Backup\Archivio_Documenti  oppure  Z:\Backup_Archivio
 echo.
-set /p "NAS_PATH=Inserisci il percorso di destinazione sul NAS: "
+set "NAS_PATH="
+set /p "NAS_PATH=Incolla percorso NAS oppure digita S per aprire Sfoglia cartelle: "
+if /I "%NAS_PATH%"=="S" call :BROWSE_FOLDER NAS_PATH "Seleziona la cartella di backup sul NAS"
 if "%NAS_PATH%"=="" (
-    echo [ERRORE] Nessun percorso inserito.
+    echo [ERRORE] Nessun percorso selezionato.
     pause
     goto :MENU
 )
@@ -105,17 +110,7 @@ set "IS_USB=0"
 goto :DO_FULL_BACKUP
 
 :DO_FULL_BACKUP
-echo.
-if defined DETECTED_SYNC (
-    echo [INFO] Cartella Sync rilevata automaticamente dall'app:
-    echo        %DETECTED_SYNC%
-    set /p "SYNC_CUSTOM=Premi INVIO per usare questa, oppure incolla un altro percorso: "
-    if not "%SYNC_CUSTOM%"=="" set "DETECTED_SYNC=%SYNC_CUSTOM%"
-) else (
-    echo [INFO] Cartella Sync Dropbox non rilevata automaticamente.
-    set /p "DETECTED_SYNC=Incolla il percorso della cartella Sync Dropbox (o premi INVIO per saltare i dati): "
-)
-
+call :ASK_SYNC_SOURCE
 echo.
 echo [INFO] Creazione cartella backup: %TARGET_BASE%
 mkdir "%TARGET_BASE%"
@@ -134,41 +129,11 @@ if errorlevel 8 (
     echo [OK] Kit_Emergenza_PC copiato.
 )
 
-REM 2. Copia dati aziendali Sync (DB + PDF/XML)
-if defined DETECTED_SYNC (
-    if exist "%DETECTED_SYNC%" (
-        echo [2/3] Copia dati aziendali Sync da %DETECTED_SYNC% ...
-        robocopy "%DETECTED_SYNC%" "%TARGET_BASE%\Dati_Sync_Aziendali" /E /R:2 /W:2 /NFL /NDL /NJH /NJS >nul
-        if errorlevel 8 (
-            echo [ERRORE] Errore durante la copia dei dati Sync!
-        ) else (
-            echo [OK] Dati aziendali Sync copiati.
-        )
-    ) else (
-        echo [AVVISO] Cartella Sync non trovata: %DETECTED_SYNC% - passo saltato.
-    )
-) else (
-    echo [2/3] Dati Sync saltati su richiesta.
-)
+REM 2. Copia dati aziendali Sync
+call :COPY_SYNC_DATA
 
 REM 3. Crea archivio Git offline completo (.bundle)
-if defined GIT_EXE (
-    if exist "%REPO_DIR%\.git" (
-        echo [3/3] Creazione archivio Git offline completo (codice + tutta la storia)...
-        pushd "%REPO_DIR%"
-        "%GIT_EXE%" bundle create "%TARGET_BASE%\Archivio_Documenti_codice_completo.bundle" --all
-        if errorlevel 1 (
-            echo [AVVISO] Creazione bundle Git non riuscita.
-        ) else (
-            echo [OK] Archivio codice offline salvato: Archivio_Documenti_codice_completo.bundle
-        )
-        popd
-    ) else (
-        echo [AVVISO] Repository %REPO_DIR% non trovato - bundle saltato.
-    )
-) else (
-    echo [AVVISO] Git non trovato - bundle codice saltato.
-)
+call :RUN_GIT_BUNDLE
 
 echo.
 echo ====================================================================
@@ -192,14 +157,32 @@ echo --------------------------------------------------------------------
 echo   AGGIORNA COPIA DEL KIT EMERGENZA SU DROPBOX BUSINESS
 echo --------------------------------------------------------------------
 set "DEFAULT_DBX=%USERPROFILE%\Dropbox\Kit_Emergenza_PC"
-echo   Percorso predefinito: %DEFAULT_DBX%
-set /p "DBX_TARGET=Premi INVIO per usare questo, oppure incolla il percorso nella tua cartella Dropbox: "
-if "%DBX_TARGET%"=="" set "DBX_TARGET=%DEFAULT_DBX%"
+if defined DETECTED_DBX set "DEFAULT_DBX=%DETECTED_DBX%\Kit_Emergenza_PC"
+echo   Cartella Dropbox rilevata automaticamente:
+echo   %DEFAULT_DBX%
+echo.
+echo   - Premi INVIO per usare questo percorso
+echo   - Digita S e premi INVIO per scegliere la cartella con la finestra Windows
+echo   - Oppure incolla direttamente un altro percorso completo
+echo.
+set "DBX_CHOICE="
+set /p "DBX_CHOICE=Scelta [INVIO / S / percorso]: "
+set "DBX_TARGET=%DEFAULT_DBX%"
+if /I "%DBX_CHOICE%"=="S" goto :SYNC_KIT_BROWSE
+if not "%DBX_CHOICE%"=="" set "DBX_TARGET=%DBX_CHOICE%"
+goto :SYNC_KIT_COPY
+
+:SYNC_KIT_BROWSE
+set "BROWSED="
+call :BROWSE_FOLDER BROWSED "Seleziona la cartella Dropbox dove salvare Kit_Emergenza_PC"
+if not "%BROWSED%"=="" set "DBX_TARGET=%BROWSED%\Kit_Emergenza_PC"
+
+:SYNC_KIT_COPY
 
 if not exist "%DBX_TARGET%" (
     mkdir "%DBX_TARGET%" 2>nul
     if errorlevel 1 (
-        echo [ERRORE] Impossibile creare %DBX_TARGET%. Verifica dove si trova la tua cartella Dropbox.
+        echo [ERRORE] Impossibile creare %DBX_TARGET%. Verifica il percorso scelto.
         pause
         goto :MENU
     )
@@ -215,3 +198,88 @@ if errorlevel 8 (
 )
 pause
 goto :MENU
+
+REM ====================================================================
+REM  SUBROUTINE PULITE (fuori dai blocchi IF per evitare errori cmd.exe)
+REM ====================================================================
+
+:DETECT_SYNC_FOLDER
+if not exist "%REPO_DIR%\.venv\Scripts\python.exe" exit /b 0
+if not exist "%LOCALAPPDATA%\ArchivioDocumentiPro\archivio_documenti.db" exit /b 0
+for /f "usebackq delims=" %%s in (`"%REPO_DIR%\.venv\Scripts\python.exe" -c "import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);r=c.execute('SELECT valore FROM impostazioni WHERE chiave=?',('sync_folder',)).fetchone();print(r[0].strip() if r and r[0] else '')" "%LOCALAPPDATA%\ArchivioDocumentiPro\archivio_documenti.db" 2^>nul`) do set "DETECTED_SYNC=%%s"
+exit /b 0
+
+:DETECT_DROPBOX_ROOT
+for /f "usebackq delims=" %%d in (`powershell -NoProfile -Command "$candidates = @((Join-Path $env:LOCALAPPDATA 'Dropbox\info.json'), (Join-Path $env:APPDATA 'Dropbox\info.json')); foreach ($f in $candidates) { if (Test-Path $f) { try { $j = Get-Content -Raw -Encoding UTF8 $f | ConvertFrom-Json; if ($j.business -and $j.business.path) { Write-Output $j.business.path; break }; if ($j.personal -and $j.personal.path) { Write-Output $j.personal.path; break } } catch {} } }" 2^>nul`) do set "DETECTED_DBX=%%d"
+exit /b 0
+
+:BROWSE_FOLDER
+set "OUT_VAR=%~1"
+set "DIALOG_TITLE=%~2"
+set "PICKED_DIR="
+for /f "usebackq delims=" %%p in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '%DIALOG_TITLE%'; $d.ShowNewFolderButton = $true; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }" 2^>nul`) do set "PICKED_DIR=%%p"
+set "%OUT_VAR%=%PICKED_DIR%"
+exit /b 0
+
+:ASK_SYNC_SOURCE
+echo.
+if defined DETECTED_SYNC goto :ASK_SYNC_HAS_DEFAULT
+echo [INFO] Cartella Sync Dropbox non rilevata automaticamente.
+set "SYNC_CHOICE="
+set /p "SYNC_CHOICE=Incolla percorso Sync, digita S per Sfoglia cartelle, o INVIO per saltare: "
+if /I "%SYNC_CHOICE%"=="S" call :BROWSE_FOLDER DETECTED_SYNC "Seleziona la cartella Sync di Archivio Documenti"
+if /I not "%SYNC_CHOICE%"=="S" set "DETECTED_SYNC=%SYNC_CHOICE%"
+exit /b 0
+
+:ASK_SYNC_HAS_DEFAULT
+echo [INFO] Cartella Sync rilevata automaticamente dall'app:
+echo        %DETECTED_SYNC%
+set "SYNC_CUSTOM="
+set /p "SYNC_CUSTOM=Premi INVIO per usarla, digita S per Sfoglia, o incolla un altro percorso: "
+if /I "%SYNC_CUSTOM%"=="S" goto :ASK_SYNC_BROWSE
+if not "%SYNC_CUSTOM%"=="" set "DETECTED_SYNC=%SYNC_CUSTOM%"
+exit /b 0
+
+:ASK_SYNC_BROWSE
+set "PICKED_SYNC="
+call :BROWSE_FOLDER PICKED_SYNC "Seleziona la cartella Sync di Archivio Documenti"
+if not "%PICKED_SYNC%"=="" set "DETECTED_SYNC=%PICKED_SYNC%"
+exit /b 0
+
+:COPY_SYNC_DATA
+if not defined DETECTED_SYNC (
+    echo [2/3] Dati Sync saltati su richiesta.
+    exit /b 0
+)
+if not exist "%DETECTED_SYNC%" (
+    echo [AVVISO] Cartella Sync non trovata: %DETECTED_SYNC% - passo saltato.
+    exit /b 0
+)
+echo [2/3] Copia dati aziendali Sync da %DETECTED_SYNC% ...
+robocopy "%DETECTED_SYNC%" "%TARGET_BASE%\Dati_Sync_Aziendali" /E /R:2 /W:2 /NFL /NDL /NJH /NJS >nul
+if errorlevel 8 (
+    echo [ERRORE] Errore durante la copia dei dati Sync!
+) else (
+    echo [OK] Dati aziendali Sync copiati.
+)
+exit /b 0
+
+:RUN_GIT_BUNDLE
+if not defined GIT_EXE (
+    echo [AVVISO] Git non trovato - bundle codice saltato.
+    exit /b 0
+)
+if not exist "%REPO_DIR%\.git" (
+    echo [AVVISO] Repository %REPO_DIR% non trovato - bundle saltato.
+    exit /b 0
+)
+echo [3/3] Creazione archivio Git offline completo - codice e storia...
+pushd "%REPO_DIR%"
+"%GIT_EXE%" bundle create "%TARGET_BASE%\Archivio_Documenti_codice_completo.bundle" --all
+if errorlevel 1 (
+    echo [AVVISO] Creazione bundle Git non riuscita.
+) else (
+    echo [OK] Archivio codice offline salvato: Archivio_Documenti_codice_completo.bundle
+)
+popd
+exit /b 0
