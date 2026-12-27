@@ -17,6 +17,9 @@ if not exist "%SCRIPT_PY%" (
 set "DETECTED_SYNC="
 call :DETECT_SYNC_FOLDER
 
+set "DETECTED_DBX="
+call :REFRESH_DBX_PATH
+
 :MENU
 cls
 echo ====================================================================
@@ -24,30 +27,39 @@ echo   03 - CASSAFORTE RIPETIBILITA 100%% - Regola 3-2-1
 echo   Struttura a 7 cartelle: _ARCHIVIO_SVILUPPO_PROGETTO
 echo ====================================================================
 echo.
+if defined DETECTED_DBX (
+    echo   Cartella Dropbox attiva su questo PC: %DETECTED_DBX%
+) else (
+    echo   Cartella Dropbox attiva su questo PC: [NON ANCORA IMPOSTATA]
+)
+echo.
 echo   Scegli cosa vuoi fare:
 echo.
 echo   [1] Congelamento COMPLETO su Chiavetta USB / Disco Esterno
 echo       Salva: Kit + Bundle verificati tutti i repo + .exe + Dati Sync + Collaudo
-echo       Opzionale: pacchetti .whl Wheelhouse offline
 echo.
 echo   [2] Congelamento COMPLETO su NAS di rete
 echo       Stessa struttura a 7 cartelle su \\NAS\...
 echo.
 echo   [3] Congelamento COMPLETO su Dropbox Business
-echo       Aggiorna _ARCHIVIO_SVILUPPO_PROGETTO dentro Dropbox Business
+echo       Mostra e conferma la cartella prima di scrivere + opzione .whl offline
 echo.
 echo   [4] Aggiornamento RAPIDO SERALE su Dropbox Business - 3-5 sec
 echo       Solo .bundle verificati CORRENTE + Kit Emergenza + Release .exe
 echo.
+echo   [5] Scegli / Memorizza cartella Dropbox Business di questo PC
+echo       Funziona su qualsiasi drive - D:\, E:\, ecc. - ricordata anche a chiusura
+echo.
 echo   [0] Esci
 echo.
 set "SCELTA="
-set /p "SCELTA=Digita 1, 2, 3, 4 oppure 0 e premi INVIO: "
+set /p "SCELTA=Digita 1, 2, 3, 4, 5 oppure 0 e premi INVIO: "
 
 if "%SCELTA%"=="1" goto :BACKUP_USB
 if "%SCELTA%"=="2" goto :BACKUP_NAS
 if "%SCELTA%"=="3" goto :BACKUP_DROPBOX_FULL
 if "%SCELTA%"=="4" goto :BACKUP_DROPBOX_SERALE
+if "%SCELTA%"=="5" goto :CONFIG_DROPBOX_ONLY
 if "%SCELTA%"=="0" exit /b 0
 goto :MENU
 
@@ -79,14 +91,25 @@ goto :RUN_FULL
 
 :BACKUP_DROPBOX_FULL
 echo.
-set "DEST_PATH="
+call :CONFIRM_OR_PICK_DROPBOX
+if not defined DETECTED_DBX goto :MENU
+set "DEST_PATH=%DETECTED_DBX%"
 set "IS_USB=0"
 goto :RUN_FULL
 
 :BACKUP_DROPBOX_SERALE
 echo.
-"%PY_EXE%" "%SCRIPT_PY%" --serale
+if not defined DETECTED_DBX call :CONFIRM_OR_PICK_DROPBOX
+if not defined DETECTED_DBX goto :MENU
+echo [INFO] Destinazione Dropbox su questo PC: %DETECTED_DBX%
+"%PY_EXE%" "%SCRIPT_PY%" --serale --dest "%DETECTED_DBX%"
 echo.
+pause
+goto :MENU
+
+:CONFIG_DROPBOX_ONLY
+echo.
+call :CONFIRM_OR_PICK_DROPBOX
 pause
 goto :MENU
 
@@ -98,22 +121,12 @@ set /p "WH_CHOICE=Scaricare/aggiornare anche i pacchetti .whl Wheelhouse offline
 if /I "%WH_CHOICE%"=="S" set "WH_FLAG=--with-wheels"
 
 echo.
-if defined DEST_PATH goto :RUN_WITH_DEST
-if defined DETECTED_SYNC (
-    "%PY_EXE%" "%SCRIPT_PY%" --completo --sync-src "%DETECTED_SYNC%" %WH_FLAG%
-) else (
-    "%PY_EXE%" "%SCRIPT_PY%" --completo %WH_FLAG%
-)
-goto :AFTER_FULL
-
-:RUN_WITH_DEST
 if defined DETECTED_SYNC (
     "%PY_EXE%" "%SCRIPT_PY%" --completo --dest "%DEST_PATH%" --sync-src "%DETECTED_SYNC%" %WH_FLAG%
 ) else (
     "%PY_EXE%" "%SCRIPT_PY%" --completo --dest "%DEST_PATH%" %WH_FLAG%
 )
 
-:AFTER_FULL
 if "%IS_USB%"=="1" call :SHOW_USB_REMINDER
 pause
 goto :MENU
@@ -124,6 +137,41 @@ echo   *** PROMEMORIA SICUREZZA ***
 echo   1. Fai Rimozione sicura e SCOLLEGA SUBITO la chiavetta USB / SSD!
 echo   2. Riponila scollegata dal PC - immune al 100%% da virus e ransomware.
 echo.
+exit /b 0
+
+:REFRESH_DBX_PATH
+set "DETECTED_DBX="
+for /f "usebackq delims=" %%d in (`"%PY_EXE%" "%SCRIPT_PY%" --mostra-dropbox 2^>nul`) do set "DETECTED_DBX=%%d"
+exit /b 0
+
+:CONFIRM_OR_PICK_DROPBOX
+if defined DETECTED_DBX (
+    echo   Cartella Dropbox attiva su questo PC:
+    echo   %DETECTED_DBX%
+    echo.
+    echo   - Premi INVIO per confermare questa cartella
+    echo   - Digita S per scegliere un'altra cartella con la finestra Windows
+    echo   - Oppure incolla direttamente un altro percorso
+) else (
+    echo   Nessuna cartella Dropbox rilevata automaticamente.
+    echo   Digita S per aprire Sfoglia cartelle o incolla il percorso su D:\ / E:\ ...
+)
+echo.
+set "DBX_IN="
+set /p "DBX_IN=Scelta [INVIO / S / percorso]: "
+if /I "%DBX_IN%"=="S" goto :PICK_DBX_DIALOG
+if "%DBX_IN%"=="" exit /b 0
+set "NEW_DBX=%DBX_IN%"
+goto :SAVE_NEW_DBX
+
+:PICK_DBX_DIALOG
+set "NEW_DBX="
+call :BROWSE_FOLDER NEW_DBX "Seleziona la cartella Dropbox Business su questo PC"
+if "%NEW_DBX%"=="" exit /b 0
+
+:SAVE_NEW_DBX
+"%PY_EXE%" "%SCRIPT_PY%" --salva-dropbox "%NEW_DBX%"
+if not errorlevel 1 set "DETECTED_DBX=%NEW_DBX%"
 exit /b 0
 
 :DETECT_SYNC_FOLDER

@@ -35,6 +35,7 @@ KIT_DIR = PROJECT_ROOT / "dev" / "kit_emergenza_pc"
 VERSION_FILE = PROJECT_ROOT / "backend" / "version.py"
 VAULT_FOLDER_NAME = "_ARCHIVIO_SVILUPPO_PROGETTO"
 COLLAUDO_REALI_DIR = Path(r"C:\Collaudo_Archivio_Kit\reali")
+LOCAL_CFG_PATH = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "ArchivioDocumentiPro" / "cassaforte_config.json"
 
 
 def read_app_version() -> str:
@@ -249,10 +250,49 @@ def push_secondary_git_mirrors(git_exe: str, repos: List[Path]) -> None:
                     print(f"[AVVISO] Push su '{mirror}' non riuscito ({repo.name}): {(res.stderr or '').strip()[:140]}")
 
 
+def load_saved_dropbox_root() -> Optional[Path]:
+    """Legge il percorso Dropbox memorizzato localmente per questo PC (fuori da Git)."""
+    if not LOCAL_CFG_PATH.exists():
+        return None
+    try:
+        data = json.loads(LOCAL_CFG_PATH.read_text(encoding="utf-8"))
+        raw = str(data.get("dropbox_vault_root") or "").strip()
+        if raw and Path(raw).exists():
+            return Path(raw)
+    except Exception:
+        return None
+    return None
+
+
+def save_dropbox_root(path: Path) -> Path:
+    """Memorizza il percorso Dropbox scelto dall'utente per questo specifico PC."""
+    LOCAL_CFG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "dropbox_vault_root": str(path),
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    LOCAL_CFG_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return LOCAL_CFG_PATH
+
+
+def resolve_dropbox_root() -> tuple[Optional[Path], str]:
+    """Priorita: 1) percorso memorizzato sul PC, 2) rilevamento automatico info.json Dropbox."""
+    saved = load_saved_dropbox_root()
+    if saved:
+        return saved, "memorizzato su questo PC"
+    detected = detect_dropbox_root()
+    if detected:
+        return detected, "rilevato da Dropbox info.json"
+    return None, "non rilevato"
+
+
 def run_serale(custom_dropbox: str = "") -> int:
-    dbx = Path(custom_dropbox) if custom_dropbox else detect_dropbox_root()
+    if custom_dropbox:
+        dbx, src_lbl = Path(custom_dropbox), "passato manualmente"
+    else:
+        dbx, src_lbl = resolve_dropbox_root()
     if not dbx or not dbx.exists():
-        print("[AVVISO] Dropbox Business non rilevato automaticamente: aggiornamento Cassaforte serale saltato.")
+        print("[AVVISO] Cartella Dropbox Business non trovata: imposta il percorso in 03_backup_emergenza.bat [5].")
         return 0
 
     git_exe = find_git_exe()
@@ -260,7 +300,7 @@ def run_serale(custom_dropbox: str = "") -> int:
         print("[AVVISO] Git non trovato: aggiornamento bundle serale saltato.")
         return 0
 
-    vault = dbx / VAULT_FOLDER_NAME
+    vault = dbx if dbx.name == VAULT_FOLDER_NAME else (dbx / VAULT_FOLDER_NAME)
     ensure_vault_skeleton(vault)
     sync_kit_folder(vault)
 
@@ -274,7 +314,7 @@ def run_serale(custom_dropbox: str = "") -> int:
     write_sha256sums(curr_dir)
     copy_releases(vault)
     push_secondary_git_mirrors(git_exe, repos)
-    print(f"[OK] Cassaforte Dropbox serale aggiornata ({ok_count}/{len(repos)} repo verificati in {vault}).")
+    print(f"[OK] Cassaforte Dropbox serale aggiornata ({ok_count}/{len(repos)} repo | {src_lbl}: {vault}).")
     return 0
 
 
@@ -333,16 +373,36 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--serale", action="store_true", help="Aggiornamento rapido serale su Dropbox Business")
     mode.add_argument("--completo", action="store_true", help="Congelamento completo su Dropbox, USB o NAS")
+    mode.add_argument("--mostra-dropbox", action="store_true", help="Stampa il percorso Dropbox attivo su questo PC")
+    mode.add_argument("--salva-dropbox", default="", help="Memorizza il percorso Dropbox Business per questo PC")
     parser.add_argument("--dest", default="", help="Cartella destinazione (per --completo o override Dropbox)")
     parser.add_argument("--sync-src", default="", help="Percorso cartella Sync aziendale da fotografare")
     parser.add_argument("--with-wheels", action="store_true", help="Scarica anche tutti i .whl offline (app + dev)")
     args = parser.parse_args()
 
+    if args.mostra_dropbox:
+        dbx, _ = resolve_dropbox_root()
+        if dbx:
+            print(str(dbx))
+        return 0
+
+    if args.salva_dropbox:
+        p = Path(args.salva_dropbox.strip().strip('"'))
+        if not p.exists():
+            print(f"[ERRORE] Percorso non trovato: {p}")
+            return 1
+        cfg_file = save_dropbox_root(p)
+        print(f"[OK] Percorso Dropbox memorizzato per questo PC: {p} ({cfg_file})")
+        return 0
+
     if args.serale:
         return run_serale(custom_dropbox=args.dest)
-    dest = Path(args.dest) if args.dest else detect_dropbox_root()
+    if args.dest:
+        dest = Path(args.dest)
+    else:
+        dest, _ = resolve_dropbox_root()
     if not dest:
-        print("[ERRORE] Specifica --dest oppure verifica che Dropbox Business sia configurato.")
+        print("[ERRORE] Specifica --dest oppure memorizza il percorso Dropbox con 03_backup_emergenza.bat [5].")
         return 1
     return run_completo(dest, sync_src=args.sync_src, with_wheels=args.with_wheels)
 
