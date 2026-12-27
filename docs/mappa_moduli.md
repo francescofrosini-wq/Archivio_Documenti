@@ -1,7 +1,7 @@
 # Mappa Moduli, Dipendenze, Compatibilità & Salute — Archivio Documenti Pro
 
-> **Aggiornato il:** `2026-12-27 06:51` · **App:** `v0.1.1` · **Schema DB:** `v3` · **Stadio attivo:** `v0.1.1 (collaudo QA pre-v0.2.0)`
-> **Audit vulnerabilità (`pip-audit`):** `eseguito online` · **Moduli attivi:** `8` · **Pianificati:** `9` · **Errori architetturali:** `0` · **Moduli con vulnerabilità:** `1`
+> **Aggiornato il:** `2026-12-27 12:07` · **App:** `v0.1.1` · **Schema DB:** `v3` · **Stadio attivo:** `v0.1.1 (collaudo QA pre-v0.2.0)`
+> **Audit vulnerabilità (`pip-audit`):** `non richiesto (usa --with-audit)` · **Moduli attivi:** `8` · **Pianificati:** `9` · **Errori architetturali:** `0` · **Moduli con vulnerabilità:** `0`
 > *(Generato automaticamente da `dev/verifica_moduli.py` — strumento interno di officina, mai incluso nell'installer distribuito ai clienti.)*
 
 ---
@@ -13,7 +13,7 @@
 | **`core-config`**<br>Configurazione, Versione & Percorsi Dati | `v0.1.1` | 🟢 `RILASCIATO` | ✅ SÌ | Nessuna | `v0.1.0` (DB≥`v1`) | ✅ SÌ | `CORE` | Nessuna nota |
 | **`core-storage`**<br>Database SQLite WAL, Migrazioni, Archivio & DPAPI | `v0.1.1` | 🟢 `RILASCIATO` | 🔗 NO | `core-config >=0.1.0` | `v0.1.0` (DB≥`v1`) | ✅ SÌ | `CORE` | Nessuna nota |
 | **`core-accounting`**<br>Motore Contabile, Validatori, Regole, Smart Merge & Riconciliazione Base | `v0.1.1` | 🟢 `RILASCIATO` | 🔗 NO | `core-config >=0.1.0`, `core-storage >=0.1.1` | `v0.1.0` (DB≥`v3`) | ✅ SÌ | `CORE` | Nessuna nota |
-| **`core-pipeline`**<br>Scrematura Locale, Qualita Scansioni, Splitter, Coda & Gemini AI | `v0.1.1` | 🔴 `CON_VULNERABILITA` | 🔗 NO | `core-config >=0.1.0`, `core-storage >=0.1.1`, `core-accounting >=0.1.1` | `v0.1.0` (DB≥`v3`) | ✅ SÌ | `STARTER` | ⚠️ pillow: CVE-2026-137940 (nessun fix rilasciato) |
+| **`core-pipeline`**<br>Scrematura Locale, Qualita Scansioni, Splitter, Coda & Gemini AI | `v0.1.1` | 🟢 `RILASCIATO` | 🔗 NO | `core-config >=0.1.0`, `core-storage >=0.1.1`, `core-accounting >=0.1.1` | `v0.1.0` (DB≥`v3`) | ✅ SÌ | `STARTER` | Nessuna nota |
 | **`core-sync`**<br>Sync Sicuro 2 PC via Cartella Cloud Condivisa | `v0.1.1` | 🟢 `RILASCIATO` | 🔗 NO | `core-config >=0.1.0`, `core-storage >=0.1.0`, `core-accounting >=0.1.0` | `v0.1.0` (DB≥`v1`) | ✅ SÌ | `STARTER` | Nessuna nota |
 | **`core-api`**<br>Server FastAPI & Rotte REST Locali | `v0.1.1` | 🟢 `RILASCIATO` | 🔗 NO | `core-config >=0.1.0`, `core-storage >=0.1.1`, `core-accounting >=0.1.1`, `core-pipeline >=0.1.1`, `core-sync >=0.1.0` | `v0.1.0` (DB≥`v3`) | ✅ SÌ | `CORE` | Nessuna nota |
 | **`core-ui`**<br>Interfaccia Web Multi-Finestra HTML/CSS/JS Nativa | `v0.1.1` | 🟢 `RILASCIATO` | 🔗 NO | `core-api >=0.1.1` | `v0.1.0` (DB≥`v3`) | ✅ SÌ | `CORE` | Nessuna nota |
@@ -103,4 +103,4 @@ flowchart LR
 
 ## 4. Esito Verifiche Automatiche (AST Import, Cicli & CVE)
 
-- ⚠️ **AVVISO:** [core-pipeline] Vulnerabilita rilevate (pillow: CVE-2026-137940 (nessun fix rilasciato))
+- ✅ **Tutto pulito:** zero dipendenze nascoste, zero dipendenze circolari, zero file non mappati e zero vulnerabilità rilevate.

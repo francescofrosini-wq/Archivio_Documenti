@@ -271,6 +271,14 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
             stato_final = "OK"
             if "motivo_revisione" not in payload:
                 motivo_rev = ""
+    elif (
+        stato_req == "SQUADRATURA"
+        and tipo_doc != "DA_REVISIONARE"
+        and (squad is None or squad <= SQUARING_TOLERANCE_EUR)
+    ):
+        stato_final = "OK"
+        if "motivo_revisione" not in payload:
+            motivo_rev = ""
     else:
         stato_final = stato_req or "DA_REVISIONARE"
 

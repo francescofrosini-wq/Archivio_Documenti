@@ -205,7 +205,23 @@ class TestApiAndMultiWindow(unittest.TestCase):
             self.assertEqual(client.get("/api/reconcile").status_code, 200)
             self.assertEqual(client.get("/api/rules").status_code, 200)
             self.assertEqual(client.get("/api/templates").status_code, 200)
-            self.assertEqual(client.get(f"/api/documents/{doc_ids[0]}/pdf").status_code, 200)
+            pdf_resp = client.get(f"/api/documents/{doc_ids[0]}/pdf")
+            self.assertEqual(pdf_resp.status_code, 200)
+            self.assertIn("inline", (pdf_resp.headers.get("content-disposition") or "").lower())
+
+            # Auto-promozione SQUADRATURA -> OK su PUT quando dopo la correzione il delta rientra <= 0.05
+            sq_resp = client.put(
+                f"/api/documents/{doc_ids[0]}",
+                json={"imponibile": 250.0, "stato": "OK"},
+            )
+            self.assertEqual(sq_resp.json()["document"]["stato"], "SQUADRATURA")
+            ok_auto = client.put(
+                f"/api/documents/{doc_ids[0]}",
+                json={"imponibile": 200.0, "stato": "SQUADRATURA"},
+            )
+            self.assertEqual(ok_auto.status_code, 200)
+            self.assertEqual(ok_auto.json()["document"]["stato"], "OK")
+            self.assertEqual(ok_auto.json()["document"]["motivo_revisione"], "")
             excel_resp = client.get("/api/export/excel")
             self.assertEqual(excel_resp.status_code, 200)
             self.assertIn("spreadsheetml", excel_resp.headers["content-type"])

@@ -198,10 +198,11 @@ export async function renderDocumentDetailView(root, docId, ctx) {
 
 function rowTemplate(r, idx) {
   const impDich = r.importo_dichiarato != null ? Number(r.importo_dichiarato) : null;
+  const ivaVal = r.aliquota_iva != null ? Number(r.aliquota_iva) : null;
   const impCalc = Number(r.importo_calcolato || 0);
   const mismatch = impDich !== null && Math.abs(impDich - impCalc) > 0.05;
   return `
-    <tr class="${mismatch ? "row-mismatch" : ""}" data-imp-dich="${impDich ?? ""}">
+    <tr class="${mismatch ? "row-mismatch" : ""}" data-imp-dich="${impDich ?? ""}" data-iva="${ivaVal ?? ""}">
       <td>${idx}</td>
       <td><input class="row-inp r-cod" value="${esc(r.codice_articolo || "")}" /></td>
       <td><input class="row-inp r-bob" value="${esc(r.codice_bobina || "")}" /></td>
@@ -264,16 +265,24 @@ function recalcLive() {
 }
 
 function collectRows() {
-  return [...document.querySelectorAll("#righeTbody tr")].map((tr) => ({
-    codice_articolo: tr.querySelector(".r-cod")?.value || "",
-    codice_bobina: tr.querySelector(".r-bob")?.value || "",
-    descrizione: tr.querySelector(".r-desc")?.value || "",
-    unita_misura: tr.querySelector(".r-um")?.value || "",
-    quantita: parseFloat(tr.querySelector(".r-qty")?.value || 0),
-    moltiplicatore: parseFloat(tr.querySelector(".r-molt")?.value || 1),
-    prezzo_unitario: parseFloat(tr.querySelector(".r-pu")?.value || 0),
-    sconti: tr.querySelector(".r-sc")?.value || "0",
-  }));
+  return [...document.querySelectorAll("#righeTbody tr")].map((tr) => {
+    const rawImp = tr.dataset.impDich;
+    const rawIva = tr.dataset.iva;
+    const impDich = rawImp !== undefined && rawImp !== "" && !Number.isNaN(Number(rawImp)) ? Number(rawImp) : null;
+    const ivaVal = rawIva !== undefined && rawIva !== "" && !Number.isNaN(Number(rawIva)) ? Number(rawIva) : null;
+    return {
+      codice_articolo: tr.querySelector(".r-cod")?.value || "",
+      codice_bobina: tr.querySelector(".r-bob")?.value || "",
+      descrizione: tr.querySelector(".r-desc")?.value || "",
+      unita_misura: tr.querySelector(".r-um")?.value || "",
+      quantita: parseFloat(tr.querySelector(".r-qty")?.value || 0),
+      moltiplicatore: parseFloat(tr.querySelector(".r-molt")?.value || 1),
+      prezzo_unitario: parseFloat(tr.querySelector(".r-pu")?.value || 0),
+      sconti: tr.querySelector(".r-sc")?.value || "0",
+      importo_dichiarato: impDich,
+      aliquota_iva: ivaVal,
+    };
+  });
 }
 
 async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false } = {}) {
