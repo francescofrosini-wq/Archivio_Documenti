@@ -111,6 +111,39 @@ def _is_transient_error(err_s: str) -> bool:
     return any(tok in u for tok in ("503", "UNAVAILABLE", "504", "DEADLINE_EXCEEDED", "429", "RESOURCE_EXHAUSTED"))
 
 
+_UNSUITABLE_MODEL_TOKENS = (
+    "embedding",
+    "imagen",
+    "image",
+    "veo",
+    "tts",
+    "audio",
+    "live",
+    "aqa",
+    "omni",
+    "robotics",
+    "computer-use",
+    "deep-research",
+)
+
+
+def _is_suitable_doc_model(name: str) -> bool:
+    low = (name or "").strip().lower()
+    if not low.startswith("gemini-"):
+        return False
+    return not any(tok in low for tok in _UNSUITABLE_MODEL_TOKENS)
+
+
+def _model_sort_key(name: str) -> Tuple[int, int, Tuple[int, ...], str]:
+    """Ordina prima i modelli stabili (no preview/exp), poi versione numerica decrescente, poi standard prima di lite."""
+    low = (name or "").strip().lower()
+    is_stable = 1 if ("preview" not in low and "exp" not in low) else 0
+    is_not_lite = 1 if "lite" not in low else 0
+    m = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+    ver = (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
+    return (is_stable, ver[0], (ver[1], is_not_lite), low)
+
+
 def _parse_models_list(val: Any, fallback: List[str]) -> List[str]:
     if isinstance(val, list):
         items = [str(x or "").strip() for x in val if str(x or "").strip()]
@@ -122,6 +155,8 @@ def _parse_models_list(val: Any, fallback: List[str]) -> List[str]:
     out: List[str] = []
     for item in items:
         low = item.lower()
+        if not _is_suitable_doc_model(item):
+            continue
         if low not in seen:
             seen.add(low)
             out.append(item)
@@ -183,18 +218,15 @@ def discover_google_models() -> Dict[str, List[str]]:
     found: List[str] = []
     for m in client.models.list():
         name = str(getattr(m, "name", "") or "").replace("models/", "").strip()
-        if not name or not name.startswith("gemini-"):
-            continue
-        lower = name.lower()
-        if any(skip in lower for skip in ("embedding", "imagen", "veo", "tts", "audio", "live", "aqa")):
+        if not _is_suitable_doc_model(name):
             continue
         found.append(name)
-    unique_found = _parse_models_list(sorted(set(found), reverse=True), [])
+    unique_found = _parse_models_list(sorted(set(found), key=_model_sort_key, reverse=True), [])
     flash_found = [m for m in unique_found if "flash" in m.lower()]
     pro_found = [m for m in unique_found if "pro" in m.lower()] or list(flash_found)
     return {
         "all": unique_found,
-        "flash": flash_found or list(FLASH_MODEL_CANDIDATES),
+        "flash": flash_found[:6] if flash_found else list(FLASH_MODEL_CANDIDATES),
         "pro": pro_found[:4] if pro_found else list(PRO_MODEL_CANDIDATES),
     }
 
@@ -277,7 +309,7 @@ def extract_pdf_with_gemini(
                 continue
 
             for use_schema in (True, False):
-                max_attempts = 3 if use_schema else 1
+                max_attempts = 2 if use_schema else 1
                 for attempt in range(1, max_attempts + 1):
                     try:
                         cfg = types.GenerateContentConfig(
@@ -311,7 +343,7 @@ def extract_pdf_with_gemini(
                             min_wait = min(min_wait, delay)
                             break
                         if _is_transient_error(err_s) and attempt < max_attempts:
-                            time.sleep(min(6.0, 2.0 * attempt))
+                            time.sleep(min(2.5, 1.5 * attempt))
                             continue
                         break
                 if _is_model_excluded_in_session(model_name) or _get_model_cooldown_remaining(model_name) > 0:

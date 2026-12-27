@@ -199,7 +199,12 @@ def api_document_pdf(doc_id: int) -> FileResponse:
     pdf_path = resolve_archived_path(doc.get("pdf_path"))
     if not pdf_path:
         raise HTTPException(status_code=404, detail="PDF archiviato non disponibile.")
-    return FileResponse(path=str(pdf_path), media_type="application/pdf", filename=pdf_path.name)
+    return FileResponse(
+        path=str(pdf_path),
+        media_type="application/pdf",
+        filename=pdf_path.name,
+        content_disposition_type="inline",
+    )
 
 
 @router.put("/documents/{doc_id}", dependencies=[Depends(verify_local_mutation)])

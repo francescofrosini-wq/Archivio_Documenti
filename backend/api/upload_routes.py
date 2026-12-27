@@ -180,6 +180,8 @@ def _process_single_job(
     split_scanned: bool = True,
     intake_mode: str = "AUTO",
     discard_blank: bool = True,
+    job_index: int = 1,
+    total_jobs: int = 1,
 ) -> List[int]:
     """Elabora un singolo job in coda (split locale + qualità -> gate -> Gemini Flash -> Smart Merge sicuro)."""
     job_id = int(job["id"])
@@ -204,9 +206,20 @@ def _process_single_job(
     total_groups = len(groups)
     prev_continuation: Optional[Dict[str, Any]] = None
 
+    total_jobs_safe = max(1, int(total_jobs), int(job_index))
+    job_span = 90.0 / total_jobs_safe
+    job_base = 5.0 + (max(1, int(job_index)) - 1) * job_span
+
     for idx, grp in enumerate(groups, start=1):
-        pct = 20 + int((idx - 1) / max(1, total_groups) * 70)
-        set_activity(True, "AI_ESTRAZIONE", f"{filename}: gruppo {idx}/{total_groups} ({grp.note})", pct)
+        sub_frac = (idx - 0.5) / max(1, total_groups)
+        pct = min(98, max(5, int(job_base + sub_frac * job_span)))
+        part_txt = f" · blocco {idx}/{total_groups}" if total_groups > 1 else ""
+        set_activity(
+            True,
+            f"LETTURA {job_index}/{total_jobs_safe}",
+            f"Lettura documento {job_index} di {total_jobs_safe}: {filename}{part_txt}",
+            pct,
+        )
 
         if grp.is_duplicate:
             if grp.duplicate_doc_id:
@@ -369,14 +382,25 @@ def process_pending_queue_sync(
     processed = 0
     failed = 0
     all_doc_ids: List[int] = []
+    initial_pending = int(get_queue_counts().get("in_coda") or 0)
+    total_expected = max(1, initial_pending)
     while True:
         job = claim_next_pending_job(batch_id=batch_id)
         if not job:
             break
         jid = int(job["id"])
+        job_idx = processed + failed + 1
+        pending_after = int(get_queue_counts().get("in_coda") or 0)
+        total_expected = max(total_expected, job_idx + pending_after)
         fname = str(job.get("filename") or f"#{jid}")
         date_tag = f" [{job['doc_date_local']}]" if job.get("doc_date_local") else ""
-        set_activity(True, "CODA_AI", f"Elaborazione in ordine cronologico: {fname}{date_tag}...", 35)
+        start_pct = min(95, max(5, int(5 + ((job_idx - 1) / max(1, total_expected)) * 90)))
+        set_activity(
+            True,
+            f"CODA {job_idx}/{total_expected}",
+            f"Avvio documento {job_idx} di {total_expected}: {fname}{date_tag}...",
+            start_pct,
+        )
         try:
             doc_ids = _process_single_job(
                 job,
@@ -384,6 +408,8 @@ def process_pending_queue_sync(
                 split_scanned=split_scanned,
                 intake_mode=intake_mode,
                 discard_blank=discard_blank,
+                job_index=job_idx,
+                total_jobs=total_expected,
             )
             mark_job_completed(jid, doc_ids)
             all_doc_ids.extend(doc_ids)
