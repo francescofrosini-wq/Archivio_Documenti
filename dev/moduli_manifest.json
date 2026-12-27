@@ -1,0 +1,427 @@
+{
+  "schema": 1,
+  "modulo_in_sviluppo": "v0.1.1 (collaudo QA pre-v0.2.0)",
+  "target_sviluppo_prossimo": "0.2.0",
+  "moduli": [
+    {
+      "id": "core-config",
+      "nome": "Configurazione, Versione & Percorsi Dati",
+      "versione": "0.1.1",
+      "stato": "RILASCIATO",
+      "autonomo": true,
+      "fascia_commerciale": "CORE",
+      "compatibile_retroattiva_da": "0.1.0",
+      "min_schema_version": 1,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {},
+      "librerie": [],
+      "file": [
+        "backend/version.py",
+        "backend/config.py"
+      ],
+      "test": [
+        "tests/test_api_multiwindow.py"
+      ],
+      "note": "Unica fonte di verita per APP_NAME, APP_VERSION, SCHEMA_VERSION e percorsi isolati."
+    },
+    {
+      "id": "core-storage",
+      "nome": "Database SQLite WAL, Migrazioni, Archivio & DPAPI",
+      "versione": "0.1.1",
+      "stato": "RILASCIATO",
+      "autonomo": false,
+      "fascia_commerciale": "CORE",
+      "compatibile_retroattiva_da": "0.1.0",
+      "min_schema_version": 1,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-config": ">=0.1.0"
+      },
+      "librerie": [],
+      "file": [
+        "backend/storage/database.py",
+        "backend/storage/file_archive.py",
+        "backend/storage/secrets_dpapi.py",
+        "backend/storage/migrations/runner.py",
+        "backend/storage/migrations/m001_initial_schema.py",
+        "backend/storage/migrations/m002_job_queue.py",
+        "backend/storage/migrations/m003_v011_schema.py"
+      ],
+      "test": [
+        "tests/test_local_pipeline.py",
+        "tests/test_v011_level2_templates.py"
+      ],
+      "note": "Tubi vuoti m003 gia posati; pronto per estensione m004 (v0.2.0)."
+    },
+    {
+      "id": "core-accounting",
+      "nome": "Motore Contabile, Validatori, Regole, Smart Merge & Riconciliazione Base",
+      "versione": "0.1.1",
+      "stato": "RILASCIATO",
+      "autonomo": false,
+      "fascia_commerciale": "CORE",
+      "compatibile_retroattiva_da": "0.1.0",
+      "min_schema_version": 3,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-config": ">=0.1.0",
+        "core-storage": ">=0.1.1"
+      },
+      "librerie": [],
+      "file": [
+        "backend/domain/accounting.py",
+        "backend/domain/validators.py",
+        "backend/domain/rules_engine.py",
+        "backend/domain/smart_merge.py",
+        "backend/domain/reconciliation.py"
+      ],
+      "test": [
+        "tests/test_accounting_rules.py",
+        "tests/test_v011_level3_guards.py",
+        "tests/test_v011_level4_merge_review.py"
+      ],
+      "note": "Implementa in codice deterministico le Regole 1-4 inviolabili + SET_DIVISORE + unione orfani."
+    },
+    {
+      "id": "core-pipeline",
+      "nome": "Scrematura Locale, Qualita Scansioni, Splitter, Coda & Gemini AI",
+      "versione": "0.1.1",
+      "stato": "RILASCIATO",
+      "autonomo": false,
+      "fascia_commerciale": "STARTER",
+      "compatibile_retroattiva_da": "0.1.0",
+      "min_schema_version": 3,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-config": ">=0.1.0",
+        "core-storage": ">=0.1.1",
+        "core-accounting": ">=0.1.1"
+      },
+      "librerie": [
+        "pypdf",
+        "pillow",
+        "google-genai",
+        "pydantic"
+      ],
+      "file": [
+        "backend/pipeline/local_screening.py",
+        "backend/pipeline/scan_quality.py",
+        "backend/pipeline/pdf_splitter.py",
+        "backend/pipeline/job_queue.py",
+        "backend/pipeline/template_selector.py",
+        "backend/pipeline/prompts.py",
+        "backend/pipeline/gemini_client.py"
+      ],
+      "test": [
+        "tests/test_local_pipeline.py",
+        "tests/test_v011_level1_precheck.py",
+        "tests/test_v011_level2_templates.py"
+      ],
+      "note": "Implementa Regola 5, precontrollo Pillow, blocchi grandi e selezione template a 2 velocita."
+    },
+    {
+      "id": "core-sync",
+      "nome": "Sync Sicuro 2 PC via Cartella Cloud Condivisa",
+      "versione": "0.1.1",
+      "stato": "RILASCIATO",
+      "autonomo": false,
+      "fascia_commerciale": "STARTER",
+      "compatibile_retroattiva_da": "0.1.0",
+      "min_schema_version": 1,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-config": ">=0.1.0",
+        "core-storage": ">=0.1.0",
+        "core-accounting": ">=0.1.0"
+      },
+      "librerie": [],
+      "file": [
+        "backend/storage/sync_manager.py"
+      ],
+      "test": [
+        "tests/test_sync_manager.py"
+      ],
+      "note": "Esclude sempre segreti DPAPI; verifica SHA-256 e versione schema prima dell'import."
+    },
+    {
+      "id": "core-api",
+      "nome": "Server FastAPI & Rotte REST Locali",
+      "versione": "0.1.1",
+      "stato": "RILASCIATO",
+      "autonomo": false,
+      "fascia_commerciale": "CORE",
+      "compatibile_retroattiva_da": "0.1.0",
+      "min_schema_version": 3,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-config": ">=0.1.0",
+        "core-storage": ">=0.1.1",
+        "core-accounting": ">=0.1.1",
+        "core-pipeline": ">=0.1.1",
+        "core-sync": ">=0.1.0"
+      },
+      "librerie": [
+        "fastapi",
+        "uvicorn",
+        "python-multipart",
+        "pydantic"
+      ],
+      "file": [
+        "backend/server.py",
+        "backend/api/security.py",
+        "backend/api/documents_routes.py",
+        "backend/api/upload_routes.py",
+        "backend/api/rules_routes.py",
+        "backend/api/settings_routes.py"
+      ],
+      "test": [
+        "tests/test_api_multiwindow.py",
+        "tests/test_v011_level4_merge_review.py",
+        "tests/test_v011_level5_settings_copy.py"
+      ],
+      "note": "Espone REST API locali (127.0.0.1:8765) e rotte multi-finestra."
+    },
+    {
+      "id": "core-ui",
+      "nome": "Interfaccia Web Multi-Finestra HTML/CSS/JS Nativa",
+      "versione": "0.1.1",
+      "stato": "RILASCIATO",
+      "autonomo": false,
+      "fascia_commerciale": "CORE",
+      "compatibile_retroattiva_da": "0.1.0",
+      "min_schema_version": 3,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-api": ">=0.1.1"
+      },
+      "librerie": [],
+      "file": [
+        "frontend/index.html",
+        "frontend/css/theme.css",
+        "frontend/css/layout.css",
+        "frontend/js/api.js",
+        "frontend/js/app.js",
+        "frontend/js/router.js",
+        "frontend/js/ui_helpers.js",
+        "frontend/js/window_sync.js",
+        "frontend/js/views/documents_view.js",
+        "frontend/js/views/document_detail_view.js",
+        "frontend/js/views/document_detail_panels.js",
+        "frontend/js/views/inbox_view.js",
+        "frontend/js/views/reconcile_view.js",
+        "frontend/js/views/rules_templates_view.js",
+        "frontend/js/views/settings_view.js"
+      ],
+      "test": [
+        "tests/test_api_multiwindow.py",
+        "tests/test_v011_level5_settings_copy.py"
+      ],
+      "note": "Zero dipendenze Node.js; verificate in Chrome DevTools QA le correzioni v0.1.1."
+    },
+    {
+      "id": "dist-installer",
+      "nome": "Installer Windows Inno Setup (.exe) & Avvio Pulito",
+      "versione": "0.1.1",
+      "stato": "RILASCIATO",
+      "autonomo": true,
+      "fascia_commerciale": "CORE",
+      "compatibile_retroattiva_da": "0.1.0",
+      "min_schema_version": 1,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-config": ">=0.1.0",
+        "core-api": ">=0.1.0",
+        "core-ui": ">=0.1.0"
+      },
+      "librerie": [],
+      "file": [
+        "avvia.bat",
+        "installer/archivio_setup.iss",
+        "installer/build_installer.ps1",
+        "installer/setup_venv.bat"
+      ],
+      "test": [
+        "tests/test_windows_batch_safety.py"
+      ],
+      "note": "Lista bianca chiusa anti-fuga file dev/; passaggio offline/Nuitka previsto in Tappa 3."
+    },
+    {
+      "id": "ing-fatturapa",
+      "nome": "Lettore Locale FatturaPA XML / P7M (Costo AI = 0 EUR)",
+      "versione": "0.2.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": true,
+      "fascia_commerciale": "STARTER",
+      "compatibile_retroattiva_da": "0.2.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-storage": ">=0.2.0",
+        "core-accounting": ">=0.2.0"
+      },
+      "librerie": [],
+      "file": [],
+      "test": [],
+      "note": "Task V02-01: estrazione deterministica 0 EUR di XML/P7M, natura_iva, codici articolo multipli e DatiDDT."
+    },
+    {
+      "id": "ing-watch-folder",
+      "nome": "Cartella Osservata (Watch Folder) & Centralino Livello 0",
+      "versione": "0.2.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": false,
+      "fascia_commerciale": "STARTER",
+      "compatibile_retroattiva_da": "0.2.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-pipeline": ">=0.2.0",
+        "ing-fatturapa": ">=0.2.0"
+      },
+      "librerie": [],
+      "file": [],
+      "test": [],
+      "note": "Task V02-02: presa in carico auto scanner, Client METEL, Sacchi DOQ e MEF DocSync."
+    },
+    {
+      "id": "ing-email-pec",
+      "nome": "Connettore Email / PEC (IMAP con DPAPI)",
+      "versione": "0.2.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": false,
+      "fascia_commerciale": "STARTER",
+      "compatibile_retroattiva_da": "0.2.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-storage": ">=0.2.0",
+        "core-pipeline": ">=0.2.0",
+        "ing-fatturapa": ">=0.2.0"
+      },
+      "librerie": [],
+      "file": [],
+      "test": [],
+      "note": "Task V02-03: download allegati PDF/XML/P7M con credenziali DPAPI mai esportate su Sync."
+    },
+    {
+      "id": "mod-reconcile-prices",
+      "nome": "Riconciliazione Avanzata, Articoli, Storico Prezzi & Bobine",
+      "versione": "0.3.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": false,
+      "fascia_commerciale": "PRO",
+      "compatibile_retroattiva_da": "0.2.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-storage": ">=0.2.0",
+        "core-accounting": ">=0.2.0",
+        "ing-fatturapa": ">=0.2.0"
+      },
+      "librerie": [],
+      "file": [],
+      "test": [],
+      "note": "Roadmap v0.3.0: controllo riga-per-riga DDT<->Fatture, allerta rincari e registro bobine."
+    },
+    {
+      "id": "bridge-danea",
+      "nome": "Ponte Danea Easyfatt Desktop (MOD-05)",
+      "versione": "0.3.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": false,
+      "fascia_commerciale": "ADDON / PRO",
+      "compatibile_retroattiva_da": "0.3.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-accounting": ">=0.2.0",
+        "mod-reconcile-prices": ">=0.3.0"
+      },
+      "librerie": [
+        "openpyxl"
+      ],
+      "file": [],
+      "test": [],
+      "note": "Excel nuovi articoli/prezzi + Easyfatt-XML (<H>/<D> scarico cantiere) + Ponte HTTP Prodotti.xsd."
+    },
+    {
+      "id": "mod-metel",
+      "nome": "Parser Listini METEL (020/021/022), ETIM Gratis & Export Grossisti 0 EUR (MOD-07)",
+      "versione": "0.3.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": true,
+      "fascia_commerciale": "PRO",
+      "compatibile_retroattiva_da": "0.2.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-storage": ">=0.2.0",
+        "ing-watch-folder": ">=0.2.0"
+      },
+      "librerie": [],
+      "file": [],
+      "test": [],
+      "note": "Parser Python puro stdlib BYO-Subscription + ETIM Italia gratuito + Marchiol .DD0 / ANGAISA .ANG."
+    },
+    {
+      "id": "mod-cantieri",
+      "nome": "Gestione Cantieri, Materiali, Ore & Pre-Fattura (MOD-01)",
+      "versione": "0.4.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": false,
+      "fascia_commerciale": "PRO",
+      "compatibile_retroattiva_da": "0.3.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-storage": ">=0.2.0",
+        "mod-reconcile-prices": ">=0.3.0"
+      },
+      "librerie": [],
+      "file": [],
+      "test": [],
+      "note": "Richiede record_uuid stabile su righe (predisposizione m004 in v0.2.0)."
+    },
+    {
+      "id": "mod-banca-comm",
+      "nome": "Estratti Conto 1-a-Molti (Amazon/Cumulativi) & Distinta Commercialista (MOD-06)",
+      "versione": "0.4.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": true,
+      "fascia_commerciale": "ADDON",
+      "compatibile_retroattiva_da": "0.2.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-storage": ">=0.2.0",
+        "ing-fatturapa": ">=0.2.0"
+      },
+      "librerie": [
+        "openpyxl"
+      ],
+      "file": [],
+      "test": [],
+      "note": "Import locale CSV/Excel bancari senza password + algoritmo Cerca-Somma + export Excel/PDF."
+    },
+    {
+      "id": "mod-licensing-auth",
+      "nome": "Licenze Ed25519 Offline 7/14gg, Multi-Utente MASTER->Operatori & Audit (COM-05/25)",
+      "versione": "1.0.0-pianificato",
+      "stato": "PIANIFICATO",
+      "autonomo": false,
+      "fascia_commerciale": "CORE",
+      "compatibile_retroattiva_da": "0.2.0",
+      "min_schema_version": 4,
+      "compatibile_con_in_sviluppo": true,
+      "dipendenze": {
+        "core-config": ">=0.2.0",
+        "core-storage": ">=0.2.0",
+        "core-api": ">=0.2.0"
+      },
+      "librerie": [],
+      "file": [],
+      "test": [],
+      "note": "Prese vuote entitlements.py + auth_guard.py + audit_log posate in v0.2.0; attivazione in Tappa 3."
+    }
+  ]
+}
