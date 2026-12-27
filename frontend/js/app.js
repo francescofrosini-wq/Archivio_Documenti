@@ -23,6 +23,8 @@ import { renderSettingsView } from "./views/settings_view.js";
 import { onSyncEvent, openInNewWindow } from "./window_sync.js";
 
 let currentRoute = null;
+let lastQueueSignature = "";
+let wasActivityVisible = false;
 const ctx = {
   lastStatus: null,
   navigate,
@@ -130,11 +132,27 @@ export async function refreshStatus() {
       if (showAlert) syncText.textContent = `🔄 ${st.message || "Aggiornamento Sync disponibile"}`;
     }
 
+    const qSig = JSON.stringify([
+      qCounts.in_coda || 0,
+      qCounts.in_elaborazione || 0,
+      qCounts.completati || 0,
+      qCounts.duplicati || 0,
+      qCounts.scartati_locali || 0,
+      qCounts.errori || 0,
+      Boolean(d.worker_running),
+    ]);
+    const queueChanged = Boolean(lastQueueSignature && qSig !== lastQueueSignature);
+    lastQueueSignature = qSig;
+
     if (d.activity?.active) {
       updateActivityBanner(d.activity.phase, d.activity.message, d.activity.progress, true);
+      wasActivityVisible = true;
+    } else if (wasActivityVisible || !document.getElementById("activityBanner")?.classList.contains("hidden")) {
+      updateActivityBanner("PRONTO", "", 0, false);
+      wasActivityVisible = false;
     }
     if (currentRoute?.name === "documents") updateDocumentsKpi(d);
-    if (currentRoute?.name === "inbox" && (qActive > 0 || d.activity?.active)) {
+    if (currentRoute?.name === "inbox" && (qActive > 0 || d.activity?.active || queueChanged)) {
       await refreshInboxQueue(ctx);
     }
   } catch {

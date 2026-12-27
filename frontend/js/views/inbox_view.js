@@ -205,7 +205,12 @@ function renderPrecheckPanel(ctx) {
 
   const filesHtml = (precheckData.files || []).map((f) => {
     if (!f.ok) {
-      return `<div class="alert-note critical" style="margin:6px 0;"><span>⛔</span><span><strong>${esc(f.filename)}</strong>: ${esc(f.error)}</span></div>`;
+      const rawErr = String(f.error || "File non valido");
+      const prefix = `${f.filename}:`;
+      const cleanErr = rawErr.toLowerCase().startsWith(prefix.toLowerCase())
+        ? rawErr.slice(prefix.length).trim()
+        : rawErr;
+      return `<div class="alert-note critical" style="margin:6px 0;"><span>⛔</span><span><strong>${esc(f.filename)}</strong>: ${esc(cleanErr)}</span></div>`;
     }
     const fileSkipped = (skipMap[f.filename] || []).length;
     const fileUseful = Math.max(0, (f.useful_pages || 0) - fileSkipped);
@@ -321,6 +326,9 @@ async function executeConfirmedUpload(files, ctx) {
     precheckData = null;
     poorPageDecisions = {};
     lastBatchSummary = res;
+    if ((res.summary?.ready_for_ai ?? 0) === 0) {
+      updateActivityBanner("PRONTO", "", 0, false);
+    }
     renderPrecheckPanel(ctx);
     renderLastBatchBox();
     toast(res.message || "Lotto accodato");
