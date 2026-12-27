@@ -7,9 +7,82 @@ from backend.storage.database import list_templates
 
 DEFAULT_SCAN_TOP_TEMPLATES = 10
 
+_GENERIC_TEMPLATE_STOPWORDS = {
+    "FATTURA",
+    "FATTURAELETTRONICA",
+    "FATTURADIVENDITA",
+    "FATTURAIMMEDIATA",
+    "FATTURADIFFERITA",
+    "DDT",
+    "DOCUMENTODITRASPORTO",
+    "BOLLA",
+    "BOLLAVENDITA",
+    "BOLLADIVENDITA",
+    "BOLLADICONSEGNA",
+    "BOLLARESO",
+    "NOTACREDITO",
+    "NOTADICREDITO",
+    "CONTOVISIONE",
+    "OFFERTA",
+    "PREVENTIVO",
+    "LISTINO",
+    "ORDINE",
+    "RICEVUTA",
+    "DOCUMENTO",
+    "TRASPORTO",
+    "IMPONIBILE",
+    "TOTALE",
+    "IVA",
+    "EURO",
+    "EUR",
+    "ITALIA",
+    "ITALY",
+    "SRL",
+    "SRLS",
+    "SPA",
+    "SNC",
+    "SAS",
+    "VIA",
+    "PIAZZA",
+    "DATA",
+    "NUMERO",
+    "PAGINA",
+    "CODICE",
+    "ARTICOLO",
+    "PREZZO",
+    "SCONTO",
+    "SCONTI",
+    "QUANTITA",
+    "DESTINATARIO",
+    "FORNITORE",
+    "CLIENTE",
+    "BUSINESS",
+    "BUSINESSIT",
+    "DEFAULT",
+    "INVOICE",
+    "DELIVERY",
+    "DELIVERYNOTE",
+}
+
 
 def _norm_token(val: str) -> str:
     return re.sub(r"[^A-Z0-9]+", "", str(val or "").upper())
+
+
+def sanitize_recognition_keywords(raw_keywords: str, fornitore_label: str = "") -> str:
+    """Rimuove stopword generiche (es. 'Fattura', 'DDT', 'Italia') dalle parole di riconoscimento di un template."""
+    parts = [p.strip() for p in re.split(r"[,;\n|]+", str(raw_keywords or "")) if p.strip()]
+    cleaned: List[str] = []
+    seen = set()
+    for p in parts:
+        nt = _norm_token(p)
+        if len(nt) < 4 or nt in _GENERIC_TEMPLATE_STOPWORDS or nt in seen:
+            continue
+        seen.add(nt)
+        cleaned.append(p)
+    if not cleaned and fornitore_label.strip():
+        cleaned.append(fornitore_label.strip())
+    return ", ".join(cleaned)
 
 
 def _extract_recognition_tokens(tpl: Dict[str, Any]) -> List[str]:
@@ -23,9 +96,10 @@ def _extract_recognition_tokens(tpl: Dict[str, Any]) -> List[str]:
     seen = set()
     for p in parts:
         nt = _norm_token(p)
-        if len(nt) >= 3 and nt not in seen:
-            seen.add(nt)
-            tokens.append(nt)
+        if len(nt) < 3 or nt in _GENERIC_TEMPLATE_STOPWORDS or nt in seen:
+            continue
+        seen.add(nt)
+        tokens.append(nt)
     return tokens
 
 

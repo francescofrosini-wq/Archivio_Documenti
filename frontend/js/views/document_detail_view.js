@@ -239,9 +239,14 @@ function recalcLive() {
     const pu = parseFloat(tr.querySelector(".r-pu")?.value || 0);
     const scRaw = String(tr.querySelector(".r-sc")?.value || "0").trim();
     let factor = 1.0;
-    for (const tok of scRaw.split(/[\+\s;]+/)) {
-      const pct = parseFloat(tok.replace("%", "").replace(",", "."));
-      if (!Number.isNaN(pct) && pct >= 0 && pct <= 100) factor *= 1 - pct / 100;
+    if (scRaw && scRaw !== "0" && scRaw !== "-" && scRaw !== "--") {
+      for (let tok of scRaw.split(/[\+\s;/]+|(?<=\d)-/)) {
+        tok = tok.trim().replace("%", "").replace(",", ".");
+        if (tok.startsWith("-") && tok.length > 1) tok = tok.slice(1);
+        if (!tok || tok === "-") continue;
+        const pct = parseFloat(tok);
+        if (!Number.isNaN(pct) && pct >= 0 && pct <= 100) factor *= 1 - pct / 100;
+      }
     }
     const net = pu * factor;
     const imp = +(q * m * net).toFixed(2);

@@ -261,6 +261,25 @@ class TestV011Level1Precheck(unittest.TestCase):
         self.assertEqual(resp_skip.status_code, 200)
         self.assertEqual(mock_ai.call_count, 1)
 
+    def test_out_of_range_ocr_date_ignored_and_large_ocr_pdf_suggests_plico(self) -> None:
+        # Bug reale ddt_prova_0: rumore OCR "14/08/2096" deve essere scartato, non diventare 2096-08-14!
+        d_bad, src_bad = extract_local_date("Data doc 14/08/2096 fornitore test", None, "ddt_prova_0.pdf", ignore_metadata=True)
+        self.assertEqual(d_bad, "")
+        self.assertEqual(src_bad, "NONE")
+
+        # PDF multi-pagina con testo OCR + peso >= 1.5 MB e >= 10 pag. deve consigliare PLICO (non SINGOLO)
+        from backend.pipeline.scan_quality import analyze_pdf_quality
+
+        writer = PdfWriter()
+        for _ in range(12):
+            writer.add_blank_page(width=595, height=842)
+        buf = io.BytesIO()
+        writer.write(buf)
+        reader = PdfReader(io.BytesIO(buf.getvalue()))
+        fake_texts = ["D.D.T. fornitore testo OCR pagina di prova numero 1234567890" for _ in range(12)]
+        rep = analyze_pdf_quality(reader, size_mb=3.9, page_texts=fake_texts, discard_blank=True)
+        self.assertEqual(rep.recommended_mode, "PLICO")
+
 
 if __name__ == "__main__":
     unittest.main()

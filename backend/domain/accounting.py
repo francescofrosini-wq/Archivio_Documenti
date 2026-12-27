@@ -61,14 +61,16 @@ def parse_price_and_multiplier(prezzo_raw: Any, molt_raw: Any) -> Tuple[float, f
 
 
 def parse_sconti_cascata(sconti_str: Optional[str]) -> float:
-    """Calcola il fattore moltiplicativo di una sequenza di sconti in cascata (es. '20+10' -> 0.72)."""
+    """Calcola il fattore moltiplicativo di una sequenza di sconti in cascata (es. '20+10', '-30,00 -10,00', '30/10')."""
     raw = str(sconti_str or "").strip()
-    if not raw or raw in ("0", "-"):
+    if not raw or raw in ("0", "-", "--"):
         return 1.0
     factor = 1.0
-    for tok in re.split(r"[\+\s;]+", raw):
+    for tok in re.split(r"[\+\s;/]+|(?<=\d)-", raw):
         tok = tok.strip().replace("%", "").replace(",", ".")
-        if not tok:
+        if tok.startswith("-") and len(tok) > 1:
+            tok = tok[1:]
+        if not tok or tok == "-":
             continue
         try:
             pct = float(tok)
@@ -100,16 +102,30 @@ def _sanitize_discounts(
         return sconti, note_str
 
     sc_clean = sconti.replace("%", "").replace(",", ".").strip()
+    try:
+        sc_num: Optional[float] = float(sc_clean)
+    except ValueError:
+        sc_num = None
 
-    # 1) Divisori Prezzo/molt finiti per errore nella colonna sconti
-    if sc_clean in ("1000", "10000") or (sc_clean == "100" and (imp_dich is None or imp_dich > 0)):
+    # 1) Divisori Prezzo/molt finiti per errore nella colonna sconti (anche formattati es. '100,00' o '1000,00')
+    is_mult_denom = (
+        sc_num is not None
+        and molt < 1.0
+        and abs(sc_num - (1.0 / molt)) < 1e-4
+        and (imp_dich is None or imp_dich > 0)
+    )
+    if (
+        is_mult_denom
+        or (sc_num is not None and sc_num in (1000.0, 10000.0))
+        or (sc_num is not None and abs(sc_num - 100.0) < 1e-6 and (imp_dich is None or imp_dich > 0))
+    ):
         note_str = _append_note(
             note_str,
             f"Sconto fantasma '{sconti}' azzerato -> '0' (divisore Prezzo/molt, Regola 1).",
         )
         return "0", note_str
 
-    if sc_clean == "10" and imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
+    if sc_num is not None and abs(sc_num - 10.0) < 1e-6 and imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
         imp_no_sc = round(qty * molt * p_unit, 2)
         imp_with_sc = round(qty * molt * p_unit * parse_sconti_cascata(sconti), 2)
         if abs(imp_dich - imp_no_sc) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_sc) > SQUARING_TOLERANCE_EUR:
@@ -119,33 +135,33 @@ def _sanitize_discounts(
             )
             return "0", note_str
 
-    # 2) Aliquota IVA (es. 22, 10, 4) finita per errore nella colonna sconti
-    if iva_val is not None:
-        try:
-            sc_num = float(sc_clean)
-        except ValueError:
-            sc_num = None
-        if sc_num is not None and abs(sc_num - iva_val) < 1e-6:
-            no_discount_evidence = False
-            if imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
-                sc_factor = parse_sconti_cascata(sconti)
-                for m_cand in (molt,) + tuple(m for m in VALID_MULTIPLIERS if abs(m - molt) > 1e-9):
-                    imp_no_sc = round(qty * m_cand * p_unit, 2)
-                    imp_with_sc = round(qty * m_cand * p_unit * sc_factor, 2)
-                    if abs(imp_dich - imp_no_sc) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_sc) > SQUARING_TOLERANCE_EUR:
-                        no_discount_evidence = True
-                        break
-            elif p_unit > 0 and p_netto > 0 and abs(p_netto - p_unit) <= 1e-6:
-                no_discount_evidence = True
-            elif imp_dich is None and p_netto <= 0:
-                no_discount_evidence = True
+    # 2) Aliquota IVA (es. 22, 22,00, 10, 5, 4) finita per errore nella colonna sconti (anche se aliquota_iva e' null)
+    common_iva_rates = (4.0, 5.0, 10.0, 22.0)
+    matches_iva = sc_num is not None and (
+        (iva_val is not None and abs(sc_num - iva_val) < 1e-6)
+        or (iva_val is None and any(abs(sc_num - r) < 1e-6 for r in common_iva_rates))
+    )
+    if matches_iva:
+        no_discount_evidence = False
+        if imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
+            sc_factor = parse_sconti_cascata(sconti)
+            for m_cand in (molt,) + tuple(m for m in VALID_MULTIPLIERS if abs(m - molt) > 1e-9):
+                imp_no_sc = round(qty * m_cand * p_unit, 2)
+                imp_with_sc = round(qty * m_cand * p_unit * sc_factor, 2)
+                if abs(imp_dich - imp_no_sc) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_sc) > SQUARING_TOLERANCE_EUR:
+                    no_discount_evidence = True
+                    break
+        elif p_unit > 0 and p_netto > 0 and abs(p_netto - p_unit) <= 1e-4:
+            no_discount_evidence = True
+        elif iva_val is not None and imp_dich is None and p_netto <= 0:
+            no_discount_evidence = True
 
-            if no_discount_evidence:
-                note_str = _append_note(
-                    note_str,
-                    f"Sconto '{sconti}' azzerato -> '0' (coincide con aliquota IVA senza evidenza di sconto reale, Regola 1).",
-                )
-                return "0", note_str
+        if no_discount_evidence:
+            note_str = _append_note(
+                note_str,
+                f"Sconto '{sconti}' azzerato -> '0' (coincide con aliquota IVA senza evidenza di sconto reale, Regola 1).",
+            )
+            return "0", note_str
 
     return sconti, note_str
 
@@ -198,7 +214,42 @@ def recalc_lines_and_total(
             else:
                 seen_bobine.add(bobina)
 
-        unit_eff = p_netto if p_netto > 0 else (p_unit * parse_sconti_cascata(sconti))
+        sc_factor = parse_sconti_cascata(sconti)
+        unit_from_list = p_unit * sc_factor
+
+        # Evita doppia applicazione del moltiplicatore: se Gemini ha messo in prezzo_netto un valore
+        # gia' diviso per /10../10000 (es. p_unit=8847.36, molt=0.001, p_netto=8.84736), usa la scala
+        # di prezzo_unitario (8847.36) preservando molt=0.001 cosi' backend e UI live coincidono al centesimo!
+        p_netto_prescaled = False
+        if p_unit > 0 and p_netto > 0:
+            if molt < 1.0 and abs(p_netto - (unit_from_list * molt)) <= max(0.02, abs(unit_from_list * molt) * 0.02):
+                p_netto_prescaled = True
+            elif (
+                molt < 1.0
+                and imp_dich is not None
+                and qty > 0
+                and abs(imp_dich - round(qty * molt * unit_from_list, 2)) <= SQUARING_TOLERANCE_EUR
+                and abs(imp_dich - round(qty * molt * p_netto, 2)) > SQUARING_TOLERANCE_EUR
+            ):
+                p_netto_prescaled = True
+
+        # Se sconti reali sono presenti ma Gemini aveva copiato p_unit in p_netto senza applicarli (es. '-30,00 -10,00'),
+        # preferisci p_unit * sc_factor quando quadra meglio con importo_dichiarato.
+        use_list_calc = (
+            p_netto <= 0
+            or p_netto_prescaled
+            or (
+                p_unit > 0
+                and sc_factor < 0.999999
+                and abs(p_netto - p_unit) <= 1e-4
+                and (
+                    imp_dich is None
+                    or abs(imp_dich - round(qty * molt * unit_from_list, 2))
+                    < abs(imp_dich - round(qty * molt * p_netto, 2))
+                )
+            )
+        )
+        unit_eff = unit_from_list if use_list_calc else p_netto
 
         # Applicazione regola utente SET_DIVISORE se la riga non ha un moltiplicatore esplicito (< 1.0)
         if rule_mult is not None and abs(rule_mult - 1.0) > 1e-9 and abs(molt - 1.0) <= 1e-9:

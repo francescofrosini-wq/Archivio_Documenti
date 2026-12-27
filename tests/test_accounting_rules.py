@@ -278,6 +278,83 @@ class TestV01StorageAndDomain(unittest.TestCase):
         self.assertIsNotNone(merged_pdf)
         self.assertEqual(len(PdfReader(str(merged_pdf)).pages), 3)
 
+    def test_regressione_reale_moltiplicatore_prescalato_sconti_negativi_e_iva_null(self) -> None:
+        # 1) Bug reale #35 Pancani: prezzo_netto gia' diviso per /1000 -> NON sovrascrivere molt a 1.0!
+        righe_p, tot_p = recalc_lines_and_total(
+            [
+                {
+                    "descrizione": "Cavo FG16OR16",
+                    "quantita": 15.0,
+                    "moltiplicatore": 0.001,
+                    "prezzo_unitario": 8847.36,
+                    "prezzo_netto": 8.84736,
+                    "sconti": "0",
+                    "importo_dichiarato": 132.71,
+                }
+            ]
+        )
+        self.assertAlmostEqual(righe_p[0]["moltiplicatore"], 0.001, places=6)
+        self.assertAlmostEqual(tot_p, 132.71, places=2)
+
+        # 2) Bug reale #28 Ferramenta Pistoiese: sconti formato "-30,00 -10,00" e "30/10"
+        self.assertAlmostEqual(parse_sconti_cascata("-30,00 -10,00"), 0.63, places=6)
+        self.assertAlmostEqual(parse_sconti_cascata("30/10"), 0.63, places=6)
+        righe_f, tot_f = recalc_lines_and_total(
+            [
+                {
+                    "descrizione": "Materiale ferramenta",
+                    "quantita": 1.0,
+                    "moltiplicatore": 1.0,
+                    "prezzo_unitario": 75.25,
+                    "prezzo_netto": 75.25,
+                    "sconti": "-30,00 -10,00",
+                    "importo_dichiarato": 47.41,
+                }
+            ]
+        )
+        self.assertAlmostEqual(tot_f, 47.41, places=2)
+
+        # 3) Bug reale #57/#58 Comoli: sconti="22,00" (con aliquota_iva=None) e sconti="100,00" (da /100,00)
+        righe_c, tot_c = recalc_lines_and_total(
+            [
+                {
+                    "descrizione": "Articolo Comoli IVA in sconti",
+                    "quantita": 1.0,
+                    "moltiplicatore": 1.0,
+                    "prezzo_unitario": 105.21,
+                    "prezzo_netto": 105.21,
+                    "sconti": "22,00",
+                    "aliquota_iva": None,
+                    "importo_dichiarato": 105.21,
+                },
+                {
+                    "descrizione": "Articolo Comoli /100,00 in sconti",
+                    "quantita": 30.0,
+                    "moltiplicatore": 0.01,
+                    "prezzo_unitario": 70.6333,
+                    "sconti": "100,00",
+                    "importo_dichiarato": 21.19,
+                },
+            ]
+        )
+        self.assertEqual(righe_c[0]["sconti"], "0")
+        self.assertEqual(righe_c[1]["sconti"], "0")
+        self.assertAlmostEqual(righe_c[1]["importo_calcolato"], 21.19, places=2)
+        self.assertAlmostEqual(tot_c, 126.40, places=2)
+
+    def test_regressione_reale_regola4_ocr_ddt_vs_ambiguo(self) -> None:
+        # DDT reali Pancani con spazi OCR o "BOLLA VENDITA" / "PORTO FRANCO" restano DDT
+        t1, r1 = enforce_no_blind_ddt_classification("DDT", "PANCANI S.R.L. BOLLA VENDITA 26/08858 PORTO FRANCO")
+        self.assertEqual(t1, "DDT")
+        self.assertIsNone(r1)
+        t2, r2 = enforce_no_blind_ddt_classification("DDT", "D. D. T. n. 26/08858 del 05/10/2026")
+        self.assertEqual(t2, "DDT")
+        self.assertIsNone(r2)
+        # Documento realmente ambiguo senza trasporto DEVE restare DA_REVISIONARE
+        t3, r3 = enforce_no_blind_ddt_classification("DDT", "Riepilogo materiali forniti numero 445")
+        self.assertEqual(t3, "DA_REVISIONARE")
+        self.assertIsNotNone(r3)
+
 
 if __name__ == "__main__":
     unittest.main()

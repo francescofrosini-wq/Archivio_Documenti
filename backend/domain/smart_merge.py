@@ -213,6 +213,23 @@ def save_extracted_document(
         if is_self_emitted and tipo_norm not in ("BOLLA_RESO",):
             motivi.append("Documento emesso dalla propria azienda (possibile preventivo/offerta in uscita).")
 
+        # Rilevazione deterministica DDT CIECO: anche se Gemini ha lasciato ddt_cieco=False,
+        # un DDT con righe tutte a prezzo 0 e senza imponibile/totale dichiarato e' un DDT CIECO.
+        if (
+            not ddt_cieco
+            and tipo_norm == "DDT"
+            and len(righe_to_insert) > 0
+            and tot_calc == 0.0
+            and imponibile is None
+            and totale_dichiarato is None
+            and all(
+                float(r.get("prezzo_unitario") or 0.0) == 0.0
+                and (r.get("importo_dichiarato") is None or float(r.get("importo_dichiarato") or 0.0) == 0.0)
+                for r in righe_to_insert
+            )
+        ):
+            ddt_cieco = True
+
         if tipo_norm == "DA_REVISIONARE":
             stato = "DA_REVISIONARE"
             if not motivi:

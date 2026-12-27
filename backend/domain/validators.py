@@ -25,25 +25,36 @@ _TRANSPORT_TEXT_TOKENS = (
     "d.d.t",
     "ddt",
     "documento di trasporto",
+    "doc. di trasporto",
+    "doc. trasporto",
     "bolla di trasporto",
     "bolla di consegna",
     "bolla di accompagnamento",
     "bolla di vendita",
+    "bolla vendita",
     "causale del trasporto",
     "causale trasporto",
+    "data inizio trasporto",
+    "inizio trasporto",
     "aspetto esteriore dei beni",
+    "aspetto dei beni",
     "trasporto a mezzo",
+    "porto franco",
+    "porto assegnato",
     "vettore",
     "outbound delivery",
+    "delivery note",
 )
+
+_DDT_OCR_FLEX_RE = re.compile(r"\bd\s*\.\s*d\s*\.\s*t\b|\bdoc\.?\s*(?:di\s+)?trasp(?:orto|\.)\b|\bbolla\s+(?:di\s+)?vendita\b", flags=re.IGNORECASE)
 
 
 def has_transport_references(text: str) -> bool:
-    """Verifica se un testo contiene riferimenti chiari di trasporto / DDT."""
+    """Verifica se un testo contiene riferimenti chiari di trasporto / DDT (tollerando spazi OCR)."""
     low = (text or "").lower()
     if not low.strip():
         return False
-    return any(tok in low for tok in _TRANSPORT_TEXT_TOKENS)
+    return any(tok in low for tok in _TRANSPORT_TEXT_TOKENS) or (_DDT_OCR_FLEX_RE.search(low) is not None)
 
 
 def normalize_tipo_doc(val: Optional[str], fallback: str = "DA_REVISIONARE") -> str:

@@ -167,6 +167,36 @@ class TestV011Level3GuardsAndRules(unittest.TestCase):
         self.assertEqual(det_cv["tipo_documento"], "CONTO_VISIONE")
         self.assertEqual(stato_cv, "DA_REVISIONARE")
 
+    def test_ddt_cieco_rilevato_deterministicamente_senza_prezzi(self) -> None:
+        # Bug reale #62 Comoli / #64 Hilti: anche se Gemini lascia ddt_cieco=False,
+        # un DDT con righe tutte a prezzo 0 e imponibile/totale None deve andare in DDT CIECO.
+        doc_id, stato, _ = save_extracted_document(
+            fornitore="COMOLI FERRARI SPA",
+            destinatario_nome="AVR SRLS",
+            destinatario_piva="",
+            tipo_documento="DDT",
+            numero_ddt="26SE199820",
+            data_ddt="2026-08-14",
+            pdf_path="",
+            pdf_sha256="sha_cieco_62",
+            totale_dichiarato=None,
+            imponibile=None,
+            iva_importo=None,
+            totale_ivato=None,
+            data_scadenza=None,
+            riferimenti_ddt=None,
+            ddt_cieco=False,
+            modello_ai="mock-flash",
+            righe_in=[
+                {"codice_articolo": "CAVO1", "descrizione": "Cavo FG16", "quantita": 100.0, "prezzo_unitario": 0.0},
+                {"codice_articolo": "TUBO2", "descrizione": "Tubo RK", "quantita": 20.0, "prezzo_unitario": 0.0},
+            ],
+            extracted_text="D.D.T. 26SE199820 documento di trasporto",
+        )
+        self.assertEqual(stato, "DDT CIECO")
+        det = db.get_document_detail(doc_id)
+        self.assertEqual(int(det["ddt_cieco"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

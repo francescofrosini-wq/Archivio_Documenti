@@ -188,12 +188,26 @@ def inspect_page_quality(page: Any, page_number: int, extracted_text: Optional[s
     orientation_warning = f"Pag. {page_number}: {', '.join(orient_parts)}" if orient_parts else ""
 
     if has_text:
+        img_w = img_h = 0
+        try:
+            for img_file in list(getattr(page, "images", []) or []):
+                raw = getattr(img_file, "data", None)
+                if not raw:
+                    continue
+                with Image.open(io.BytesIO(raw)) as im:
+                    w, h = im.size
+                    if w * h > img_w * img_h:
+                        img_w, img_h = int(w), int(h)
+        except Exception:
+            pass
         return PageQualityInfo(
             page_number=page_number,
             has_text=True,
             text_len=text_len,
             is_blank=False,
             quality="BUONA",
+            width_px=img_w,
+            height_px=img_h,
             rotation_deg=rotation_deg,
             is_landscape=is_landscape,
             orientation_warning=orientation_warning,
@@ -359,7 +373,17 @@ def analyze_pdf_quality(
             )
 
     pdf_kind = classify_pdf_kind(total_pages, text_pages)
-    recommended_mode = "SINGOLO" if (pdf_kind == "PDF_NATIVO" or total_pages <= 1) else "PLICO"
+    # Rileva plichi scansionati con strato OCR integrato (es. Epson Scan "PDF con testo leggibile"):
+    # molte pagine con immagini raster a piena pagina oppure PDF pesante >= 10 pagine.
+    large_image_pages = sum(1 for p in pages_info if min(p.width_px, p.height_px) >= 600)
+    is_ocr_scanned_batch = (
+        total_pages >= 6 and large_image_pages >= max(1, total_pages // 2)
+    ) or (total_pages >= 10 and float(size_mb) >= 1.5)
+    recommended_mode = (
+        "PLICO"
+        if (is_ocr_scanned_batch or (pdf_kind != "PDF_NATIVO" and total_pages > 1))
+        else "SINGOLO"
+    )
 
     useful_indices = [
         p.page_number for p in pages_info if not (discard_blank and p.is_blank)

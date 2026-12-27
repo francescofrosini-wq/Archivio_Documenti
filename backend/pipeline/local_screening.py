@@ -145,7 +145,8 @@ class ScreeningResult:
 def _try_build_iso_date(year: int, month: int, day: int) -> Optional[str]:
     if year < 100:
         year += 2000
-    if not (2000 <= year <= 2099):
+    max_year = datetime.now().year + 1
+    if not (2000 <= year <= max_year):
         return None
     try:
         dt = datetime(year, month, day)

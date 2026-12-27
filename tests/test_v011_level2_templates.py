@@ -277,6 +277,36 @@ class TestV011Level2TemplatesAndSchema(unittest.TestCase):
         self.assertEqual(doc_upd["area_fiscale"], "EXTRA_UE")
         self.assertAlmostEqual(doc_upd["controvalore_eur"], 92.0, places=2)
 
+    def test_template_stopwords_prevent_cross_vendor_false_match(self) -> None:
+        from backend.pipeline.template_selector import match_vendor_templates_from_text, sanitize_recognition_keywords
+
+        cleaned = sanitize_recognition_keywords("Amazon EU, Fattura, Italia, SRL, DDT, IVA", "Amazon EU")
+        self.assertIn("Amazon EU", cleaned)
+        self.assertNotIn("Fattura", cleaned)
+        self.assertNotIn("Italia", cleaned)
+
+        tpl_amazon = {
+            "id": 99,
+            "fornitore_key": "AMAZONEU",
+            "fornitore_label": "Amazon EU S.a r.l.",
+            "tipo_documento": "FATTURA",
+            "parole_riconoscimento": "Amazon EU, Fattura, DDT, Italia",
+            "attivo": 1,
+            "approvato": 1,
+        }
+        # Su un DDT Comoli che contiene la parola "fattura" nel pie' di pagina NON deve fare match!
+        hits_comoli = match_vendor_templates_from_text(
+            "COMOLI FERRARI SPA DDT 26PR005232 seguiranno fattura Italia",
+            templates=[tpl_amazon],
+        )
+        self.assertEqual(hits_comoli, [])
+        # Su una vera fattura Amazon invece fa match!
+        hits_amazon = match_vendor_templates_from_text(
+            "Amazon EU S.a r.l. Fattura n. PL63LRUPAEUI",
+            templates=[tpl_amazon],
+        )
+        self.assertEqual(len(hits_amazon), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

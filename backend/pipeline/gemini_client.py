@@ -404,11 +404,15 @@ def propose_template_from_pdf(pdf_bytes: bytes, fornitore_hint: str = "", tipo_h
     prompt = (
         "Analizza la struttura visiva di questo documento (italiano o europeo) e proponi una bozza di TEMPLATE DI ESTRAZIONE.\n"
         f"Suggerimento fornitore: '{fornitore_hint}', tipo: '{tipo_hint}'.\n"
+        "IMPORTANTE: in 'parole_riconoscimento' inserisci SOLO parole univoche del fornitore (ragione sociale, marchio, P.IVA o dominio web) — "
+        "NON inserire MAI parole generiche come Fattura, DDT, Bolla, Italia, SRL, SPA, IVA, Totale, Ordine.\n"
         "Rispondi SOLO in JSON valido: "
         "{\"fornitore_label\": \"...\", \"fornitore_key\": \"SIGLA\", \"tipo_documento\": \"DDT\", "
-        "\"variante\": \"DEFAULT\", \"area_fiscale\": \"IT\", \"parole_riconoscimento\": \"NOME, PIVA\", "
+        "\"variante\": \"DEFAULT\", \"area_fiscale\": \"IT\", \"parole_riconoscimento\": \"NOME_FORNITORE, PIVA\", "
         "\"schema_colonne\": [{\"colonna\": \"...\", \"campo\": \"...\", \"nota\": \"...\"}], \"istruzioni_ai\": \"...\"}"
     )
+    from backend.pipeline.template_selector import sanitize_recognition_keywords
+
     client = genai.Client(api_key=api_key, http_options={"timeout": 45000})
     last_err: Optional[Exception] = None
     for model_name in ordered_models or FLASH_MODEL_CANDIDATES:
@@ -419,7 +423,13 @@ def propose_template_from_pdf(pdf_bytes: bytes, fornitore_hint: str = "", tipo_h
                 contents=[types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"), prompt],
                 config=cfg,
             )
-            return parse_json_obj_safe(getattr(resp, "text", "") or "{}"), model_name
+            parsed = parse_json_obj_safe(getattr(resp, "text", "") or "{}")
+            if isinstance(parsed, dict) and "parole_riconoscimento" in parsed:
+                parsed["parole_riconoscimento"] = sanitize_recognition_keywords(
+                    str(parsed.get("parole_riconoscimento") or ""),
+                    fornitore_label=str(parsed.get("fornitore_label") or fornitore_hint or ""),
+                )
+            return parsed, model_name
         except Exception as exc:
             last_err = exc
     raise RuntimeError(f"Proposta template AI fallita: {last_err}")
