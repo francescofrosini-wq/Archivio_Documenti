@@ -332,6 +332,7 @@ def run_completo(dest_base: Path, sync_src: str, with_wheels: bool) -> int:
     if git_exe:
         curr_dir = vault / "03_CODICE_SORGENTE_BUNDLE" / "CORRENTE"
         hist_dir = vault / "03_CODICE_SORGENTE_BUNDLE" / "STORICO_RELEASE" / f"{app_ver}_{stamp}"
+        hist_dir.mkdir(parents=True, exist_ok=True)
         ok_cnt = 0
         for repo in repos:
             if create_verified_bundle(git_exe, repo, curr_dir / f"{repo.name}_latest.bundle"):
@@ -357,8 +358,11 @@ def run_completo(dest_base: Path, sync_src: str, with_wheels: bool) -> int:
         shutil.copytree(Path(sync_src), snap_dir / "Dati_Sync_Aziendali", dirs_exist_ok=True)
         copied_any_data = True
     if COLLAUDO_REALI_DIR.exists():
-        shutil.copytree(COLLAUDO_REALI_DIR, snap_dir / "Collaudo_Reali", dirs_exist_ok=True)
-        copied_any_data = True
+        try:
+            shutil.copytree(COLLAUDO_REALI_DIR, snap_dir / "Collaudo_Reali", dirs_exist_ok=True)
+            copied_any_data = True
+        except (OSError, shutil.Error) as exc:
+            print(f"[AVVISO] Copia Collaudo_Reali saltata: {exc}")
     if copied_any_data:
         print(f"[5/5] Dati operativi Sync + Collaudo reali salvati in {snap_dir}")
     else:
