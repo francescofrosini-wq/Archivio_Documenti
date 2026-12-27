@@ -1,0 +1,64 @@
+{
+  "progetto": "Archivio Documenti Pro",
+  "data_inizio": "2026-12-26",
+  "obiettivo_finale": "Rilascio commerciale v1.0.0 Italia e primi incassi entro l'anno 2027",
+  "fonte": "COM-07 (docs/idee_e_promemoria.md) + Sez. 7 (docs/analisi_mercato_commercializzazione.md)",
+  "tappe": [
+    {
+      "codice": "F0-v0.1.0",
+      "titolo": "Fondamenta, Core Modulare, Multi-Finestra & Sync 2 PC",
+      "versioni": ["v0.0.0", "v0.1.0"],
+      "data_obiettivo": "2026-12-26",
+      "note": "Architettura modulare, Regole 1-5, UI multi-finestra, Sync 2 PC e installer base."
+    },
+    {
+      "codice": "T1a-v0.1.1",
+      "titolo": "Scansioni Reali, 35-50+ Template, Guardie & Unione Orfani",
+      "versioni": ["v0.1.1"],
+      "data_obiettivo": "2027-01-05",
+      "note": "Precontrollo scansioni, fogli bianchi, template multi-tipo, bottoni Copia e QA reale."
+    },
+    {
+      "codice": "T1b-v0.1.2",
+      "titolo": "Rifinitura Collaudo Edge Dark, Lucchetto/Undo, Comoli METEL & PDF.js",
+      "versioni": ["v0.1.2"],
+      "data_obiettivo": "2027-01-15",
+      "note": "Tappa intermedia aggiunta dopo collaudo umano reale (Variante 4+3, Lucchetto/Undo, Localizzazione, Comoli)."
+    },
+    {
+      "codice": "T1c-v0.2.0",
+      "titolo": "Tappa 1: Ingressi Automatici (FatturaPA XML/P7M, Watch Folder, Email/PEC)",
+      "versioni": ["v0.2.0"],
+      "data_obiettivo": "2027-01-31",
+      "note": "Fine Mese 1: lettura locale XML/P7M a costo 0 EUR, cartella osservata e PEC IMAP."
+    },
+    {
+      "codice": "T2-v0.3.0",
+      "titolo": "Tappa 2: Riconciliazione Avanzata, Prezzi, Bobine & Ponte Danea (MOD-05)",
+      "versioni": ["v0.3.0"],
+      "data_obiettivo": "2027-03-31",
+      "note": "Fine Mese 3: incrocio DDT<->Fatture, popolamento DDT ciechi, storico prezzi, bobine, Ponte Danea e 5-10 beta tester."
+    },
+    {
+      "codice": "T3-PREBETA",
+      "titolo": "Tappa 3: Blindatura Pre-Beta (Nuitka, Keygen 7gg, EULA Beta, Sentry EU)",
+      "versioni": ["Pre-Beta"],
+      "data_obiettivo": "2027-04-30",
+      "note": "Fine Mese 4: compilazione binaria, licenze Beta 7gg, installer offline firmato, grafica congelata."
+    },
+    {
+      "codice": "T4-BETA",
+      "titolo": "Tappa 4: Beta Chiusa (5-10 Aziende) + Cantieri (v0.4) & Export (v0.5)",
+      "versioni": ["v0.4.0", "v0.5.0"],
+      "data_obiettivo": "2027-06-30",
+      "note": "Mesi 4-6: 4-8 settimane di Beta reale su aziende pilota, modulo Cantieri/Offerte ed Esportazioni/Scalabilita DB."
+    },
+    {
+      "codice": "LANCIO-v1.0.0",
+      "titolo": "Lancio Commerciale Italia v1.0.0 & Primi Incassi",
+      "versioni": ["v1.0.0"],
+      "data_obiettivo": "2027-09-30",
+      "note": "Mesi 7-9: installer firmato, sito/video demo, listino 290/590 EUR + Avvio Rapido, primi incassi ricorrenti."
+    }
+  ]
+}
