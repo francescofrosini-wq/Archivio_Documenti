@@ -386,11 +386,16 @@ def render_markdown(report: Dict[str, Any]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verifica architetturale moduli, dipendenze, compatibilita e CVE.")
     parser.add_argument("--with-audit", action="store_true", help="Incrocia pip-audit sui singoli moduli (richiede rete)")
+    parser.add_argument("--json-out", default="", help="Esporta anche il report strutturato in JSON (es. per BackOffice)")
     parser.add_argument("--quiet", action="store_true", help="Output compatto")
     args = parser.parse_args()
 
     report = analyze_modules(run_audit=args.with_audit)
     OUTPUT_MD.write_text(render_markdown(report), encoding="utf-8")
+    if args.json_out:
+        out_path = Path(args.json_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     active_cnt = sum(1 for r in report["results"] if r["is_active"])
     planned_cnt = len(report["results"]) - active_cnt

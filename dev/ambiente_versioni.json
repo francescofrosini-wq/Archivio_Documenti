@@ -1,10 +1,11 @@
 {
-  "schema": 1,
+  "schema": 2,
   "updated_by": "CASA",
-  "updated_at": "2026-12-26T23:44:01",
+  "updated_at": "2026-12-27T07:36:19",
   "python_version": "3.14.11",
   "python_min_supported": "3.12",
   "requirements_lock_sha256": "67fa8654f2d017162a6847f00b8b2f0c9f726760105fc0a031d947a9e002b1ed",
+  "dev_lock_sha256": "782f67c4679b196a955b04f29b5aa8b3a823f182340f082e3f272e84ca8c8a64",
   "software": {
     "python": {
       "label": "Python",
@@ -15,6 +16,21 @@
       "label": "Git",
       "version": "2.56.1",
       "winget_id": "Git.Git"
+    },
+    "nodejs": {
+      "label": "Node.js LTS",
+      "version": "26.15.1",
+      "winget_id": "OpenJS.NodeJS.LTS"
+    },
+    "inno_setup": {
+      "label": "Inno Setup 6",
+      "version": "",
+      "winget_id": "JRSoftware.InnoSetup"
+    },
+    "vscode": {
+      "label": "VS Code",
+      "version": "1.151.1",
+      "winget_id": "Microsoft.VisualStudioCode"
     },
     "dropbox": {
       "label": "Dropbox",

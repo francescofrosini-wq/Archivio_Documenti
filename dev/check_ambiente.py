@@ -46,6 +46,7 @@ except ImportError:  # pragma: no cover - non-Windows fallback
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = PROJECT_ROOT / "dev" / "ambiente_versioni.json"
 LOCK_PATH = PROJECT_ROOT / "requirements.lock.txt"
+DEV_LOCK_PATH = PROJECT_ROOT / "dev" / "requirements-dev.lock.txt"
 RUNTIME_ROOT_PACKAGES = [
     "fastapi",
     "uvicorn",
@@ -55,6 +56,11 @@ RUNTIME_ROOT_PACKAGES = [
     "pillow",
     "openpyxl",
     "pydantic",
+]
+DEV_ROOT_PACKAGES = [
+    "ruff",
+    "pip-licenses",
+    "pip-audit",
 ]
 
 # Software di sistema monitorati su entrambi i PC (facilmente ampliabile)
@@ -70,6 +76,24 @@ TRACKED_SYSTEM_SOFTWARE: List[Dict[str, Any]] = [
         "label": "Git",
         "winget_id": "Git.Git",
         "registry_match": ["git"],
+    },
+    {
+        "key": "nodejs",
+        "label": "Node.js LTS",
+        "winget_id": "OpenJS.NodeJS.LTS",
+        "registry_match": ["node.js"],
+    },
+    {
+        "key": "inno_setup",
+        "label": "Inno Setup 6",
+        "winget_id": "JRSoftware.InnoSetup",
+        "registry_match": ["inno setup"],
+    },
+    {
+        "key": "vscode",
+        "label": "VS Code",
+        "winget_id": "Microsoft.VisualStudioCode",
+        "registry_match": ["microsoft visual studio code"],
     },
     {
         "key": "dropbox",
@@ -135,6 +159,37 @@ def detect_git_version() -> str:
         out = subprocess.check_output([git_exe, "--version"], text=True, stderr=subprocess.DEVNULL, timeout=5)
         m = re.search(r"(\d+\.\d+\.\d+)", out)
         return m.group(1) if m else out.strip()
+    except Exception:
+        return ""
+
+
+def detect_node_version() -> str:
+    node_exe = shutil.which("node") or (
+        r"C:\Program Files\nodejs\node.exe" if Path(r"C:\Program Files\nodejs\node.exe").exists() else ""
+    )
+    if not node_exe:
+        return ""
+    try:
+        out = subprocess.check_output([node_exe, "--version"], text=True, stderr=subprocess.DEVNULL, timeout=5)
+        m = re.search(r"(\d+\.\d+\.\d+)", out)
+        return m.group(1) if m else out.strip().lstrip("v")
+    except Exception:
+        return ""
+
+
+def detect_vscode_version() -> str:
+    code_exe = shutil.which("code")
+    if not code_exe:
+        cand = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd"
+        if cand.exists():
+            code_exe = str(cand)
+    if not code_exe:
+        return ""
+    try:
+        out = subprocess.check_output([code_exe, "--version"], text=True, stderr=subprocess.DEVNULL, timeout=6)
+        first = out.splitlines()[0].strip() if out.splitlines() else ""
+        m = re.search(r"(\d+\.\d+\.\d+)", first)
+        return m.group(1) if m else first
     except Exception:
         return ""
 
@@ -210,10 +265,9 @@ def detect_dev_tool_version(package_name: str) -> str:
         return ""
 
 
-def regenerate_runtime_lockfile() -> int:
-    """Rigenera requirements.lock.txt contenente SOLO le librerie runtime applicative esatte."""
+def _collect_pinned_tree(root_packages: List[str]) -> List[str]:
     seen = set()
-    stack = list(RUNTIME_ROOT_PACKAGES)
+    stack = list(root_packages)
     while stack:
         pkg = stack.pop().lower().replace("_", "-")
         if pkg in seen:
@@ -235,13 +289,29 @@ def regenerate_runtime_lockfile() -> int:
         name = str(dist.metadata["Name"])
         if name.lower().replace("_", "-") in seen:
             pinned.append(f"{name}=={dist.version}")
+    return pinned
 
+
+def regenerate_runtime_lockfile() -> int:
+    """Rigenera requirements.lock.txt contenente SOLO le librerie runtime applicative esatte."""
+    pinned = _collect_pinned_tree(RUNTIME_ROOT_PACKAGES)
     header = [
         f"# Versioni esatte delle sole librerie applicative (generato su Python {platform.python_version()}).",
         "# Usato da dev/prepara_postazione.bat e dev/inizia_sessione.bat per ambiente identico al 100%.",
         "# Rigenerato automaticamente a test verdi da dev/chiudi_sessione.bat.",
     ]
     LOCK_PATH.write_text("\n".join(header + pinned) + "\n", encoding="utf-8")
+    return len(pinned)
+
+
+def regenerate_dev_lockfile() -> int:
+    """Rigenera dev/requirements-dev.lock.txt con versioni esatte degli strumenti dev (ripetibilita 100%)."""
+    pinned = _collect_pinned_tree(DEV_ROOT_PACKAGES)
+    header = [
+        f"# Versioni esatte degli strumenti di sviluppo/audit (generato su Python {platform.python_version()}).",
+        "# Mai incluso nell'installer distribuito ai clienti; usato per ripetibilita 100% della postazione.",
+    ]
+    DEV_LOCK_PATH.write_text("\n".join(header + pinned) + "\n", encoding="utf-8")
     return len(pinned)
 
 
@@ -260,6 +330,12 @@ def collect_local_environment() -> Dict[str, Any]:
         elif key == "git":
             ver = detect_git_version()
             winget_id = item["winget_id"]
+        elif key == "nodejs":
+            ver = detect_node_version() or _match_registry_version(reg_entries, item["registry_match"])
+            winget_id = item["winget_id"]
+        elif key == "vscode":
+            ver = detect_vscode_version() or _match_registry_version(reg_entries, item["registry_match"])
+            winget_id = item["winget_id"]
         else:
             ver = _match_registry_version(reg_entries, item["registry_match"])
             winget_id = item["winget_id"]
@@ -270,12 +346,13 @@ def collect_local_environment() -> Dict[str, Any]:
         }
 
     return {
-        "schema": 1,
+        "schema": 2,
         "updated_by": os.environ.get("COMPUTERNAME") or socket.gethostname() or "PC",
         "updated_at": datetime.now().isoformat(timespec="seconds"),
         "python_version": py_ver,
         "python_min_supported": "3.12",
         "requirements_lock_sha256": compute_file_sha256(LOCK_PATH),
+        "dev_lock_sha256": compute_file_sha256(DEV_LOCK_PATH),
         "software": software,
         "dev_tools": {
             "ruff": detect_dev_tool_version("ruff"),
@@ -288,7 +365,11 @@ def collect_local_environment() -> Dict[str, Any]:
 def cmd_snapshot(update_lock: bool) -> int:
     if update_lock:
         count = regenerate_runtime_lockfile()
-        print(f"[OK] requirements.lock.txt aggiornato ({count} librerie applicative, Python {platform.python_version()}).")
+        dev_count = regenerate_dev_lockfile()
+        print(
+            f"[OK] Lockfile aggiornati: requirements.lock.txt ({count} app) + "
+            f"dev/requirements-dev.lock.txt ({dev_count} dev, Python {platform.python_version()})."
+        )
     env_data = collect_local_environment()
     MANIFEST_PATH.write_text(json.dumps(env_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(
