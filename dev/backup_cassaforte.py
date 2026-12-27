@@ -96,8 +96,10 @@ def ensure_vault_skeleton(vault_root: Path) -> None:
     """Crea le 7 cartelle standard e i promemoria di sicurezza (senza mai sovrascrivere file utente)."""
     subdirs = [
         "00_KIT_EMERGENZA_PC",
-        "01_SOFTWARE_TERZE_PARTI_OFFLINE",
-        "02_LIBRERIE_PYTHON_WHEELHOUSE",
+        "01_SOFTWARE_TERZE_PARTI_OFFLINE/POOL",
+        "01_SOFTWARE_TERZE_PARTI_OFFLINE/MANIFEST_RELEASE",
+        "02_LIBRERIE_PYTHON_WHEELHOUSE/POOL_WHL",
+        "02_LIBRERIE_PYTHON_WHEELHOUSE/MANIFEST_RELEASE",
         "03_CODICE_SORGENTE_BUNDLE/CORRENTE",
         "03_CODICE_SORGENTE_BUNDLE/STORICO_RELEASE",
         "04_RELEASE_COMPILATE",
@@ -202,35 +204,150 @@ def copy_releases(vault_root: Path) -> int:
     return copied
 
 
-def download_wheelhouse(vault_root: Path, version_tag: str) -> bool:
-    """Scarica tutti i .whl esatti (app + dev) per ricostruzione 100% offline."""
+INSTALLER_EXTS = {".exe", ".msi", ".msix", ".msixbundle", ".zip"}
+
+
+def _slot_has_installer(slot_dir: Path) -> List[Path]:
+    if not slot_dir.exists():
+        return []
+    return sorted(
+        p for p in slot_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in INSTALLER_EXTS
+    )
+
+
+def _load_tracked_software_targets() -> List[dict]:
+    """Legge le versioni esatte da dev/ambiente_versioni.json + prerequisito VC++ x64."""
+    env_file = PROJECT_ROOT / "dev" / "ambiente_versioni.json"
+    targets: List[dict] = []
+    seen_ids: set[str] = set()
+    if env_file.exists():
+        try:
+            data = json.loads(env_file.read_text(encoding="utf-8"))
+            for key, item in (data.get("software") or {}).items():
+                wid = str(item.get("winget_id") or "").strip()
+                if not wid or wid in seen_ids:
+                    continue
+                seen_ids.add(wid)
+                targets.append({
+                    "key": key,
+                    "label": str(item.get("label") or key),
+                    "winget_id": wid,
+                    "version": str(item.get("version") or "").strip(),
+                })
+        except Exception:
+            pass
+    if "Microsoft.VCRedist.2015+.x64" not in seen_ids:
+        targets.append({
+            "key": "vcredist_x64",
+            "label": "Microsoft VC++ Redistributable x64",
+            "winget_id": "Microsoft.VCRedist.2015+.x64",
+            "version": "2015-2022",
+        })
+    return targets
+
+
+def sync_software_pool(vault_root: Path, version_tag: str, stamp: str, allow_download: bool) -> dict:
+    """POOL deduplicato installer: salva ogni <programma>__<versione> 1 sola volta + ricetta per release."""
+    sw_root = vault_root / "01_SOFTWARE_TERZE_PARTI_OFFLINE"
+    pool_root = sw_root / "POOL"
+    man_root = sw_root / "MANIFEST_RELEASE"
+    pool_root.mkdir(parents=True, exist_ok=True)
+    man_root.mkdir(parents=True, exist_ok=True)
+
+    winget_exe = shutil.which("winget") if allow_download else None
+    targets = _load_tracked_software_targets()
+    recipe_items: List[dict] = []
+    reused = downloaded = missing = 0
+
+    for item in targets:
+        wid = item["winget_id"]
+        ver = item["version"] or "latest"
+        safe_ver = re.sub(r"[^0-9A-Za-z._-]", "_", ver)
+        slot_name = f"{wid}__{safe_ver}"
+        slot_dir = pool_root / slot_name
+        existing = _slot_has_installer(slot_dir)
+
+        if existing:
+            reused += 1
+            status = "IN_POOL_RIUSATO"
+        elif allow_download and winget_exe:
+            slot_dir.mkdir(parents=True, exist_ok=True)
+            print(f"   [SCARICO NUOVO] {item['label']} ({ver}) -> POOL\\{slot_name}")
+            cmd = [
+                winget_exe, "download", "--id", wid, "--exact",
+                "--download-directory", str(slot_dir),
+                "--accept-package-agreements", "--accept-source-agreements",
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            existing = _slot_has_installer(slot_dir)
+            if proc.returncode == 0 and existing:
+                write_sha256sums(slot_dir)
+                downloaded += 1
+                status = "SCARICATO_ORA"
+            else:
+                missing += 1
+                status = "DA_SCARICARE_MANUALE"
+                print(f"   [AVVISO] {item['label']}: winget download non riuscito (salva manualmente in POOL\\{slot_name}).")
+        else:
+            missing += 1
+            status = "NON_SCARICATO"
+
+        recipe_items.append({
+            "label": item["label"],
+            "winget_id": wid,
+            "version": ver,
+            "pool_slot": f"POOL/{slot_name}",
+            "files": [{"name": f.name, "sha256": sha256_file(f)} for f in existing],
+            "status": status,
+        })
+
+    recipe = {
+        "app_version": version_tag,
+        "timestamp": stamp,
+        "reused_from_pool": reused,
+        "downloaded_new": downloaded,
+        "missing": missing,
+        "software": recipe_items,
+    }
+    recipe_path = man_root / f"{version_tag}_{stamp}.json"
+    recipe_path.write_text(json.dumps(recipe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return recipe
+
+
+def download_wheelhouse(vault_root: Path, version_tag: str, stamp: str) -> bool:
+    """POOL_WHL deduplicato condiviso tra tutte le release + copia lockfile esatti per versione."""
     venv_py = PROJECT_ROOT / ".venv" / "Scripts" / "python.exe"
     py_exe = str(venv_py) if venv_py.exists() else sys.executable
-    wh_root = vault_root / "02_LIBRERIE_PYTHON_WHEELHOUSE" / version_tag
-    wh_root.mkdir(parents=True, exist_ok=True)
+    wh_base = vault_root / "02_LIBRERIE_PYTHON_WHEELHOUSE"
+    pool_whl = wh_base / "POOL_WHL"
+    rel_man = wh_base / "MANIFEST_RELEASE" / f"{version_tag}_{stamp}"
+    pool_whl.mkdir(parents=True, exist_ok=True)
+    rel_man.mkdir(parents=True, exist_ok=True)
 
     lock_files = [
         ("app", PROJECT_ROOT / "requirements.lock.txt"),
         ("dev", PROJECT_ROOT / "dev" / "requirements-dev.lock.txt"),
     ]
+    before_files = {p.name for p in pool_whl.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt"}
     all_ok = True
     for label, req_file in lock_files:
         if not req_file.exists():
             continue
-        target_dir = wh_root / f"{label}_wheels"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        print(f"[INFO] Download pacchetti offline .whl ({label}) da {req_file.name} ...")
+        shutil.copy2(req_file, rel_man / req_file.name)
+        print(f"[INFO] Aggiornamento POOL_WHL deduplicato ({label}) da {req_file.name} ...")
         proc = subprocess.run(
-            [py_exe, "-m", "pip", "download", "-r", str(req_file), "-d", str(target_dir), "--quiet"],
+            [py_exe, "-m", "pip", "download", "-r", str(req_file), "-d", str(pool_whl), "--quiet"],
             capture_output=True,
             text=True,
         )
         if proc.returncode != 0:
             print(f"[AVVISO] Download wheelhouse {label} incompleto: {(proc.stderr or '').strip()[:200]}")
             all_ok = False
-        else:
-            cnt = write_sha256sums(target_dir)
-            print(f"[OK] Wheelhouse {label}: {cnt} pacchetti .whl verificati in {target_dir}")
+    after_files = {p.name for p in pool_whl.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt"}
+    added = len(after_files - before_files)
+    cnt = write_sha256sums(pool_whl)
+    print(f"[OK] POOL_WHL unico: {cnt} pacchetti totali ({added} nuovi, {len(before_files)} gia' presenti senza duplicati).")
     return all_ok
 
 
@@ -318,7 +435,7 @@ def run_serale(custom_dropbox: str = "") -> int:
     return 0
 
 
-def run_completo(dest_base: Path, sync_src: str, with_wheels: bool) -> int:
+def run_completo(dest_base: Path, sync_src: str, with_wheels: bool, with_installers: bool = False) -> int:
     git_exe = find_git_exe()
     app_ver = f"v{read_app_version()}"
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
@@ -326,7 +443,7 @@ def run_completo(dest_base: Path, sync_src: str, with_wheels: bool) -> int:
 
     ensure_vault_skeleton(vault)
     sync_kit_folder(vault)
-    print(f"[1/5] Kit emergenza sincronizzato in {vault / '00_KIT_EMERGENZA_PC'}")
+    print(f"[1/6] Kit emergenza sincronizzato in {vault / '00_KIT_EMERGENZA_PC'}")
 
     repos = list_sviluppo_repos()
     if git_exe:
@@ -340,17 +457,23 @@ def run_completo(dest_base: Path, sync_src: str, with_wheels: bool) -> int:
                 ok_cnt += 1
         write_sha256sums(curr_dir)
         write_sha256sums(hist_dir)
-        print(f"[2/5] Bundle Git verificati: {ok_cnt}/{len(repos)} progetti salvati (CORRENTE + STORICO {app_ver}_{stamp}).")
+        print(f"[2/6] Bundle Git verificati: {ok_cnt}/{len(repos)} progetti salvati (CORRENTE + STORICO {app_ver}_{stamp}).")
     else:
-        print("[2/5] [AVVISO] Git non trovato: bundle codice saltati.")
+        print("[2/6] [AVVISO] Git non trovato: bundle codice saltati.")
 
     rel_cnt = copy_releases(vault)
-    print(f"[3/5] Release compilate (.exe): {rel_cnt} file copiati con SHA256SUMS.txt.")
+    print(f"[3/6] Release compilate (.exe): {rel_cnt} file copiati con SHA256SUMS.txt.")
+
+    sw_rec = sync_software_pool(vault, app_ver, stamp, allow_download=with_installers)
+    print(
+        f"[4/6] POOL Software terze parti (senza duplicati): {sw_rec['reused_from_pool']} gia' in pool, "
+        f"{sw_rec['downloaded_new']} nuovi scaricati, {sw_rec['missing']} mancanti (ricetta {app_ver}_{stamp}.json)."
+    )
 
     if with_wheels:
-        download_wheelhouse(vault, app_ver)
+        download_wheelhouse(vault, app_ver, stamp)
     else:
-        print("[4/5] Wheelhouse .whl saltata (usa --with-wheels per congelare anche i pacchetti offline).")
+        print("[5/6] POOL_WHL .whl saltata (usa --with-wheels per congelare i pacchetti Python offline).")
 
     snap_dir = vault / "05_DATI_SYNC_SNAPSHOT" / f"Snapshot_{stamp}"
     copied_any_data = False
@@ -364,9 +487,9 @@ def run_completo(dest_base: Path, sync_src: str, with_wheels: bool) -> int:
         except (OSError, shutil.Error) as exc:
             print(f"[AVVISO] Copia Collaudo_Reali saltata: {exc}")
     if copied_any_data:
-        print(f"[5/5] Dati operativi Sync + Collaudo reali salvati in {snap_dir}")
+        print(f"[6/6] Dati operativi Sync + Collaudo reali salvati in {snap_dir}")
     else:
-        print("[5/5] Nessun dato Sync/Collaudo reale aggiuntivo da copiare.")
+        print("[6/6] Nessun dato Sync/Collaudo reale aggiuntivo da copiare.")
 
     print(f"\n[OK] CASSAFORTE COMPLETA AGGIORNATA: {vault}")
     return 0
@@ -381,7 +504,8 @@ def main() -> int:
     mode.add_argument("--salva-dropbox", default="", help="Memorizza il percorso Dropbox Business per questo PC")
     parser.add_argument("--dest", default="", help="Cartella destinazione (per --completo o override Dropbox)")
     parser.add_argument("--sync-src", default="", help="Percorso cartella Sync aziendale da fotografare")
-    parser.add_argument("--with-wheels", action="store_true", help="Scarica anche tutti i .whl offline (app + dev)")
+    parser.add_argument("--with-wheels", action="store_true", help="Aggiorna il POOL_WHL offline (app + dev)")
+    parser.add_argument("--with-installers", action="store_true", help="Scarica nel POOL solo gli installer mancanti/aggiornati via winget")
     args = parser.parse_args()
 
     if args.mostra_dropbox:
@@ -408,7 +532,7 @@ def main() -> int:
     if not dest:
         print("[ERRORE] Specifica --dest oppure memorizza il percorso Dropbox con 03_backup_emergenza.bat [5].")
         return 1
-    return run_completo(dest, sync_src=args.sync_src, with_wheels=args.with_wheels)
+    return run_completo(dest, sync_src=args.sync_src, with_wheels=args.with_wheels, with_installers=args.with_installers)
 
 
 if __name__ == "__main__":
