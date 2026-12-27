@@ -46,7 +46,8 @@ Ogni regola seguente deve essere applicata **in codice deterministico** e copert
 ## 4. Governance, Comunicazione e Sicurezza di Sviluppo
 - **Profilo Non-Programmatore:** rispondi sempre in italiano chiaro, dettagliato e strutturato, spiegando il *perché* di ogni scelta tecnica con esempi pratici e senza dare nulla per scontato.
 - **Flusso Standard Punto-per-Punto (per ogni nuova versione o ciclo di migliorie):**
-  1. *Scaletta concordata:* si definisce insieme l'elenco ordinato dei punti da analizzare.
+  0. *Tagliando Note (Revisione obbligatoria tra versioni e almeno 1 volta al mese):* prima di aprire ogni nuova versione (`v0.2.0`, `v0.3.0`, ...), si revisionano tutte le voci di `docs/idee_e_promemoria.md` aggiornando **`Stato`** (`IN_SOSPESO` | `PREDISPOSTA` | `DA_AGGIORNARE` | `IN_SVILUPPO` | `COMPLETATA` | `RIMANDATA` | `SCARTATA`), **`Predisposizione`**, **`Target`** e **`Impatto / Rischio`** (`🟢 BASSO` | `🟡 MEDIO` | `🔴 ALTO / INCOMPATIBILE`). Qualsiasi voce marcata **`🔴 ALTO / INCOMPATIBILE`** (o `DA_AGGIORNARE`) va analizzata preventivamente per decidere se predisporre subito i "tubi vuoti", isolarla o scartarla prima di toccare codice.
+  1. *Scaletta concordata:* si definisce insieme l'elenco ordinato dei punti da analizzare (includendo eventuali predisposizioni emerse dal Tagliando Note).
   2. *Analisi un punto alla volta (sola-diagnosi):* per ciascun punto si presenta *Stato attuale → Proposte di miglioramento → Domande mirate* fino a raggiungere la **quadratura definitiva** prima di passare al punto successivo.
   3. *Specifica & Coda:* a quadrature concluse, le decisioni vengono consolidate in `docs/specifica_vX.Y.Z.md` e trasformate in task in `CODA_LAVORI.md`.
   4. *Branch, Backup & Sviluppo solo dopo `AUTORIZZO`:* prima di scrivere codice si crea il branch dedicato e i backup/checkpoint di sicurezza, poi si sviluppa e si valida con test automatici.
