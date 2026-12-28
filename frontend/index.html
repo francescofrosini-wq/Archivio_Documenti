@@ -20,16 +20,18 @@
     <aside id="appSidebar" class="sidebar">
       <div class="sidebar-brand">
         <div class="brand-row">
+          <span class="sidebar-compact-hint" title="Passa il mouse per espandere il menu" aria-hidden="true">»</span>
           <strong class="brand-title sidebar-label">Archivio Pro</strong>
-          <div class="inline-row" style="gap:4px;">
-            <span id="devPortBadge" class="badge warn hidden" style="font-size:9px;padding:1px 5px;">DEV</span>
+          <div class="inline-row brand-actions" style="gap:4px;">
+            <span id="devPortBadge" class="badge warn hidden sidebar-label" style="font-size:9px;padding:1px 5px;">DEV</span>
             <span id="appVersionBadge" class="version-pill sidebar-label">v0.1.2</span>
             <button type="button" id="btnPinSidebar" class="pin-btn" title="Ancora o sgancia il menu laterale">📌</button>
           </div>
         </div>
         <div id="sidebarClock" class="sidebar-clock sidebar-label">--/--/---- · --:--</div>
         <div class="status-row sidebar-label">
-          <span id="connStatusPill" class="conn-pill">API: ...</span>
+          <span id="connStatusPill" class="conn-pill" title="Stato connessione Gemini AI">AI: ...</span>
+          <span id="dbStatusPill" class="conn-pill" title="Stato archivio locale">DB: ...</span>
           <span id="syncStatusDot" class="sync-dot" title="Stato Sync 2 PC">Sync</span>
         </div>
       </div>
@@ -94,7 +96,6 @@
       </nav>
 
       <div class="sidebar-footer">
-        <button type="button" id="btnQuickExcel" class="sm sidebar-label" title="Esporta archivio Excel">📥 Excel</button>
         <button type="button" id="btnQuickHelp" class="sm" title="Guida rapida &amp; Scorciatoie">❓</button>
         <button type="button" id="btnThemeToggle" class="sm" title="Cambia tema Scuro / Chiaro">🌙</button>
         <button type="button" id="btnShutdown" class="sm err sidebar-label" title="Arresta server locale">⏻</button>
@@ -110,7 +111,7 @@
       <div id="activityBanner" class="activity-banner hidden">
         <div class="activity-top">
           <div><strong id="bannerPhase">PRONTO</strong> — <span id="bannerMessage">In attesa</span></div>
-          <button type="button" id="btnCopyBanner" class="sm">📋 Copia</button>
+          <button type="button" id="btnCopyBanner" class="sm icon-btn" title="Copia messaggio di stato" aria-label="Copia messaggio di stato">📋</button>
         </div>
         <div class="progress-track"><div id="bannerBar" class="progress-bar"></div></div>
       </div>
@@ -127,7 +128,7 @@
       </div>
       <div class="modal-body"><pre id="reportModalText" class="report-pre"></pre></div>
       <div class="modal-footer">
-        <button type="button" id="btnCopyReport" class="sm">📋 Copia report</button>
+        <button type="button" id="btnCopyReport" class="sm icon-btn" title="Copia report negli appunti" aria-label="Copia report negli appunti">📋</button>
         <button type="button" class="primary sm" data-close-modal="reportModal">Chiudi</button>
       </div>
     </div>

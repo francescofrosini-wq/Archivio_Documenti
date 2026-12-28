@@ -8,16 +8,16 @@ let lastReconcileReport = null;
 
 export async function renderReconcileView(root, ctx) {
   root.innerHTML = `
-    <div class="page-header">
+    <div class="page-header page-header-single">
       <h1>⚖️ Riconciliazione DDT ↔ Fatture</h1>
-      <div class="inline-row">
-        <input id="recAnno" type="number" placeholder="Anno (tutti)" style="width:115px;" />
-        <select id="recMese" style="width:120px;">
+      <div class="inline-row nowrap-row">
+        <input id="recAnno" class="filter-year" type="number" placeholder="Anno" title="Filtra per anno (vuoto = tutti)" />
+        <select id="recMese" class="filter-month" title="Filtra per mese">
           <option value="">Tutti i mesi</option>
           ${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${String(i + 1).padStart(2, "0")}</option>`).join("")}
         </select>
-        <button type="button" id="btnRecRun" class="primary sm">🔄 Calcola</button>
-        <button type="button" id="btnCopyReconcile" class="sm">📋 Copia report</button>
+        <button type="button" id="btnRecRun" class="primary sm" title="Calcola riconciliazione">↻ Calcola</button>
+        <button type="button" id="btnCopyReconcile" class="sm icon-btn" title="Copia report riconciliazione" aria-label="Copia report riconciliazione">📋</button>
       </div>
     </div>
 

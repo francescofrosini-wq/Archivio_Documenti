@@ -29,7 +29,7 @@ export async function renderDocumentsView(root, ctx) {
       <div class="inline-row">
         <a href="/ingresso" class="btn-inline primary" data-nav="/ingresso">📥 Carica PDF</a>
         <a href="/cestino" class="btn-inline sm" data-nav="/cestino">🗑️ Cestino</a>
-        <button type="button" id="btnDocsRefresh" class="sm">🔄 Aggiorna</button>
+        <button type="button" id="btnDocsRefresh" class="sm icon-btn" title="Aggiorna elenco documenti" aria-label="Aggiorna elenco documenti">↻</button>
       </div>
     </div>
 
@@ -60,7 +60,7 @@ export async function renderDocumentsView(root, ctx) {
           ${["OK", "SQUADRATURA", "DA_REVISIONARE", "DDT CIECO", "SOSPESO", "SCARTATO"]
             .map((s) => `<option value="${s}" ${f.stato === s ? "selected" : ""}>${s}</option>`).join("")}
         </select>
-        <button type="button" id="btnClearFilters" class="sm">✕ Pulisci</button>
+        <button type="button" id="btnClearFilters" class="sm icon-btn" title="Pulisci tutti i filtri" aria-label="Pulisci tutti i filtri">✕</button>
       </div>
       <div class="hint" style="margin-bottom:8px;">I filtri sono indipendenti per ciascuna finestra aperta. Usa <strong>↗</strong> su una riga per aprire quel documento in una finestra separata.</div>
 
@@ -83,6 +83,12 @@ export async function renderDocumentsView(root, ctx) {
           </thead>
           <tbody id="docsTbody"></tbody>
         </table>
+      </div>
+      <div class="list-footer-bar">
+        <span id="docsFooterCount" class="hint">0 documenti visualizzati</span>
+        <div class="inline-row">
+          <button type="button" id="btnDocsExportExcel" class="sm" title="Esporta l'archivio documenti in formato Excel">📥 Esporta Excel</button>
+        </div>
       </div>
     </div>
   `;
@@ -147,6 +153,9 @@ function bindDocumentFilters(ctx) {
     loadDocumentsTable(ctx);
   });
   document.getElementById("btnDocsRefresh")?.addEventListener("click", () => loadDocumentsTable(ctx));
+  document.getElementById("btnDocsExportExcel")?.addEventListener("click", () => {
+    window.location.href = "/api/export/excel";
+  });
   document.querySelectorAll("thead th.sortable").forEach((th) => {
     th.addEventListener("click", () => {
       const f = getFilters();
@@ -214,6 +223,11 @@ function renderDocsRows(ctx) {
     </tr>
   `;
   }).join("") || `<tr><td colspan="11" class="hint" style="text-align:center;padding:22px;">Nessun documento trovato con i filtri attuali.</td></tr>`;
+
+  const countEl = document.getElementById("docsFooterCount");
+  if (countEl) {
+    countEl.textContent = `${rows.length} document${rows.length === 1 ? "o" : "i"} visualizzat${rows.length === 1 ? "o" : "i"}`;
+  }
 
   tb.querySelectorAll("tr[data-doc-id]").forEach((tr) => {
     tr.addEventListener("click", () => ctx.navigate(`/documenti/${tr.dataset.docId}`));

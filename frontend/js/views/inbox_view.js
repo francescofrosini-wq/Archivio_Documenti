@@ -24,9 +24,9 @@ export async function renderInboxView(root, ctx) {
     <div class="page-header">
       <h1>📥 Ingresso Documenti &amp; Coda Gemini Flash</h1>
       <div class="inline-row">
-        <button type="button" id="btnCopyQueueSummary" class="sm">📋 Copia esito lotto / coda</button>
-        <button type="button" id="btnRetryFailed" class="warn sm">↻ Riprova errori</button>
-        <button type="button" id="btnRefreshQueue" class="sm">🔄 Aggiorna coda</button>
+        <button type="button" id="btnCopyQueueSummary" class="sm icon-btn" title="Copia esito lotto e coda" aria-label="Copia esito lotto e coda">📋</button>
+        <button type="button" id="btnRetryFailed" class="warn sm icon-btn" title="Riprova file con errore" aria-label="Riprova file con errore">↻</button>
+        <button type="button" id="btnRefreshQueue" class="sm icon-btn" title="Aggiorna coda" aria-label="Aggiorna coda">🔄</button>
       </div>
     </div>
 
@@ -53,14 +53,15 @@ export async function renderInboxView(root, ctx) {
       </div>
     </div>
 
-    <div id="inboxDropzone" class="dropzone-card">
-      <div style="font-size:30px;">📄</div>
-      <div style="font-size:15px;font-weight:700;color:var(--primary);margin:4px 0;">
-        Clicca per scegliere uno o più PDF (oppure trascinali qui)
+    <div id="inboxDropzone" class="dropzone-card" role="button" tabindex="0" aria-label="Carica PDF">
+      <div class="dropzone-compact-main">
+        <span class="dropzone-compact-ico">📄</span>
+        <div>
+          <span class="dropzone-compact-title">Carica uno o più PDF</span>
+          <span class="hint"> · Clicca o trascina i file ovunque nella finestra (precontrollo locale gratuito prima di Gemini Flash)</span>
+        </div>
       </div>
-      <div class="hint">
-        Precontrollo locale gratuito prima di Gemini Flash: integrità → qualità scansioni &amp; fogli bianchi → SHA-256 → pertinenza → ordinamento cronologico.
-      </div>
+      <span class="btn-inline sm primary dropzone-compact-cta">Scegli PDF</span>
       <input id="batchUploadInput" type="file" accept="application/pdf" multiple class="hidden" />
     </div>
 
@@ -95,7 +96,14 @@ export async function renderInboxView(root, ctx) {
   `;
 
   const input = document.getElementById("batchUploadInput");
-  document.getElementById("inboxDropzone")?.addEventListener("click", () => input?.click());
+  const dropzone = document.getElementById("inboxDropzone");
+  dropzone?.addEventListener("click", () => input?.click());
+  dropzone?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      input?.click();
+    }
+  });
   input?.addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
     if (files.length) await handleBatchUpload(files, ctx);

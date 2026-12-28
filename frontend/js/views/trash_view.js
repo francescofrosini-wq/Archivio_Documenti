@@ -13,7 +13,7 @@ export async function renderTrashView(root, ctx) {
         <h1>🗑️ Cestino Recuperabile</h1>
       </div>
       <div class="inline-row">
-        <button type="button" id="btnTrashRefresh" class="sm">🔄 Aggiorna</button>
+        <button type="button" id="btnTrashRefresh" class="sm icon-btn" title="Aggiorna cestino" aria-label="Aggiorna cestino">↻</button>
         <button type="button" id="btnEmptyTrash" class="sm err">💥 Svuota Cestino</button>
       </div>
     </div>

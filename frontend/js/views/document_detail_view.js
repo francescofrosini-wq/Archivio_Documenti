@@ -34,6 +34,7 @@ let beforeUnloadBound = null;
 let isLocked = false;
 let isEditingUnlocked = false;
 let isDirty = false;
+let showBobinaCol = false;
 let baselineFormState = null;
 
 function isReadOnlyMode() {
@@ -97,6 +98,7 @@ function switchTab(tabName) {
 }
 
 export function cleanupDocumentDetailView() {
+  document.querySelector(".workspace")?.classList.remove("workspace-fill");
   if (keyHandlerBound) {
     window.removeEventListener("keydown", keyHandlerBound);
     keyHandlerBound = null;
@@ -160,15 +162,18 @@ export async function renderDocumentDetailView(root, docId, ctx) {
     (r) => r.importo_dichiarato != null && Math.abs(Number(r.importo_dichiarato) - Number(r.importo_calcolato || 0)) > 0.05
   ).length;
   const lockedLabel = d.locked_at ? `Chiuso il ${formatLocalDate(d.locked_at)}` : "";
+  showBobinaCol = (d.righe || []).some((r) => String(r.codice_bobina || "").trim().length > 0);
 
   document.title = `#${d.id} ${applyTextCase(d.fornitore || "")} — Archivio Documenti Pro`;
 
   const hasCriticalBanner = d.stato === "DA_REVISIONARE" || d.stato === "SQUADRATURA";
   const defaultTab = "righe";
+  document.querySelector(".workspace")?.classList.add("workspace-fill");
 
   root.innerHTML = `
+  <div class="detail-shell">
     <div class="detail-topbar">
-      <div class="detail-topbar-group">
+      <div class="detail-topbar-group detail-topbar-main">
         <a href="/documenti" class="btn-inline sm" data-nav="/documenti" title="Torna all'elenco">&larr; Elenco</a>
         <span class="nav-sep"></span>
         <button type="button" id="btnNavPrev" class="sm" ${nb.prev_id ? "" : "disabled"} title="${nb.prev_id ? `Documento precedente #${nb.prev_id} (Alt+←)` : "Nessun documento precedente"}">◀ Prec.</button>
@@ -177,16 +182,9 @@ export async function renderDocumentDetailView(root, docId, ctx) {
         <span id="detailBadge" class="badge ${statusBadgeClass(d.stato)}" title="${esc(lockedLabel)}">${isLocked ? "🔒 " : ""}${esc(d.stato)}</span>
         <span id="dirtyBadge" class="badge warn hidden">Modifiche non salvate</span>
       </div>
-      <div class="detail-topbar-group">
-        <button type="button" id="btnInvertPdf" class="sm ${pdfOpen ? "" : "hidden"}" title="Sposta il PDF a sinistra o destra">⇄ Inverti PDF</button>
-        <button type="button" id="btnTogglePdf" class="sm ${pdfOpen ? "active-toggle" : ""}" title="Mostra/nascondi PDF affiancato (Alt+P)">◫ PDF</button>
-        <button type="button" id="btnUndoLocal" class="sm" ${isReadOnlyMode() ? "hidden" : ""} disabled title="Ripristina valori dell'ultimo salvataggio (Ctrl+Z)">↩ Annulla</button>
-        ${isReadOnlyMode()
-          ? `<button type="button" id="btnUnlockDoc" class="sm warn" title="Sblocca per modifica (${getShortcutProfile() === "danea" ? "F2 / Shift+F11" : "F2"})">🔓 Sblocca</button>`
-          : `<button type="button" id="btnSaveDoc" class="sm primary" title="Salva senza chiudere (Ctrl+S)">💾 Salva</button>
-             <button type="button" id="btnSaveAndLock" class="sm ok" title="Salva e chiudi con lucchetto (Ctrl+Enter)">🔒 Salva e chiudi</button>
-             <button type="button" id="btnSaveAndNextReview" class="sm ok">${esc(saveNextLabel)}</button>`
-        }
+      <div class="detail-topbar-group detail-topbar-tools">
+        <button type="button" id="btnInvertPdf" class="sm icon-btn ${pdfOpen ? "" : "hidden"}" title="Inverti posizione PDF (sinistra / destra)" aria-label="Inverti posizione PDF">⇄</button>
+        <button type="button" id="btnTogglePdf" class="sm icon-btn ${pdfOpen ? "active-toggle" : ""}" title="Mostra/nascondi PDF affiancato (Alt+P)" aria-label="Mostra o nascondi PDF">◫</button>
         <div class="dropdown-wrap">
           <button type="button" id="btnActionsMenu" class="sm">Azioni ▾</button>
           <div id="actionsDropdown" class="dropdown-menu hidden">
@@ -223,11 +221,11 @@ export async function renderDocumentDetailView(root, docId, ctx) {
 
         ${hasCriticalBanner && motivoStr ? `
           <div id="detailMotivo" class="alert-note ${d.stato === "DA_REVISIONARE" ? "critical" : ""}" style="justify-content:space-between;flex-wrap:wrap;">
-            <div class="inline-row">
-              <span>${d.stato === "DA_REVISIONARE" ? "⛔" : "⚠️"}</span>
-              <span>${isPivaMismatch ? "Documento intestato a un'altra azienda — " : ""}${esc(motivoStr)}</span>
+            <div class="alert-note-msg">
+              <span class="alert-note-ico">${d.stato === "DA_REVISIONARE" ? "⛔" : "⚠️"}</span>
+              <span class="alert-note-text">${isPivaMismatch ? "Documento intestato a un'altra azienda — " : ""}${esc(motivoStr)}</span>
             </div>
-            <div class="inline-row">
+            <div class="inline-row" style="flex:0 0 auto;">
               ${showAliasBtn ? `<button type="button" id="btnAddCompanyAlias" class="sm primary" ${isReadOnlyMode() ? "disabled" : ""}>➕ Aggiungi "${esc(d.destinatario_nome)}" agli alias</button>` : ""}
               ${isPivaMismatch ? `<button type="button" id="btnQuickDiscardInline" class="sm warn" ${isReadOnlyMode() ? "disabled" : ""}>🗑️ Scarta</button>` : ""}
             </div>
@@ -241,37 +239,31 @@ export async function renderDocumentDetailView(root, docId, ctx) {
           <button type="button" class="detail-tab-btn ${defaultTab === "righe" ? "active" : ""}" data-tab="righe">📋 Righe (${(d.righe || []).length})</button>
           <button type="button" class="detail-tab-btn" data-tab="testata">🧾 Testata &amp; Fiscale</button>
           <button type="button" class="detail-tab-btn" data-tab="note">🔧 Note &amp; Correzioni (${noteCount})</button>
+          <div class="tab-actions-right">
+            <button type="button" id="btnToggleBobina" class="sm ${showBobinaCol ? "active-toggle" : ""}" title="Mostra o nascondi la colonna Bobina">🧵 Bobina</button>
+            <button type="button" id="btnAddRow" class="sm ok" ${isReadOnlyMode() ? "disabled" : ""} title="Aggiungi una nuova riga articolo">+ Aggiungi riga</button>
+          </div>
         </div>
 
         <div class="detail-tab-content">
           <div class="detail-tab-pane" data-tab-pane="righe" style="display:flex;flex-direction:column;height:100%;min-height:0;">
-            <div class="live-summary">
-              <div class="inline-row" style="gap:10px;">
-                <span>Totale righe: <strong id="liveCalcTotal">0,00 €</strong></span>
-                <span>Delta vs rif.: <strong id="liveDeltaTotal">--</strong></span>
-                ${mismatchRowsCount > 0 ? `<span class="badge warn" title="Passa il mouse sulle righe gialle per leggere il confronto esatto">🟡 ${mismatchRowsCount} rig${mismatchRowsCount === 1 ? "a" : "he"} con scarto</span>` : ""}
-              </div>
-              <div class="inline-row">
-                <button type="button" id="btnAddRow" class="sm ok" ${isReadOnlyMode() ? "disabled" : ""}>+ Aggiungi riga</button>
-              </div>
-            </div>
             <div class="table-wrap detail-rows-wrap">
-              <table>
+              <table id="detailRowsTable" class="detail-rows-table ${showBobinaCol ? "" : "hide-bobina"}">
                 <thead>
                   <tr>
-                    <th>#</th>
-                    <th>Codice</th>
-                    <th>Cod. Forn.</th>
-                    <th>Bobina</th>
-                    <th>Descrizione</th>
-                    <th>UM</th>
-                    <th class="num">Q.tà</th>
-                    <th class="num">Molt.</th>
-                    <th class="num">Prezzo U.</th>
-                    <th>Sconti</th>
-                    <th class="num">Netto</th>
-                    <th class="num">Importo</th>
-                    <th></th>
+                    <th class="col-idx">#</th>
+                    <th class="col-cod">Codice</th>
+                    <th class="col-cf" title="Codice articolo fornitore">Cod. Forn.</th>
+                    <th class="col-bob">Bobina</th>
+                    <th class="col-desc">Descrizione</th>
+                    <th class="col-um">UM</th>
+                    <th class="num col-qty">Q.tà</th>
+                    <th class="num col-molt" title="Moltiplicatore (es. 0.01 per /100)">Molt.</th>
+                    <th class="num col-pu">Prezzo U.</th>
+                    <th class="col-sc">Sconti</th>
+                    <th class="num col-net">Netto</th>
+                    <th class="num col-imp">Importo</th>
+                    <th class="col-act"></th>
                   </tr>
                 </thead>
                 <tbody id="righeTbody"></tbody>
@@ -319,15 +311,15 @@ export async function renderDocumentDetailView(root, docId, ctx) {
                 <label for="dControvaloreEur">Controvalore (€)</label>
                 <input id="dControvaloreEur" ${roInputAttr} type="text" inputmode="decimal" value="${d.controvalore_eur ?? ""}" />
               </div>
-              <div class="field">
-                <label for="dNotaMano">Nota a matita / cantiere</label>
-                <input id="dNotaMano" ${roInputAttr} value="${esc(d.nota_a_mano || "")}" placeholder="Eventuali scritte a mano a margine" />
-              </div>
               <div class="field" style="justify-content:end;">
                 <label class="inline-row" style="cursor:pointer;gap:7px;">
                   <input type="checkbox" id="dPagatoRitiro" ${Number(d.pagato_al_ritiro || 0) === 1 ? "checked" : ""} ${readOnlyAttr} />
                   <span><strong>💳 Pagato al ritiro</strong></span>
                 </label>
+              </div>
+              <div class="field" style="grid-column: 1 / -1;">
+                <label for="dNotaMano">Nota a matita / cantiere</label>
+                <textarea id="dNotaMano" class="note-auto-textarea" rows="2" ${roInputAttr} placeholder="Eventuali scritte a mano a margine o appunti cantiere (mantiene maiuscole/minuscole originali)">${esc(d.nota_a_mano || "")}</textarea>
               </div>
             </div>
             ${d.destinatario_originale ? `<div class="hint tech-only">Destinatario originale letto dal foglio: <code>${esc(d.destinatario_originale)}</code></div>` : ""}
@@ -338,8 +330,11 @@ export async function renderDocumentDetailView(root, docId, ctx) {
             ${motivoStr ? `<div class="alert-note ${d.stato === "DA_REVISIONARE" ? "critical" : ""}"><span>${d.stato === "DA_REVISIONARE" ? "⛔" : "⚠️"}</span><span>${esc(motivoStr)}</span></div>` : ""}
             ${d.template_layout_warning ? `
               <div class="alert-note" style="justify-content:space-between;flex-wrap:wrap;">
-                <span>⚠️ ${esc(d.template_layout_warning)}</span>
-                <div class="inline-row">
+                <div class="alert-note-msg">
+                  <span class="alert-note-ico">⚠️</span>
+                  <span class="alert-note-text">${esc(d.template_layout_warning)}</span>
+                </div>
+                <div class="inline-row" style="flex:0 0 auto;">
                   <button type="button" id="btnReprocessFree" class="sm" ${isReadOnlyMode() ? "disabled" : ""}>🔄 Lettura libera</button>
                   <button type="button" id="btnUpdateTplVariant" class="sm primary">🧩 Aggiorna Template</button>
                 </div>
@@ -370,6 +365,25 @@ export async function renderDocumentDetailView(root, docId, ctx) {
 
       <div id="sidePdfPane" class="panel ${pdfOpen ? "" : "hidden"}" style="padding:7px;"></div>
     </div>
+
+    <div class="detail-footer-bar">
+      <div class="detail-footer-metrics">
+        <span>Totale righe: <strong id="liveCalcTotal">0,00 €</strong></span>
+        <span>Delta vs rif.: <strong id="liveDeltaTotal">--</strong></span>
+        <span class="hint">Tolleranza: 0,05 €</span>
+        ${mismatchRowsCount > 0 ? `<span class="badge warn" title="Passa il mouse sulle righe gialle per leggere il confronto esatto">🟡 ${mismatchRowsCount} rig${mismatchRowsCount === 1 ? "a" : "he"} con scarto</span>` : ""}
+      </div>
+      <div class="detail-footer-actions">
+        ${isReadOnlyMode()
+          ? `<button type="button" id="btnUnlockDoc" class="sm warn" title="Sblocca per modifica (${getShortcutProfile() === "danea" ? "F2 / Shift+F11" : "F2"})">🔓 Sblocca</button>`
+          : `<button type="button" id="btnUndoLocal" class="sm" disabled title="Ripristina valori dell'ultimo salvataggio (Ctrl+Z)">↩ Annulla</button>
+             <button type="button" id="btnSaveDoc" class="sm primary" title="Salva senza chiudere (Ctrl+S)">💾 Salva</button>
+             <button type="button" id="btnSaveAndLock" class="sm ok" title="Salva e chiudi con lucchetto (Ctrl+Enter)">🔒 Salva e chiudi</button>
+             ${nb.next_review_id ? `<button type="button" id="btnSaveAndNextReview" class="sm ok">${esc(saveNextLabel)}</button>` : ""}`
+        }
+      </div>
+    </div>
+  </div>
   `;
 
   if (ctx.bindNavLinks) ctx.bindNavLinks(root);
@@ -405,19 +419,19 @@ function rowTemplate(r, idx) {
   const dis = isReadOnlyMode() ? "disabled" : "";
   return `
     <tr class="${mismatch ? "row-mismatch" : ""}" data-imp-dich="${impDich ?? ""}" data-iva="${ivaVal ?? ""}" title="${esc(mismatchTip)}">
-      <td>${idx}</td>
-      <td><input class="row-inp r-cod" ${ro} value="${esc(applyTextCase(r.codice_articolo || ""))}" /></td>
-      <td><input class="row-inp r-cf" ${ro} value="${esc(applyTextCase(r.codice_fornitore || ""))}" /></td>
-      <td><input class="row-inp r-bob" ${ro} value="${esc(r.codice_bobina || "")}" /></td>
-      <td><input class="row-inp r-desc" ${ro} value="${esc(applyTextCase(r.descrizione || ""))}" title="${esc(r.note || "")}" /></td>
-      <td><input class="row-inp r-um" ${ro} value="${esc(applyTextCase(r.unita_misura || ""))}" /></td>
-      <td><input class="row-inp num r-qty" ${ro} type="text" inputmode="decimal" value="${r.quantita ?? 0}" /></td>
-      <td><input class="row-inp num r-molt" ${ro} type="text" inputmode="decimal" value="${r.moltiplicatore ?? 1}" /></td>
-      <td><input class="row-inp num r-pu" ${ro} type="text" inputmode="decimal" value="${r.prezzo_unitario ?? 0}" /></td>
-      <td><input class="row-inp r-sc" ${ro} value="${esc(r.sconti ?? "0")}" /></td>
-      <td class="num r-net">${formatLocalNumber(r.prezzo_netto || 0, 2)}</td>
-      <td class="num r-imp">${formatLocalNumber(impCalc, 2)}</td>
-      <td><button type="button" class="sm err btn-del-row" ${dis} title="Rimuovi riga">✕</button></td>
+      <td class="col-idx">${idx}</td>
+      <td class="col-cod"><input class="row-inp r-cod" ${ro} value="${esc(applyTextCase(r.codice_articolo || ""))}" /></td>
+      <td class="col-cf"><input class="row-inp r-cf" ${ro} value="${esc(applyTextCase(r.codice_fornitore || ""))}" /></td>
+      <td class="col-bob"><input class="row-inp r-bob" ${ro} value="${esc(r.codice_bobina || "")}" /></td>
+      <td class="col-desc"><input class="row-inp r-desc" ${ro} value="${esc(applyTextCase(r.descrizione || ""))}" title="${esc(r.note || "")}" /></td>
+      <td class="col-um"><input class="row-inp r-um" ${ro} value="${esc(applyTextCase(r.unita_misura || ""))}" /></td>
+      <td class="col-qty"><input class="row-inp num r-qty" ${ro} type="text" inputmode="decimal" value="${r.quantita ?? 0}" /></td>
+      <td class="col-molt"><input class="row-inp num r-molt" ${ro} type="text" inputmode="decimal" value="${r.moltiplicatore ?? 1}" /></td>
+      <td class="col-pu"><input class="row-inp num r-pu" ${ro} type="text" inputmode="decimal" value="${r.prezzo_unitario ?? 0}" /></td>
+      <td class="col-sc"><input class="row-inp r-sc" ${ro} value="${esc(r.sconti ?? "0")}" /></td>
+      <td class="num col-net r-net">${formatLocalNumber(r.prezzo_netto || 0, 2)}</td>
+      <td class="num col-imp r-imp">${formatLocalNumber(impCalc, 2)}</td>
+      <td class="col-act"><button type="button" class="sm err icon-btn btn-del-row" ${dis} title="Rimuovi riga" aria-label="Rimuovi riga">✕</button></td>
     </tr>
   `;
 }
@@ -605,12 +619,25 @@ async function unlockCurrentDoc(ctx) {
   await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
 }
 
+function autoResizeNoteTextarea() {
+  const ta = document.getElementById("dNotaMano");
+  if (!ta) return;
+  ta.style.height = "auto";
+  const maxH = 132;
+  ta.style.height = `${Math.min(maxH, Math.max(48, ta.scrollHeight))}px`;
+}
+
 function bindDetailEvents(ctx) {
   const reloadDetail = () => renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
 
   document.querySelectorAll(".detail-tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("click", () => {
+      switchTab(btn.dataset.tab);
+      if (btn.dataset.tab === "testata") autoResizeNoteTextarea();
+    });
   });
+
+  document.getElementById("dNotaMano")?.addEventListener("input", autoResizeNoteTextarea);
 
   // Tracciamento modifiche non salvate
   document.querySelectorAll(".detail-main-pane input, .detail-main-pane select, .detail-main-pane textarea").forEach((el) => {
@@ -658,11 +685,19 @@ function bindDetailEvents(ctx) {
     else ctx.navigate("/documenti", { force: true });
   }));
 
+  document.getElementById("btnToggleBobina")?.addEventListener("click", (e) => {
+    showBobinaCol = !showBobinaCol;
+    e.currentTarget.classList.toggle("active-toggle", showBobinaCol);
+    document.getElementById("detailRowsTable")?.classList.toggle("hide-bobina", !showBobinaCol);
+  });
+
   document.getElementById("btnAddRow")?.addEventListener("click", () => {
+    switchTab("righe");
     const tb = document.getElementById("righeTbody");
     tb?.insertAdjacentHTML("beforeend", rowTemplate({ unita_misura: "PZ", quantita: 1, moltiplicatore: 1, prezzo_unitario: 0, sconti: "0" }, tb.children.length + 1));
     recalcLive();
     updateDirtyIndicator();
+    tb?.lastElementChild?.querySelector(".r-cod")?.focus();
   });
 
   document.getElementById("dValuta")?.addEventListener("change", (e) => {

@@ -6,6 +6,7 @@ let currentPdfDoc = null;
 let currentScale = 1.15;
 let currentRotation = 0;
 let currentUrl = "";
+let currentPageNum = 1;
 let renderToken = 0;
 let pdfjsLib = null;
 let viewerAbortController = null;
@@ -45,7 +46,37 @@ function updateToolbarLabels(container) {
   const zoomEl = container.querySelector("[data-pdf-zoom]");
   if (zoomEl) zoomEl.textContent = `${Math.round(currentScale * 100)}%`;
   const pageEl = container.querySelector("[data-pdf-pages]");
-  if (pageEl) pageEl.textContent = currentPdfDoc ? `${currentPdfDoc.numPages} pag.` : "—";
+  if (pageEl) {
+    if (currentPdfDoc) {
+      const total = currentPdfDoc.numPages;
+      const cur = Math.max(1, Math.min(total, currentPageNum || 1));
+      pageEl.textContent = `${cur}/${total} pag.`;
+    } else {
+      pageEl.textContent = "—";
+    }
+  }
+}
+
+function syncCurrentPageFromScroll(viewport, container) {
+  if (!viewport || !currentPdfDoc) return;
+  const canvases = viewport.querySelectorAll("canvas[data-page-num]");
+  if (!canvases.length) return;
+  const vpTop = viewport.getBoundingClientRect().top + 24;
+  let bestPage = 1;
+  let bestDist = Infinity;
+  for (const c of canvases) {
+    const rect = c.getBoundingClientRect();
+    const visible = rect.bottom > vpTop;
+    const dist = Math.abs(rect.top - vpTop);
+    if (visible && dist < bestDist) {
+      bestDist = dist;
+      bestPage = Number(c.dataset.pageNum) || 1;
+    }
+  }
+  if (bestPage !== currentPageNum) {
+    currentPageNum = bestPage;
+    updateToolbarLabels(container);
+  }
 }
 
 async function renderAllPages(viewport, container) {
@@ -61,6 +92,7 @@ async function renderAllPages(viewport, container) {
     const vp = page.getViewport({ scale: currentScale, rotation: currentRotation });
     const canvas = document.createElement("canvas");
     canvas.className = "pdf-canvas-page";
+    canvas.dataset.pageNum = String(p);
     canvas.width = Math.floor(vp.width);
     canvas.height = Math.floor(vp.height);
     const ctx2d = canvas.getContext("2d");
@@ -77,22 +109,27 @@ export async function mountPdfViewer(container, url, { onClose, onExtractPages }
 
   currentUrl = url;
   currentRotation = 0;
+  currentPageNum = 1;
 
   container.innerHTML = `
     <div class="pdf-toolbar">
-      <div class="inline-row" style="gap:4px;flex-wrap:nowrap;">
-        <strong class="hint" style="white-space:nowrap;">PDF</strong>
-        <span class="hint" data-pdf-pages style="white-space:nowrap;">—</span>
-        <button type="button" class="sm" data-pdf-action="zoom-out" title="Riduci zoom">−</button>
-        <span class="hint" data-pdf-zoom style="min-width:40px;text-align:center;">${Math.round(currentScale * 100)}%</span>
-        <button type="button" class="sm" data-pdf-action="zoom-in" title="Aumenta zoom">+</button>
-        <button type="button" class="sm" data-pdf-action="rotate" title="Ruota di 90 gradi">↻ 90°</button>
-        <span class="hint" title="Trascina col clic sinistro per spostare il foglio">✋</span>
+      <div class="pdf-toolbar-group">
+        <span class="hint" data-pdf-pages style="white-space:nowrap;font-weight:700;min-width:52px;" title="Pagina corrente / pagine totali">—</span>
+        <span class="pdf-toolbar-sep"></span>
+        <button type="button" class="sm icon-btn" data-pdf-action="zoom-out" title="Riduci zoom" aria-label="Riduci zoom">−</button>
+        <span class="hint" data-pdf-zoom style="min-width:38px;text-align:center;">${Math.round(currentScale * 100)}%</span>
+        <button type="button" class="sm icon-btn" data-pdf-action="zoom-in" title="Aumenta zoom" aria-label="Aumenta zoom">+</button>
+        <span class="pdf-toolbar-sep"></span>
+        <button type="button" class="sm icon-btn" data-pdf-action="rotate" title="Ruota foglio di 90°" aria-label="Ruota foglio di 90 gradi">↻</button>
+        <span class="hint icon-btn" title="Trascina col clic sinistro per spostare il foglio" aria-label="Modalità manina">✋</span>
       </div>
-      <div class="inline-row" style="gap:4px;flex-wrap:nowrap;">
-        <input class="pdf-pages-input" id="extractPagesInput" placeholder="Pag. 1,2" title="Numeri di pagina da estrarre" />
-        <button type="button" id="btnExtractPages" class="sm" title="Estrai solo le pagine indicate">✂️</button>
-        <button type="button" class="sm" data-pdf-action="close" title="Chiudi pannello PDF">✕</button>
+      <div class="pdf-toolbar-group">
+        <label for="jumpPdfPageInput" class="hint" style="white-space:nowrap;cursor:pointer;" title="Vai alla pagina del PDF">🔍 Pag.</label>
+        <input class="pdf-jump-input" id="jumpPdfPageInput" type="number" min="1" placeholder="1" title="Inserisci numero pagina e premi Invio" aria-label="Vai alla pagina" />
+        <span class="pdf-toolbar-sep"></span>
+        <input class="pdf-pages-input" id="extractPagesInput" placeholder="Es. 1,2" title="Numeri di pagina da estrarre dal PDF (es. 1,2)" aria-label="Pagine da estrarre" />
+        <button type="button" id="btnExtractPages" class="sm icon-btn" title="Estrai solo le pagine indicate (es. 1,2)" aria-label="Estrai pagine">✂️</button>
+        <button type="button" class="sm icon-btn" data-pdf-action="close" title="Chiudi pannello PDF" aria-label="Chiudi pannello PDF">✕</button>
       </div>
     </div>
     <div class="pdf-viewport" data-pdf-viewport>
@@ -101,6 +138,19 @@ export async function mountPdfViewer(container, url, { onClose, onExtractPages }
   `;
 
   const viewport = container.querySelector("[data-pdf-viewport]");
+  container.querySelector("#jumpPdfPageInput")?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const n = parseInt(e.target.value, 10);
+    if (!Number.isFinite(n) || n < 1) return;
+    const target = viewport?.querySelector(`canvas[data-page-num="${n}"]`);
+    if (target) {
+      currentPageNum = n;
+      updateToolbarLabels(container);
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, { signal });
+  viewport?.addEventListener("scroll", () => syncCurrentPageFromScroll(viewport, container), { passive: true, signal });
   container.querySelector('[data-pdf-action="close"]')?.addEventListener("click", () => {
     if (typeof onClose === "function") onClose();
   }, { signal });

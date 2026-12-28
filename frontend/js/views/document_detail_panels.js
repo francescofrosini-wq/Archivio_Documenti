@@ -15,7 +15,7 @@ export function renderTemplateProposalEditor(proposal, modelName, activeDoc, ctx
   box.innerHTML = `
     <div class="inline-row" style="justify-content:space-between;margin-bottom:8px;">
       <strong>🧩 Scheda Template Proposta (${esc(modelName || "AI")}) — verifica e salva in 1 clic</strong>
-      <button type="button" id="btnCloseTplBox" class="sm">✕ Chiudi</button>
+      <button type="button" id="btnCloseTplBox" class="sm icon-btn" title="Chiudi proposta template" aria-label="Chiudi proposta template">✕</button>
     </div>
     <div class="form-grid">
       <div class="field"><label>Chiave Fornitore</label><input id="ptKey" value="${esc(p.fornitore_key || activeDoc.fornitore || "")}" /></div>
@@ -95,7 +95,7 @@ export async function openMergeOrphanPanel(activeDoc, ctx) {
     box.innerHTML = `
       <div class="inline-row" style="justify-content:space-between;">
         <strong>🔗 Unisci a un altro documento</strong>
-        <button type="button" id="btnCloseMergeBox" class="sm">✕ Chiudi</button>
+        <button type="button" id="btnCloseMergeBox" class="sm icon-btn" title="Chiudi pannello unione" aria-label="Chiudi pannello unione">✕</button>
       </div>
       <p class="hint" style="margin:8px 0 0;">Nessun altro documento disponibile in archivio in cui unire #${esc(activeDoc.id)}.</p>
     `;
@@ -125,7 +125,7 @@ export async function openMergeOrphanPanel(activeDoc, ctx) {
   box.innerHTML = `
     <div class="inline-row" style="justify-content:space-between;margin-bottom:8px;">
       <strong>🔗 Unisci documento orfano #${esc(activeDoc.id)} dentro un documento madre</strong>
-      <button type="button" id="btnCloseMergeBox" class="sm">✕ Chiudi</button>
+      <button type="button" id="btnCloseMergeBox" class="sm icon-btn" title="Chiudi pannello unione" aria-label="Chiudi pannello unione">✕</button>
     </div>
     <p class="hint" style="margin:0 0 8px;">
       I documenti dello stesso fornitore e data sono in cima. Le righe e il PDF di <strong>#${esc(activeDoc.id)}</strong> verranno accodati al documento scelto, e l'orfano #${esc(activeDoc.id)} verrà eliminato.

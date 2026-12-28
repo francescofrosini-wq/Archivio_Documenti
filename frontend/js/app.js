@@ -36,6 +36,7 @@ import { onSyncEvent, openInNewWindow } from "./window_sync.js";
 let currentRoute = null;
 let lastRenderedPath = window.location.pathname;
 let lastQueueSignature = "";
+let lastServerUiPrefsSig = "";
 let wasActivityVisible = false;
 let beforeLeaveGuard = null;
 
@@ -137,10 +138,19 @@ export async function refreshStatus() {
       updateSidebarClock();
     }
     if (d.ui_preferences) {
-      applyFontFamily(d.ui_preferences.font_family, false);
-      applyShowTechnical(d.ui_preferences.show_technical, false);
-      applySidebarClockVisibility(d.ui_preferences.show_sidebar_clock, false);
-      applyShortcutProfile(d.ui_preferences.shortcut_profile, false);
+      const uiSig = JSON.stringify([
+        d.ui_preferences.font_family,
+        Boolean(d.ui_preferences.show_technical),
+        d.ui_preferences.show_sidebar_clock !== false,
+        d.ui_preferences.shortcut_profile,
+      ]);
+      if (uiSig !== lastServerUiPrefsSig) {
+        lastServerUiPrefsSig = uiSig;
+        applyFontFamily(d.ui_preferences.font_family, false);
+        applyShowTechnical(d.ui_preferences.show_technical, false);
+        applySidebarClockVisibility(d.ui_preferences.show_sidebar_clock, false);
+        applyShortcutProfile(d.ui_preferences.shortcut_profile, false);
+      }
     }
 
     const verEl = document.getElementById("appVersionBadge");
@@ -148,8 +158,25 @@ export async function refreshStatus() {
 
     const pill = document.getElementById("connStatusPill");
     if (pill) {
-      pill.textContent = `API: ${d.api_key_source || "NONE"}`;
-      pill.className = "conn-pill ok";
+      const keySrc = String(d.api_key_source || "NONE").toUpperCase();
+      if (keySrc === "NONE" || !keySrc) {
+        pill.textContent = "AI: OFF";
+        pill.className = "conn-pill warn";
+        pill.title = "Chiave Gemini AI non ancora configurata";
+      } else {
+        pill.textContent = "AI: OK";
+        pill.className = "conn-pill ok";
+        pill.title = keySrc === "DB"
+          ? "Chiave Gemini AI salvata in archivio locale protetto"
+          : "Chiave Gemini AI letta dall'ambiente di sistema";
+      }
+    }
+
+    const dbPill = document.getElementById("dbStatusPill");
+    if (dbPill) {
+      dbPill.textContent = "DB: OK";
+      dbPill.className = "conn-pill ok";
+      dbPill.title = `Archivio locale pronto (schema v${d.schema_version ?? "?"})`;
     }
 
     const qCounts = d.queue_counts || {};
@@ -221,8 +248,15 @@ export async function refreshStatus() {
   } catch {
     const pill = document.getElementById("connStatusPill");
     if (pill) {
-      pill.textContent = "API: OFFLINE";
+      pill.textContent = "AI: --";
       pill.className = "conn-pill err";
+      pill.title = "Server locale non raggiungibile";
+    }
+    const dbPill = document.getElementById("dbStatusPill");
+    if (dbPill) {
+      dbPill.textContent = "DB: OFF";
+      dbPill.className = "conn-pill err";
+      dbPill.title = "Connessione all'archivio locale assente";
     }
   }
 }
@@ -239,6 +273,7 @@ function initSidebarAndGlobals() {
 
   if (window.location.port === "8766") {
     document.getElementById("devPortBadge")?.classList.remove("hidden");
+    document.body.classList.add("is-dev-port");
   }
 
   applySidebarPin(localStorage.getItem(SIDEBAR_PIN_KEY) !== "0");
@@ -251,9 +286,6 @@ function initSidebarAndGlobals() {
     btn.addEventListener("click", () => openInNewWindow(btn.dataset.popout));
   });
 
-  document.getElementById("btnQuickExcel")?.addEventListener("click", () => {
-    window.location.href = "/api/export/excel";
-  });
   document.getElementById("btnQuickHelp")?.addEventListener("click", () => openModal("helpModal"));
 
   document.getElementById("btnThemeToggle")?.addEventListener("click", () => {

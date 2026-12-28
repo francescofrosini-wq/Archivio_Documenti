@@ -162,8 +162,10 @@ export function applyTheme(mode, shouldBroadcast = false) {
 }
 
 export function applyFontSize(preset, shouldBroadcast = false) {
-  const p = preset || "normal";
+  const p = FONT_PRESETS[preset] ? preset : "normal";
   document.documentElement.style.setProperty("--ui-font-size", FONT_PRESETS[p] || "13px");
+  document.body.classList.remove("font-size-compact", "font-size-normal", "font-size-large", "font-size-xlarge");
+  document.body.classList.add(`font-size-${p}`);
   localStorage.setItem(FONT_KEY, p);
   if (shouldBroadcast) broadcastEvent("FONT_CHANGED", { preset: p });
 }

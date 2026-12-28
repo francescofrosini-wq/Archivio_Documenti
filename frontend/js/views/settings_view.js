@@ -87,7 +87,7 @@ export async function renderSettingsView(root, ctx) {
             <option value="auto" ${curTheme === "auto" ? "selected" : ""}>Automatico (sistema)</option>
           </select>
         </div>
-        <div class="field"><label for="sFontFamily">Tipo di carattere (100% offline)</label>
+        <div class="field"><label for="sFontFamily" title="Caratteri installati localmente, funzionano anche senza internet">Tipo di carattere</label>
           <select id="sFontFamily">
             <option value="modern" ${curFontFamily === "modern" ? "selected" : ""}>Sistema Moderno (Inter / Segoe UI)</option>
             <option value="classic" ${curFontFamily === "classic" ? "selected" : ""}>Classico Ufficio</option>
@@ -311,13 +311,39 @@ async function copyDiagnosticsReport(btn) {
 }
 
 function bindSettingsEvents(ctx, root) {
+  const persistUiPrefsNow = async () => {
+    try {
+      await apiPostJson("/api/settings/ui-preferences", {
+        font_family: document.getElementById("sFontFamily")?.value || "modern",
+        shortcut_profile: document.getElementById("sShortcutProfile")?.value || "danea",
+        show_technical: Boolean(document.getElementById("sShowTech")?.checked),
+        show_sidebar_clock: Boolean(document.getElementById("sShowClock")?.checked),
+        text_case_mode: document.getElementById("sTextCase")?.value || "original",
+      });
+    } catch (err) {
+      toast(`Errore salvataggio preferenza: ${err.message}`);
+    }
+  };
+
   document.getElementById("sTheme")?.addEventListener("change", (e) => applyTheme(e.target.value, true));
   document.getElementById("sFont")?.addEventListener("change", (e) => applyFontSize(e.target.value, true));
-  document.getElementById("sFontFamily")?.addEventListener("change", (e) => applyFontFamily(e.target.value, true));
+  document.getElementById("sFontFamily")?.addEventListener("change", (e) => {
+    applyFontFamily(e.target.value, true);
+    persistUiPrefsNow();
+  });
   document.getElementById("sDensity")?.addEventListener("change", (e) => applyTableDensity(e.target.value, true));
-  document.getElementById("sShortcutProfile")?.addEventListener("change", (e) => applyShortcutProfile(e.target.value, true));
-  document.getElementById("sShowClock")?.addEventListener("change", (e) => applySidebarClockVisibility(e.target.checked, true));
-  document.getElementById("sShowTech")?.addEventListener("change", (e) => applyShowTechnical(e.target.checked, true));
+  document.getElementById("sShortcutProfile")?.addEventListener("change", (e) => {
+    applyShortcutProfile(e.target.value, true);
+    persistUiPrefsNow();
+  });
+  document.getElementById("sShowClock")?.addEventListener("change", (e) => {
+    applySidebarClockVisibility(e.target.checked, true);
+    persistUiPrefsNow();
+  });
+  document.getElementById("sShowTech")?.addEventListener("change", (e) => {
+    applyShowTechnical(e.target.checked, true);
+    persistUiPrefsNow();
+  });
 
   document.getElementById("btnSaveLocale")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const dateFormat = document.getElementById("sLocaleDate")?.value || "DD/MM/YYYY";
