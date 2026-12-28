@@ -215,16 +215,16 @@ class TestV011Level4MergeAndReview(unittest.TestCase):
             extracted_text="DDT 3",
         )
 
-        # Lista ordinata DESC per data/id: [id3 (SQUADRATURA), id2 (DA_REVISIONARE), id1 (OK)]
+        # v0.1.2: navigazione ◀ Prec. decrementa ID, Succ. ▶ incrementa ID -> [id1, id2, id3]
         nb3 = self.client.get(f"/api/documents/{id3}/neighbors").json()
-        self.assertIsNone(nb3["prev_id"])
-        self.assertEqual(nb3["next_id"], id2)
+        self.assertEqual(nb3["prev_id"], id2)
+        self.assertIsNone(nb3["next_id"])
         self.assertEqual(nb3["next_review_id"], id2)
         self.assertEqual(nb3["remaining_review_count"], 1)
 
         nb2 = self.client.get(f"/api/documents/{id2}/neighbors").json()
-        self.assertEqual(nb2["prev_id"], id3)
-        self.assertEqual(nb2["next_id"], id1)
+        self.assertEqual(nb2["prev_id"], id1)
+        self.assertEqual(nb2["next_id"], id3)
         self.assertEqual(nb2["next_review_id"], id3)
         self.assertEqual(nb2["remaining_review_count"], 1)
 

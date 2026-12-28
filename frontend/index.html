@@ -12,82 +12,92 @@
     <div class="drag-box">
       <div class="drag-icon">📥</div>
       <div class="drag-title">Rilascia qui uno o più PDF</div>
-      <div class="hint">Scrematura locale, deduplicazione e ordinamento cronologico prima di Gemini Flash</div>
+      <div class="hint">Controllo locale, deduplicazione e ordinamento cronologico prima di Gemini Flash</div>
     </div>
   </div>
 
-  <div class="app-shell">
-    <aside class="sidebar">
+  <div id="appShell" class="app-shell">
+    <aside id="appSidebar" class="sidebar">
       <div class="sidebar-brand">
         <div class="brand-row">
-          <strong class="brand-title">Archivio Pro</strong>
-          <span id="appVersionBadge" class="version-pill">v0.1.0</span>
+          <strong class="brand-title sidebar-label">Archivio Pro</strong>
+          <div class="inline-row" style="gap:4px;">
+            <span id="devPortBadge" class="badge warn hidden" style="font-size:9px;padding:1px 5px;">DEV</span>
+            <span id="appVersionBadge" class="version-pill sidebar-label">v0.1.2</span>
+            <button type="button" id="btnPinSidebar" class="pin-btn" title="Ancora o sgancia il menu laterale">📌</button>
+          </div>
         </div>
-        <div class="status-row">
+        <div id="sidebarClock" class="sidebar-clock sidebar-label">--/--/---- · --:--</div>
+        <div class="status-row sidebar-label">
           <span id="connStatusPill" class="conn-pill">API: ...</span>
           <span id="syncStatusDot" class="sync-dot" title="Stato Sync 2 PC">Sync</span>
         </div>
       </div>
 
       <nav class="sidebar-nav" aria-label="Navigazione principale">
-        <div class="nav-group-label">Operatività</div>
+        <div class="nav-group-label sidebar-label">Operatività</div>
         <div class="nav-item" data-route="/ingresso">
-          <a href="/ingresso" class="nav-link" data-nav="/ingresso">
-            <span>📥 Ingresso &amp; Coda</span>
-            <span id="badgeQueue" class="nav-badge hidden">0</span>
+          <a href="/ingresso" class="nav-link" data-nav="/ingresso" title="Ingresso &amp; Coda">
+            <span class="nav-link-content"><span class="nav-ico">📥</span><span class="sidebar-label">Ingresso &amp; Coda</span></span>
+            <span id="badgeQueue" class="nav-badge hidden sidebar-label">0</span>
           </a>
-          <button type="button" class="nav-popout" data-popout="/ingresso" title="Apri Ingresso in nuova finestra">↗</button>
+          <button type="button" class="nav-popout sidebar-label" data-popout="/ingresso" title="Apri Ingresso in nuova finestra">↗</button>
         </div>
         <div class="nav-item" data-route="/documenti">
-          <a href="/documenti" class="nav-link" data-nav="/documenti">
-            <span>📄 Archivio Documenti</span>
-            <span id="badgeDocs" class="nav-badge">0</span>
+          <a href="/documenti" class="nav-link" data-nav="/documenti" title="Archivio Documenti">
+            <span class="nav-link-content"><span class="nav-ico">📄</span><span class="sidebar-label">Archivio Documenti</span></span>
+            <span id="badgeDocs" class="nav-badge sidebar-label">0</span>
           </a>
-          <button type="button" class="nav-popout" data-popout="/documenti" title="Apri Documenti in nuova finestra">↗</button>
+          <button type="button" class="nav-popout sidebar-label" data-popout="/documenti" title="Apri Documenti in nuova finestra">↗</button>
         </div>
         <div class="nav-item" data-route="/riconciliazione">
-          <a href="/riconciliazione" class="nav-link" data-nav="/riconciliazione">
-            <span>⚖️ Riconciliazione</span>
+          <a href="/riconciliazione" class="nav-link" data-nav="/riconciliazione" title="Riconciliazione">
+            <span class="nav-link-content"><span class="nav-ico">⚖️</span><span class="sidebar-label">Riconciliazione</span></span>
           </a>
-          <button type="button" class="nav-popout" data-popout="/riconciliazione" title="Apri Riconciliazione in nuova finestra">↗</button>
+          <button type="button" class="nav-popout sidebar-label" data-popout="/riconciliazione" title="Apri Riconciliazione in nuova finestra">↗</button>
+        </div>
+        <div class="nav-item" data-route="/cestino">
+          <a href="/cestino" class="nav-link" data-nav="/cestino" title="Cestino">
+            <span class="nav-link-content"><span class="nav-ico">🗑️</span><span class="sidebar-label">Cestino</span></span>
+            <span id="badgeTrash" class="nav-badge hidden sidebar-label" style="background:var(--warn);">0</span>
+          </a>
+          <button type="button" class="nav-popout sidebar-label" data-popout="/cestino" title="Apri Cestino in nuova finestra">↗</button>
         </div>
 
-        <div class="nav-group-label">Configurazione &amp; Regole</div>
+        <div class="nav-group-label sidebar-label">Configurazione &amp; Regole</div>
         <div class="nav-item" data-route="/fornitori">
-          <a href="/fornitori" class="nav-link" data-nav="/fornitori">
-            <span>🧩 Fornitori &amp; Template</span>
+          <a href="/fornitori" class="nav-link" data-nav="/fornitori" title="Fornitori &amp; Template">
+            <span class="nav-link-content"><span class="nav-ico">🧩</span><span class="sidebar-label">Fornitori &amp; Template</span></span>
           </a>
-          <button type="button" class="nav-popout" data-popout="/fornitori" title="Apri Fornitori in nuova finestra">↗</button>
+          <button type="button" class="nav-popout sidebar-label" data-popout="/fornitori" title="Apri Fornitori in nuova finestra">↗</button>
         </div>
         <div class="nav-item" data-route="/regole">
-          <a href="/regole" class="nav-link" data-nav="/regole">
-            <span>🛡️ Regole Automazione</span>
+          <a href="/regole" class="nav-link" data-nav="/regole" title="Regole Automazione">
+            <span class="nav-link-content"><span class="nav-ico">🛡️</span><span class="sidebar-label">Regole Automazione</span></span>
           </a>
-          <button type="button" class="nav-popout" data-popout="/regole" title="Apri Regole in nuova finestra">↗</button>
+          <button type="button" class="nav-popout sidebar-label" data-popout="/regole" title="Apri Regole in nuova finestra">↗</button>
         </div>
         <div class="nav-item" data-route="/impostazioni">
-          <a href="/impostazioni" class="nav-link" data-nav="/impostazioni">
-            <span>⚙️ Impostazioni &amp; Sync</span>
+          <a href="/impostazioni" class="nav-link" data-nav="/impostazioni" title="Impostazioni &amp; Sync">
+            <span class="nav-link-content"><span class="nav-ico">⚙️</span><span class="sidebar-label">Impostazioni &amp; Sync</span></span>
           </a>
-          <button type="button" class="nav-popout" data-popout="/impostazioni" title="Apri Impostazioni in nuova finestra">↗</button>
+          <button type="button" class="nav-popout sidebar-label" data-popout="/impostazioni" title="Apri Impostazioni in nuova finestra">↗</button>
         </div>
 
-        <div class="nav-group-label">Prossime Versioni</div>
+        <div class="nav-group-label sidebar-label">Prossime Versioni</div>
         <div class="nav-item nav-upcoming" title="Previsto in v0.3.0">
-          <span class="nav-link muted"><span>📦 Articoli &amp; Bobine</span><small>v0.3</small></span>
+          <span class="nav-link muted"><span class="nav-link-content"><span class="nav-ico">📦</span><span class="sidebar-label">Articoli &amp; Bobine</span></span><small class="sidebar-label">v0.3</small></span>
         </div>
         <div class="nav-item nav-upcoming" title="Previsto in v0.4.0">
-          <span class="nav-link muted"><span>🏗️ Cantieri / Commesse</span><small>v0.4</small></span>
-        </div>
-        <div class="nav-item nav-upcoming" title="Previsto in v0.4.0">
-          <span class="nav-link muted"><span>🏷️ Offerte &amp; Listini</span><small>v0.4</small></span>
+          <span class="nav-link muted"><span class="nav-link-content"><span class="nav-ico">🏗️</span><span class="sidebar-label">Cantieri / Commesse</span></span><small class="sidebar-label">v0.4</small></span>
         </div>
       </nav>
 
       <div class="sidebar-footer">
-        <button type="button" id="btnQuickExcel" class="sm" title="Esporta archivio Excel">📥 Excel</button>
+        <button type="button" id="btnQuickExcel" class="sm sidebar-label" title="Esporta archivio Excel">📥 Excel</button>
+        <button type="button" id="btnQuickHelp" class="sm" title="Guida rapida &amp; Scorciatoie">❓</button>
         <button type="button" id="btnThemeToggle" class="sm" title="Cambia tema Scuro / Chiaro">🌙</button>
-        <button type="button" id="btnShutdown" class="sm err" title="Arresta server locale">⏻</button>
+        <button type="button" id="btnShutdown" class="sm err sidebar-label" title="Arresta server locale">⏻</button>
       </div>
     </aside>
 
@@ -133,6 +143,36 @@
       <div class="modal-footer">
         <button type="button" id="confirmCancelBtn">Annulla</button>
         <button type="button" id="confirmOkBtn" class="err">Conferma</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="helpModal" class="modal-backdrop">
+    <div class="modal-window">
+      <div class="modal-header">
+        <h2>❓ Guida rapida — Lucchetto, Undo &amp; Scorciatoie</h2>
+        <button type="button" class="sm" data-close-modal="helpModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <table class="help-table">
+          <thead>
+            <tr><th>Funzione</th><th>Come si attiva</th><th>Effetto &amp; Paracadute</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Chiusura documento (🔒)</strong></td><td><code>🔒 Salva e chiudi</code> · <code>Ctrl+Enter</code></td><td>Registra data/ora chiusura, blocca campi e righe in sola lettura.</td></tr>
+            <tr><td><strong>Sblocco modifica (🔓)</strong></td><td><code>🔓 Sblocca</code> · <code>F2</code> o <code>Shift+F11</code></td><td>Riabilita modifica (profilo stile Danea o Standard selezionabile in Impostazioni).</td></tr>
+            <tr><td><strong>Salva senza chiudere</strong></td><td><code>💾 Salva</code> · <code>Ctrl+S</code></td><td>Salva prima uno snapshot automatico (Liv. 2) e lascia aperto.</td></tr>
+            <tr><td><strong>Undo Liv. 1 (in scheda)</strong></td><td><code>↩ Annulla</code> · <code>Ctrl+Z</code></td><td>Ripristina i valori dell'ultimo salvataggio senza chiudere.</td></tr>
+            <tr><td><strong>Undo Liv. 2 (versioni)</strong></td><td><code>Azioni ▾</code> → <code>↩ Ripristina versione prec.</code></td><td>Ripristina una delle ultime 10 versioni salvate automaticamente.</td></tr>
+            <tr><td><strong>Undo Liv. 3 (Cestino)</strong></td><td>Menu <strong>Cestino</strong> → <code>↩ Ripristina</code></td><td>Ogni eliminazione passa dal Cestino recuperabile.</td></tr>
+            <tr><td><strong>Documento prec. / succ.</strong></td><td><code>◀ Prec.</code> (<code>Alt+←</code>) / <code>Succ. ▶</code> (<code>Alt+→</code>)</td><td><code>◀</code> decrementa ID, <code>▶</code> incrementa ID; avvisa se hai modifiche non salvate.</td></tr>
+            <tr><td><strong>Affianca / Inverti PDF</strong></td><td><code>◫ PDF</code> (<code>Alt+P</code>) · <code>⇄ Inverti PDF</code></td><td>Pannelli alla stessa altezza; stato memorizzato nella scheda.</td></tr>
+            <tr><td><strong>PDF Zoom / Manina / Ruota</strong></td><td><code>Ctrl+Rotella</code> · clic premuto (<code>✋</code>) · <code>↻ 90°</code></td><td>Viewer PDF.js locale 100% offline.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="primary sm" data-close-modal="helpModal">Chiudi</button>
       </div>
     </div>
   </div>

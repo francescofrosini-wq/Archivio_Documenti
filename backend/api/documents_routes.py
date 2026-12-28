@@ -50,6 +50,14 @@ class MergeIntoPayload(BaseModel):
     target_doc_id: int
 
 
+class LockDocPayload(BaseModel):
+    acknowledge_notes: bool = False
+
+
+class RestoreSnapshotPayload(BaseModel):
+    snapshot_id: Optional[int] = None
+
+
 def _to_optional_float(val: Any) -> Optional[float]:
     if val is None or val == "":
         return None
@@ -102,24 +110,24 @@ def api_document_detail(doc_id: int) -> Dict[str, Any]:
 
 @router.get("/documents/{doc_id}/neighbors")
 def api_document_neighbors(doc_id: int) -> Dict[str, Any]:
-    """Restituisce precedente, successivo e prossimo documento DA_REVISIONARE/SQUADRATURA per navigazione rapida."""
+    """Restituisce precedente (ID inferiore), successivo (ID superiore) e prossimo da revisionare."""
     all_docs = [d for d in db.list_documents() if str(d.get("stato") or "").upper() != "SCARTATO"]
-    ids = [int(d["id"]) for d in all_docs]
+    ids_asc = sorted(int(d["id"]) for d in all_docs)
     prev_id = None
     next_id = None
-    if doc_id in ids:
-        idx = ids.index(doc_id)
+    if doc_id in ids_asc:
+        idx = ids_asc.index(doc_id)
         if idx > 0:
-            prev_id = ids[idx - 1]
-        if idx < len(ids) - 1:
-            next_id = ids[idx + 1]
+            prev_id = ids_asc[idx - 1]
+        if idx < len(ids_asc) - 1:
+            next_id = ids_asc[idx + 1]
 
-    review_ids = [
+    review_ids_desc = [
         int(d["id"])
         for d in all_docs
         if str(d.get("stato") or "").upper() in ("DA_REVISIONARE", "SQUADRATURA")
     ]
-    others_review = [rid for rid in review_ids if rid != doc_id]
+    others_review = [rid for rid in review_ids_desc if rid != doc_id]
     next_review_id = None
     if others_review:
         after = [rid for rid in others_review if rid < doc_id]  # lista ordinata DESC per id
@@ -176,7 +184,19 @@ def api_document_merge_candidates(doc_id: int) -> Dict[str, Any]:
 
 @router.post("/documents/{doc_id}/merge-into", dependencies=[Depends(verify_local_mutation)])
 def api_document_merge_into(doc_id: int, payload: MergeIntoPayload) -> Dict[str, Any]:
-    """Unisce righe e PDF di doc_id (orfano) dentro target_doc_id ed elimina l'orfano."""
+    """Unisce righe e PDF di doc_id (orfano) dentro target_doc_id ed elimina l'orfano (con validazione pre-snapshot)."""
+    if doc_id == payload.target_doc_id:
+        raise HTTPException(status_code=400, detail="Impossibile unire un documento con sé stesso.")
+    src_doc = db.get_document_detail(doc_id)
+    tgt_doc = db.get_document_detail(payload.target_doc_id)
+    if not src_doc or src_doc.get("is_deleted"):
+        raise HTTPException(status_code=404, detail=f"Documento orfano #{doc_id} non trovato.")
+    if not tgt_doc or tgt_doc.get("is_deleted"):
+        raise HTTPException(status_code=404, detail=f"Documento destinazione #{payload.target_doc_id} non trovato.")
+    if src_doc.get("is_locked") or tgt_doc.get("is_locked"):
+        raise HTTPException(status_code=423, detail="Uno dei due documenti è chiuso con lucchetto: sbloccalo prima di unire.")
+
+    db.create_document_snapshot(payload.target_doc_id, azione="PRE_UNISCI")
     try:
         res = merge_orphan_into_document(doc_id, payload.target_doc_id)
     except LookupError as exc:
@@ -209,10 +229,17 @@ def api_document_pdf(doc_id: int) -> FileResponse:
 
 @router.put("/documents/{doc_id}", dependencies=[Depends(verify_local_mutation)])
 def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Aggiorna documento e righe applicando Regole 1–4 (precedenza imponibile, bobine numeriche, no fallback DDT)."""
+    """Aggiorna documento e righe applicando Regole 1–4, snapshot Undo Liv. 2 e protezione lucchetto."""
     existing = db.get_document_detail(doc_id)
-    if not existing:
+    if not existing or existing.get("is_deleted"):
         raise HTTPException(status_code=404, detail="Documento non trovato.")
+    if str(existing.get("locked_at") or "").strip():
+        raise HTTPException(
+            status_code=423,
+            detail="Documento chiuso con lucchetto: sbloccalo prima di modificare.",
+        )
+
+    db.create_document_snapshot(doc_id, azione="SALVA")
 
     fornitore = str(payload.get("fornitore", existing.get("fornitore") or "")).strip()
     dest_nome = str(payload.get("destinatario_nome", existing.get("destinatario_nome") or "")).strip()
@@ -246,6 +273,11 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         else existing.get("controvalore_eur")
     )
     nota_a_mano = str(payload.get("nota_a_mano", existing.get("nota_a_mano") or "")).strip()
+    pagato_al_ritiro = (
+        1
+        if bool(payload.get("pagato_al_ritiro", existing.get("pagato_al_ritiro", 0)))
+        else 0
+    )
     if valuta == "EUR":
         tasso_cambio = None
         controvalore_eur = None
@@ -305,6 +337,7 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
                 totale_dichiarato=?, imponibile=?, iva_importo=?, totale_ivato=?, data_scadenza=?,
                 riferimenti_ddt=?, squadratura=?, stato=?, motivo_revisione=?,
                 valuta=?, area_fiscale=?, tasso_cambio=?, controvalore_eur=?, nota_a_mano=?,
+                pagato_al_ritiro=?,
                 updated_by_device=?, updated_at=datetime('now', 'localtime')
             WHERE id=?
             """,
@@ -314,6 +347,7 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
                 totale_dich, imponibile, iva_imp, tot_ivato, data_scad,
                 rif_ddt, squad, stato_final, motivo_rev,
                 valuta, area_fiscale, tasso_cambio, controvalore_eur, nota_a_mano,
+                pagato_al_ritiro,
                 db.get_setting("device_id"), doc_id,
             ),
         )
@@ -323,13 +357,14 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
                 conn.execute(
                     """
                     INSERT INTO righe (
-                        documento_id, codice_articolo, codice_bobina, descrizione, unita_misura,
+                        documento_id, codice_articolo, codice_fornitore, codice_bobina, descrizione, unita_misura,
                         quantita, moltiplicatore, prezzo_unitario, sconti, prezzo_netto,
                         importo_calcolato, importo_dichiarato, aliquota_iva, note
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        doc_id, r["codice_articolo"], r.get("codice_bobina", ""), r["descrizione"], r["unita_misura"],
+                        doc_id, r["codice_articolo"], r.get("codice_fornitore", ""), r.get("codice_bobina", ""),
+                        r["descrizione"], r["unita_misura"],
                         r["quantita"], r["moltiplicatore"], r["prezzo_unitario"], r["sconti"], r["prezzo_netto"],
                         r["importo_calcolato"], r["importo_dichiarato"], r["aliquota_iva"], r["note"],
                     ),
@@ -340,22 +375,125 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True, "document": updated}
 
 
-@router.delete("/documents/{doc_id}", dependencies=[Depends(verify_local_mutation)])
-def api_document_delete(doc_id: int) -> Dict[str, Any]:
-    if not db.delete_document(doc_id):
+@router.post("/documents/{doc_id}/lock", dependencies=[Depends(verify_local_mutation)])
+def api_document_lock(doc_id: int, payload: Optional[LockDocPayload] = None) -> Dict[str, Any]:
+    """Chiude il lucchetto del documento registrando locked_at (richiede accettazione esplicita se ci sono note/mancanze residue)."""
+    doc = db.get_document_detail(doc_id)
+    if not doc or doc.get("is_deleted"):
         raise HTTPException(status_code=404, detail="Documento non trovato.")
-    db.add_log("WARN", "DELETE_DOC", f"Eliminato documento #{doc_id}", documento_id=doc_id)
-    return {"ok": True, "deleted_id": doc_id}
+    if doc.get("is_locked"):
+        return {"ok": True, "document": doc}
+    ack = bool(payload.acknowledge_notes) if payload else False
+    has_warnings = bool(
+        str(doc.get("motivo_revisione") or "").strip()
+        or str(doc.get("template_layout_warning") or "").strip()
+        or (doc.get("auto_corrections") or [])
+        or str(doc.get("stato") or "").upper() in ("DA_REVISIONARE", "SQUADRATURA", "DDT CIECO")
+    )
+    if has_warnings and not ack:
+        raise HTTPException(
+            status_code=409,
+            detail="Sono presenti note, correzioni automatiche o mancanze residue: conferma la presa visione prima di chiudere il lucchetto.",
+        )
+    with db.get_conn() as conn:
+        conn.execute(
+            "UPDATE documenti SET locked_at = datetime('now', 'localtime'), updated_at = datetime('now', 'localtime') WHERE id = ?",
+            (doc_id,),
+        )
+    db.add_log("INFO", "LOCK_DOC", f"Documento #{doc_id} chiuso con lucchetto (ack_notes={ack}).", documento_id=doc_id)
+    return {"ok": True, "document": db.get_document_detail(doc_id)}
+
+
+@router.post("/documents/{doc_id}/unlock", dependencies=[Depends(verify_local_mutation)])
+def api_document_unlock(doc_id: int) -> Dict[str, Any]:
+    """Sblocca un documento chiuso con lucchetto per consentire modifiche controllate."""
+    doc = db.get_document_detail(doc_id)
+    if not doc or doc.get("is_deleted"):
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    with db.get_conn() as conn:
+        conn.execute(
+            "UPDATE documenti SET locked_at = '', updated_at = datetime('now', 'localtime') WHERE id = ?",
+            (doc_id,),
+        )
+    db.add_log("INFO", "UNLOCK_DOC", f"Documento #{doc_id} sbloccato per modifica.", documento_id=doc_id)
+    return {"ok": True, "document": db.get_document_detail(doc_id)}
+
+
+@router.get("/documents/{doc_id}/snapshots")
+def api_document_snapshots(doc_id: int) -> Dict[str, Any]:
+    """Elenca le versioni salvate (ultime 10) per Undo Livello 2."""
+    if not db.get_document_detail(doc_id):
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    return {"ok": True, "snapshots": db.list_document_snapshots(doc_id)}
+
+
+@router.post("/documents/{doc_id}/restore-snapshot", dependencies=[Depends(verify_local_mutation)])
+def api_document_restore_snapshot(doc_id: int, payload: Optional[RestoreSnapshotPayload] = None) -> Dict[str, Any]:
+    """Ripristina l'ultimo snapshot salvato (o uno specifico) per Undo Livello 2."""
+    snap_id = payload.snapshot_id if payload else None
+    try:
+        restored = db.restore_document_snapshot(doc_id, snapshot_id=snap_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=423, detail=str(exc)) from exc
+    if not restored:
+        raise HTTPException(status_code=404, detail="Nessuna versione precedente disponibile per questo documento.")
+    db.add_log("INFO", "UNDO_SNAPSHOT", f"Ripristinato snapshot documento #{doc_id} (snap={snap_id or 'ultimo'}).", documento_id=doc_id)
+    return {"ok": True, "document": restored}
+
+
+@router.delete("/documents/{doc_id}", dependencies=[Depends(verify_local_mutation)])
+def api_document_delete(doc_id: int, permanent: bool = Query(default=False)) -> Dict[str, Any]:
+    """Di default sposta nel Cestino recuperabile (soft-delete Undo Liv. 3); blocca se il documento è chiuso con lucchetto."""
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    if doc.get("is_locked") and not doc.get("is_deleted"):
+        raise HTTPException(status_code=423, detail="Documento chiuso con lucchetto: sbloccalo prima di spostarlo nel Cestino o eliminarlo.")
+    if permanent:
+        if not db.delete_document(doc_id):
+            raise HTTPException(status_code=404, detail="Documento non trovato.")
+        db.add_log("WARN", "DELETE_DOC", f"Eliminato definitivamente documento #{doc_id}", documento_id=doc_id)
+        return {"ok": True, "deleted_id": doc_id, "trashed": False, "permanent": True}
+    if not db.soft_delete_document(doc_id):
+        raise HTTPException(status_code=404, detail="Documento non trovato o già nel Cestino.")
+    db.add_log("WARN", "TRASH_DOC", f"Documento #{doc_id} spostato nel Cestino.", documento_id=doc_id)
+    return {"ok": True, "deleted_id": doc_id, "trashed": True, "permanent": False}
+
+
+@router.get("/trash")
+def api_trash_list() -> Dict[str, Any]:
+    """Elenca i documenti nel Cestino recuperabile."""
+    return {"ok": True, "documents": db.list_deleted_documents()}
+
+
+@router.post("/trash/{doc_id}/restore", dependencies=[Depends(verify_local_mutation)])
+def api_trash_restore(doc_id: int) -> Dict[str, Any]:
+    """Ripristina un documento dal Cestino recuperabile."""
+    if not db.restore_deleted_document(doc_id):
+        raise HTTPException(status_code=404, detail="Documento non trovato nel Cestino.")
+    db.add_log("INFO", "RESTORE_DOC", f"Documento #{doc_id} ripristinato dal Cestino.", documento_id=doc_id)
+    return {"ok": True, "restored_id": doc_id, "document": db.get_document_detail(doc_id)}
+
+
+@router.delete("/trash", dependencies=[Depends(verify_local_mutation)])
+def api_trash_empty() -> Dict[str, Any]:
+    """Svuota definitivamente tutti i documenti presenti nel Cestino."""
+    removed = db.empty_trash()
+    db.add_log("WARN", "EMPTY_TRASH", f"Cestino svuotato definitivamente ({removed} documenti rimossi).")
+    return {"ok": True, "removed_count": removed}
 
 
 @router.post("/documents/{doc_id}/extract-pdf-pages", dependencies=[Depends(verify_local_mutation)])
 def api_document_extract_pdf_pages(doc_id: int, payload: ExtractPagesPayload) -> Dict[str, Any]:
     doc = db.get_document_detail(doc_id)
-    if not doc:
+    if not doc or doc.get("is_deleted"):
         raise HTTPException(status_code=404, detail="Documento non trovato.")
+    if doc.get("is_locked"):
+        raise HTTPException(status_code=423, detail="Documento chiuso con lucchetto: sbloccalo prima di modificare il PDF.")
     src_pdf = resolve_archived_path(doc.get("pdf_path"))
     if not src_pdf:
         raise HTTPException(status_code=404, detail="PDF archiviato non disponibile.")
+    db.create_document_snapshot(doc_id, azione="PRE_EXTRACT_PAGES")
 
     reader = PdfReader(str(src_pdf))
     total_pages = len(reader.pages)
@@ -414,11 +552,15 @@ def api_document_extract_pdf_pages(doc_id: int, payload: ExtractPagesPayload) ->
 
 def _run_document_reprocess(doc_id: int, mode: str = "pro", template_id: Optional[int] = None) -> Dict[str, Any]:
     doc = db.get_document_detail(doc_id)
-    if not doc:
+    if not doc or doc.get("is_deleted"):
         raise HTTPException(status_code=404, detail="Documento non trovato.")
+    if doc.get("is_locked"):
+        raise HTTPException(status_code=423, detail="Documento chiuso con lucchetto: sbloccalo prima di rielaborarlo.")
     src_pdf = resolve_archived_path(doc.get("pdf_path"))
     if not src_pdf:
         raise HTTPException(status_code=404, detail="PDF archiviato non disponibile per rielaborazione.")
+
+    db.create_document_snapshot(doc_id, azione=f"PRE_RIELABORA_{(mode or 'flash').strip().upper()}")
 
     mode_norm = (mode or "flash").strip().lower()
     force_pro = mode_norm == "pro"
@@ -552,6 +694,64 @@ def api_document_propose_template(doc_id: int) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/documents/reapply-metel", dependencies=[Depends(verify_local_mutation)])
+def api_reapply_metel() -> Dict[str, Any]:
+    """Azione locale a costo AI zero: riapplica la regola Comoli/METEL alle righe dei fornitori con template abilitato."""
+    from backend.domain.validators import split_metel_code_from_description
+
+    db.create_db_backup(keep=15, reason="pre_reapply_metel")
+    metel_keys = [
+        norm_vendor_key(str(t.get("fornitore_key") or ""))
+        for t in db.list_templates(only_active=True)
+        if int(t.get("estrai_codice_metel") or 0) == 1
+    ]
+    metel_keys = [k for k in metel_keys if k]
+    if not metel_keys:
+        return {"ok": True, "updated_rows": 0, "updated_docs": 0, "message": "Nessun template fornitore ha attiva l'opzione METEL."}
+
+    updated_rows = 0
+    updated_docs = 0
+    for d in db.list_documents():
+        if str(d.get("locked_at") or "").strip():
+            continue
+        f_norm = norm_vendor_key(str(d.get("fornitore") or ""))
+        if not any(k in f_norm or f_norm in k for k in metel_keys if f_norm):
+            continue
+        detail = db.get_document_detail(int(d["id"]))
+        if not detail:
+            continue
+        updates = []
+        for r in detail.get("righe") or []:
+            new_cod, new_desc, new_cf = split_metel_code_from_description(
+                str(r.get("codice_articolo") or ""),
+                str(r.get("descrizione") or ""),
+                str(r.get("codice_fornitore") or ""),
+                enable_metel=True,
+            )
+            if (new_cod, new_desc, new_cf) != (
+                str(r.get("codice_articolo") or ""),
+                str(r.get("descrizione") or ""),
+                str(r.get("codice_fornitore") or ""),
+            ):
+                updates.append((new_cod, new_desc, new_cf, int(r["id"])))
+        if updates:
+            db.create_document_snapshot(int(d["id"]), azione="PRE_METEL")
+            with db.get_conn() as conn:
+                conn.executemany(
+                    "UPDATE righe SET codice_articolo = ?, descrizione = ?, codice_fornitore = ? WHERE id = ?",
+                    updates,
+                )
+            updated_rows += len(updates)
+            updated_docs += 1
+    db.add_log("INFO", "METEL", f"Regola METEL riapplicata in locale: {updated_rows} righe su {updated_docs} documenti.")
+    return {
+        "ok": True,
+        "updated_rows": updated_rows,
+        "updated_docs": updated_docs,
+        "message": f"Aggiornate {updated_rows} righe su {updated_docs} documenti (costo AI zero).",
+    }
+
+
 @router.get("/reconcile")
 def api_reconcile(
     anno: Optional[int] = Query(default=None),
@@ -560,24 +760,53 @@ def api_reconcile(
     return {"ok": True, "report": reconcile_month(anno=anno, mese=mese)}
 
 
+def _format_export_date(iso_val: Any, fmt: str) -> str:
+    raw = str(iso_val or "").strip()
+    if len(raw) >= 10 and raw[4] == "-" and raw[7] == "-":
+        yyyy, mm, dd = raw[:4], raw[5:7], raw[8:10]
+        if fmt == "DD/MM/YY":
+            dpart = f"{dd}/{mm}/{yyyy[2:]}"
+        elif fmt == "MM/DD/YYYY":
+            dpart = f"{mm}/{dd}/{yyyy}"
+        elif fmt == "YYYY-MM-DD":
+            dpart = f"{yyyy}-{mm}-{dd}"
+        else:
+            dpart = f"{dd}/{mm}/{yyyy}"
+        if len(raw) >= 16 and raw[10] in (" ", "T"):
+            return f"{dpart} {raw[11:16]}"
+        return dpart
+    return raw
+
+
 @router.get("/export/excel")
 def api_export_excel() -> StreamingResponse:
     wb = Workbook()
     ws = wb.active
     ws.title = "Documenti"
+    date_fmt = db.get_setting("locale_date_format") or "DD/MM/YYYY"
+    text_case = (db.get_setting("text_case_mode") or "original").strip().lower()
     ws.append(
         [
             "ID", "Tipo", "Fornitore", "Numero", "Data", "Destinatario", "P.IVA",
-            "Tot. Calcolato", "Imponibile", "IVA", "Tot. Dichiarato", "Squadratura", "Stato", "Modello AI",
+            "Tot. Calcolato", "Imponibile", "IVA", "Tot. Dichiarato", "Squadratura",
+            "Stato", "Chiuso il", "Pagato al ritiro", "Modello AI",
         ]
     )
     for d in db.list_documents():
+        forn = str(d.get("fornitore") or "")
+        dest = str(d.get("destinatario_nome") or "")
+        if text_case == "upper":
+            forn = forn.upper()
+            dest = dest.upper()
         ws.append(
             [
-                d.get("id"), d.get("tipo_documento"), d.get("fornitore"), d.get("numero_ddt"),
-                d.get("data_ddt"), d.get("destinatario_nome"), d.get("destinatario_piva"),
+                d.get("id"), d.get("tipo_documento"), forn, d.get("numero_ddt"),
+                _format_export_date(d.get("data_ddt"), date_fmt), dest, d.get("destinatario_piva"),
                 d.get("totale_calcolato"), d.get("imponibile"), d.get("iva_importo"),
-                d.get("totale_dichiarato"), d.get("squadratura"), d.get("stato"), d.get("modello_ai"),
+                d.get("totale_dichiarato"), d.get("squadratura"), d.get("stato"),
+                _format_export_date(d.get("locked_at"), date_fmt),
+                "SÌ" if int(d.get("pagato_al_ritiro") or 0) == 1 else "NO",
+                d.get("modello_ai"),
             ]
         )
     buf = io.BytesIO()

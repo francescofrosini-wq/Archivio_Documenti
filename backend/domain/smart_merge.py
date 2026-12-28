@@ -61,11 +61,18 @@ def save_extracted_document(
     nota_a_mano: str = "",
     template_usato_id: Optional[int] = None,
     template_layout_warning: str = "",
+    evidenza_trasporto: str = "",
+    is_scan: bool = False,
     azienda_id: str = DEFAULT_AZIENDA_ID,
 ) -> Tuple[int, str, bool]:
     """Salva o unisce (Smart Merge) un documento applicando regole contabili, regole post-Gemini (anche su scansioni) e tracciamento correzioni."""
     anno, mese, data_norm = parse_doc_date(data_ddt)
-    tipo_norm, ddt_guard_reason = enforce_no_blind_ddt_classification(tipo_documento, extracted_text=extracted_text)
+    tipo_norm, ddt_guard_reason = enforce_no_blind_ddt_classification(
+        tipo_documento,
+        extracted_text=extracted_text,
+        evidenza_trasporto=evidenza_trasporto,
+        is_scan=is_scan,
+    )
 
     # Regole utente eseguite ANCHE dopo Gemini (così funzionano al 100% sulle scansioni prive di testo locale!)
     active_rules = list_rules(only_active=True)
@@ -118,9 +125,14 @@ def save_extracted_document(
         existing = None
         if replace_existing and target_doc_id is not None:
             existing = conn.execute(
-                "SELECT id, stato, pdf_path FROM documenti WHERE id = ?", (int(target_doc_id),)
+                "SELECT id, stato, pdf_path, locked_at FROM documenti WHERE id = ? AND COALESCE(deleted_at, '') = ''",
+                (int(target_doc_id),),
             ).fetchone()
             if existing:
+                if str(existing["locked_at"] or "").strip():
+                    raise ValueError(
+                        f"Documento #{existing['id']} chiuso con lucchetto: sbloccalo prima di sovrascriverlo."
+                    )
                 conflict = conn.execute(
                     "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ?",
                     (ddt_key, int(existing["id"])),
@@ -134,7 +146,8 @@ def save_extracted_document(
                     )
         if existing is None:
             existing = conn.execute(
-                "SELECT id, stato, pdf_path FROM documenti WHERE ddt_key = ?", (ddt_key,)
+                "SELECT id, stato, pdf_path, locked_at FROM documenti WHERE ddt_key = ? AND COALESCE(deleted_at, '') = ''",
+                (ddt_key,),
             ).fetchone()
 
         if existing and replace_existing:
@@ -150,7 +163,16 @@ def save_extracted_document(
             )
         elif existing:
             doc_id = int(existing["id"])
-            # Protezione Smart Merge su documenti gia' confermati OK: non mescolare silenziosamente nuove righe!
+            existing_locked = str(existing["locked_at"] or "").strip() if "locked_at" in existing.keys() else ""
+            # Protezione Smart Merge su documenti chiusi con lucchetto o già confermati OK
+            if existing_locked:
+                add_log(
+                    "WARN",
+                    "SMART_MERGE",
+                    f"Doc #{doc_id} ({ddt_key[:12]}) chiuso con lucchetto ({existing_locked}): fusione automatica bloccata.",
+                    documento_id=doc_id,
+                )
+                return doc_id, str(existing["stato"] or "OK"), False
             if str(existing["stato"] or "").upper() == "OK":
                 add_log(
                     "WARN",
@@ -165,7 +187,7 @@ def save_extracted_document(
             prev_rows = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT codice_articolo, codice_bobina, descrizione, unita_misura, quantita, moltiplicatore, "
+                    "SELECT codice_articolo, codice_fornitore, codice_bobina, descrizione, unita_misura, quantita, moltiplicatore, "
                     "prezzo_unitario, sconti, prezzo_netto, importo_calcolato, importo_dichiarato, "
                     "aliquota_iva, note FROM righe WHERE documento_id = ? ORDER BY id ASC",
                     (doc_id,),
@@ -214,14 +236,14 @@ def save_extracted_document(
             motivi.append("Documento emesso dalla propria azienda (possibile preventivo/offerta in uscita).")
 
         # Rilevazione deterministica DDT CIECO: anche se Gemini ha lasciato ddt_cieco=False,
-        # un DDT con righe tutte a prezzo 0 e senza imponibile/totale dichiarato e' un DDT CIECO.
+        # un DDT con righe tutte a prezzo 0 e imponibile/totale dichiarato nulli o 0.0 e' un DDT CIECO.
         if (
             not ddt_cieco
             and tipo_norm == "DDT"
             and len(righe_to_insert) > 0
             and tot_calc == 0.0
-            and imponibile is None
-            and totale_dichiarato is None
+            and (imponibile is None or float(imponibile) == 0.0)
+            and (totale_dichiarato is None or float(totale_dichiarato) == 0.0)
             and all(
                 float(r.get("prezzo_unitario") or 0.0) == 0.0
                 and (r.get("importo_dichiarato") is None or float(r.get("importo_dichiarato") or 0.0) == 0.0)
@@ -280,6 +302,11 @@ def save_extracted_document(
             extra_obj["auto_corrections"] = combined_corr
         else:
             extra_obj["auto_corrections"] = auto_corrections
+        # Normalizzazione automatica Destinatario quando corrisponde alla propria azienda (V012-02)
+        comp_official_name = str(prof.get("nome") or "").strip()
+        if ok_comp and comp_official_name and destinatario_nome and destinatario_nome.strip() != comp_official_name:
+            extra_obj["destinatario_originale"] = destinatario_nome.strip()
+            destinatario_nome = comp_official_name
         extra_json_str = json.dumps(extra_obj, ensure_ascii=False)
 
         if existing:
@@ -356,13 +383,14 @@ def save_extracted_document(
             conn.execute(
                 """
                 INSERT INTO righe (
-                    documento_id, codice_articolo, codice_bobina, descrizione, unita_misura,
+                    documento_id, codice_articolo, codice_fornitore, codice_bobina, descrizione, unita_misura,
                     quantita, moltiplicatore, prezzo_unitario, sconti, prezzo_netto,
                     importo_calcolato, importo_dichiarato, aliquota_iva, note
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    doc_id, r["codice_articolo"], r.get("codice_bobina", ""), r["descrizione"], r["unita_misura"],
+                    doc_id, r["codice_articolo"], r.get("codice_fornitore", ""), r.get("codice_bobina", ""),
+                    r["descrizione"], r["unita_misura"],
                     r["quantita"], r["moltiplicatore"], r["prezzo_unitario"], r["sconti"], r["prezzo_netto"],
                     r["importo_calcolato"], r["importo_dichiarato"], r["aliquota_iva"], r["note"],
                 ),
@@ -379,15 +407,23 @@ def merge_orphan_into_document(source_doc_id: int, target_doc_id: int) -> Dict[s
         raise ValueError("Impossibile unire un documento con sé stesso.")
 
     with get_conn() as conn:
-        src_doc = conn.execute("SELECT * FROM documenti WHERE id = ?", (src_id,)).fetchone()
-        tgt_doc = conn.execute("SELECT * FROM documenti WHERE id = ?", (tgt_id,)).fetchone()
+        src_doc = conn.execute(
+            "SELECT * FROM documenti WHERE id = ? AND COALESCE(deleted_at, '') = ''", (src_id,)
+        ).fetchone()
+        tgt_doc = conn.execute(
+            "SELECT * FROM documenti WHERE id = ? AND COALESCE(deleted_at, '') = ''", (tgt_id,)
+        ).fetchone()
         if not src_doc:
             raise LookupError(f"Documento orfano #{src_id} non trovato.")
         if not tgt_doc:
             raise LookupError(f"Documento destinazione #{tgt_id} non trovato.")
+        if str(tgt_doc["locked_at"] or "").strip():
+            raise ValueError(f"Il documento destinazione #{tgt_id} è chiuso con lucchetto: sbloccalo prima di unire.")
+        if str(src_doc["locked_at"] or "").strip():
+            raise ValueError(f"Il documento #{src_id} è chiuso con lucchetto: sbloccalo prima di unire.")
 
         row_cols = (
-            "codice_articolo, codice_bobina, descrizione, unita_misura, quantita, moltiplicatore, "
+            "codice_articolo, codice_fornitore, codice_bobina, descrizione, unita_misura, quantita, moltiplicatore, "
             "prezzo_unitario, sconti, prezzo_netto, importo_calcolato, importo_dichiarato, "
             "aliquota_iva, note"
         )
@@ -474,13 +510,14 @@ def merge_orphan_into_document(source_doc_id: int, target_doc_id: int) -> Dict[s
             conn.execute(
                 """
                 INSERT INTO righe (
-                    documento_id, codice_articolo, codice_bobina, descrizione, unita_misura,
+                    documento_id, codice_articolo, codice_fornitore, codice_bobina, descrizione, unita_misura,
                     quantita, moltiplicatore, prezzo_unitario, sconti, prezzo_netto,
                     importo_calcolato, importo_dichiarato, aliquota_iva, note
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    tgt_id, r["codice_articolo"], r.get("codice_bobina", ""), r["descrizione"], r["unita_misura"],
+                    tgt_id, r["codice_articolo"], r.get("codice_fornitore", ""), r.get("codice_bobina", ""),
+                    r["descrizione"], r["unita_misura"],
                     r["quantita"], r["moltiplicatore"], r["prezzo_unitario"], r["sconti"], r["prezzo_netto"],
                     r["importo_calcolato"], r["importo_dichiarato"], r["aliquota_iva"], r["note"],
                 ),

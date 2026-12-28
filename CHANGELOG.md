@@ -4,6 +4,30 @@ Tutte le modifiche rilevanti del progetto vengono annotate qui in italiano chiar
 
 ---
 
+## [0.1.2] — 2026-12-28 (Collaudo Edge Dark, Lucchetto 🔒, Undo 3 Livelli, PDF.js Offline, Comoli METEL & Localizzazione)
+### Aggiunto
+- **Dominio, Estrazione & Contabilità (`m005`, `SCHEMA_VERSION = 5`):**
+  - Regola 4 estesa alle scansioni OCR tramite campo validato deterministicamente `evidenza_trasporto`.
+  - Rilevazione deterministica `DDT CIECO` anche quando imponibile/totale dichiarato valgono `0,00`.
+  - Pulizia riferimenti `Collo ...` dalla descrizione spostati nelle `note` della riga articolo.
+  - Regola **Comoli / METEL** (`AAABBBBBBBB` -> `codice_articolo` + `codice_fornitore`) configurabile per template fornitore con azione locale **`⚡ Riapplica METEL`** a costo AI zero e backup automatico.
+  - Arrotondamento commerciale italiano **`Decimal` `ROUND_HALF_UP`** globale (`0,005 → 0,01`), opzioni arrotondamento per template (`TOTALE_RIGA` vs `NETTO_UNITARIO` 2/3/4 dec.), normalizzazione automatica `Destinatario` su ragione sociale aziendale (originale preservato in `extra_json`) e flag **`💳 Pagato al ritiro`**.
+  - Griglia in Impostazioni per **Tipi Documento Secondari** (`CONTO_VISIONE`, `OFFERTA`, `PREVENTIVO`, `LISTINO`, `TRASFERIMENTO_INTERNO`, `ALLEGATO_COLLO`) con scelta `DA_REVISIONARE` / `ARCHIVIA` / `SCARTA`.
+- **Lucchetto `🔒`, Undo `↩` a 3 Livelli & Navigazione Corretta:**
+  - **Lucchetto trasversale:** chiusura documento con accettazione esplicita di note/mancanze residue e registrazione `locked_at` (sola lettura, blocco `PUT` con `423` e blocco Smart Merge); sblocco con `F2` / `Shift+F11` (profili *Stile Danea* e *Standard*); sezione critica Impostazioni (Azienda/Sync/Reset) protetta da lucchetto.
+  - **Undo Liv. 1** (`↩ Annulla` / `Ctrl+Z` in scheda prima di salvare), **Undo Liv. 2** (snapshot automatici pre-`Salva`/`Rielabora`/`Unisci`, ultime 10 versioni ripristinabili) e **Undo Liv. 3** (**Cestino recuperabile** soft-delete `/cestino` con ripristino 1-clic e svuotamento solo con doppia conferma).
+  - Inversione navigazione corretta: **`◀ Prec.`** decrementa ID, **`Succ. ▶`** incrementa ID, con avviso modifiche non salvate prima di uscire.
+  - Modale **`❓ Guida rapida & Scorciatoie`** integrata nell'interfaccia e aggiornata in `docs/guida_ufficio.md`.
+- **Nuovo Layout Scheda (Variante 4 + Barra Compatta Variante 3), PDF.js Locale & UI:**
+  - Barra superiore su 1 riga con `⇄ Inverti PDF`, `◫ PDF` evidenziato e persistente, `Azioni ▾`, striscia riassuntiva compatta, 3 schede (`📋 Righe`, `🧾 Testata & Fiscale`, `🔧 Note & Correzioni`) e pannelli sinistro/destro alla **stessa altezza** con scroll interno indipendente.
+  - Sidebar ancorabile / a scomparsa (`📌`) con data/ora compatta senza secondi (nascondibile).
+  - Viewer **PDF.js 4.10.38 locale** (Apache 2.0, 100% offline, zero Node.js) in `frontend/vendor/pdfjs/`: manina trascinamento col clic premuto (`✋`), zoom `Ctrl+rotella`, rotazione `↻ 90°` al volo e header PDF su 1 sola riga.
+  - Fix `dragOverlay` attivo solo su veri file trascinati (`Files`), scrollbar sottili coordinate coi temi Dark/Chiaro, colonna `Codice` larga + `Cod. Forn.`, tooltip e legenda sulle righe gialle con scarto, spunta *Dettagli tecnici* (spenta di default) e **4 preset Font Family** offline.
+  - Fix Poka-Yoke: pulsante *Aggiungi alias* nascosto automaticamente quando il conflitto è su **P.IVA diversa**.
+- **Profilo di Localizzazione per installazione:** Date (`GG/MM/AAAA`, `GG/MM/AA`, ISO, US), Numeri (`1.234,56`, CH, US + tastierino `.`/`,`) e stile testi (`Mantieni originale` vs `TUTTO MAIUSCOLO`) mantenendo ISO/numeri puri in SQLite, applicati anche all'export Excel.
+
+---
+
 ## [0.1.1] — 2026-12-26 (Scansioni Reali, 35–50+ Template Multi-Tipo, Guardie Contabili, Unione Orfani & Comodità UI)
 ### Aggiunto
 - **Livello 1 — Precontrollo Scansioni & Blocchi Grandi (zero consumo AI):**

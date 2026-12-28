@@ -9,6 +9,7 @@ from backend.storage.migrations import (
     m002_job_queue,
     m003_v011_schema,
     m004_fix_regole_versioni_fk,
+    m005_v012_schema,
 )
 from backend.version import APP_VERSION, SCHEMA_VERSION
 
@@ -19,6 +20,7 @@ MIGRATIONS: List[MigrationSpec] = [
     (2, "002_job_queue", m002_job_queue.upgrade),
     (3, "003_v011_schema", m003_v011_schema.upgrade),
     (4, "004_fix_regole_versioni_fk", m004_fix_regole_versioni_fk.upgrade),
+    (5, "005_v012_schema", m005_v012_schema.upgrade),
 ]
 
 

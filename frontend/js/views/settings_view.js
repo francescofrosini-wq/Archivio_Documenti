@@ -1,15 +1,32 @@
-/* Vista Impostazioni in 4 sezioni: Aspetto/UI, Comportamento AI & Scansioni, Azienda & Sync 2 PC, Log & Diagnostica (V011-05) */
+/* Vista Impostazioni: Aspetto/Font/Scorciatoie, Localizzazione, Tipi Secondari, AI, Azienda & Sync (con 🔒), Log & Diagnostica */
 
 import { apiDelete, apiJson, apiPostJson } from "../api.js";
 import {
+  DATE_FORMATS,
+  NUMBER_FORMATS,
+  formatLocalDate,
+  getDateFormat,
+  getNumberFormat,
+  getTextCaseMode,
+  setLocalizationPrefs,
+} from "../formatters.js";
+import {
   DENSITY_KEY,
+  FONT_FAMILY_KEY,
   FONT_KEY,
+  SHOW_TECH_KEY,
+  SIDEBAR_CLOCK_KEY,
   THEME_KEY,
+  applyFontFamily,
   applyFontSize,
+  applyShortcutProfile,
+  applyShowTechnical,
+  applySidebarClockVisibility,
   applyTableDensity,
   applyTheme,
   copyText,
   esc,
+  getShortcutProfile,
   showConfirm,
   toast,
   withBusy,
@@ -20,37 +37,62 @@ let currentLogLevel = "";
 let currentLogModulo = "";
 let currentLogQuery = "";
 let lastLoadedLogs = [];
+let criticalUnlocked = false;
+
+const SECONDARY_LABELS = {
+  CONTO_VISIONE: "Conto Visione",
+  OFFERTA: "Offerta",
+  PREVENTIVO: "Preventivo",
+  LISTINO: "Listino",
+  TRASFERIMENTO_INTERNO: "Trasferimento Interno",
+  ALLEGATO_COLLO: "Allegato Collo / Packing List",
+};
 
 export async function renderSettingsView(root, ctx) {
   const s = ctx.lastStatus || (await apiJson("/api/status"));
+  const secRes = await apiJson("/api/settings/secondary-types").catch(() => ({ policies: {} }));
+  const policies = secRes.policies || {};
   const p = s.company_profile || {};
   const syncSt = s.sync_status || {};
   const curTheme = localStorage.getItem(THEME_KEY) || "dark";
   const curFont = localStorage.getItem(FONT_KEY) || "normal";
+  const curFontFamily = localStorage.getItem(FONT_FAMILY_KEY) || s.ui_preferences?.font_family || "modern";
   const curDensity = localStorage.getItem(DENSITY_KEY) || "normal";
+  const curShortcuts = getShortcutProfile();
+  const showTech = localStorage.getItem(SHOW_TECH_KEY) === "1";
+  const showClock = localStorage.getItem(SIDEBAR_CLOCK_KEY) !== "0";
+  const curDateFmt = s.localization?.date_format || getDateFormat();
+  const curNumFmt = s.localization?.number_format || getNumberFormat();
+  const curTextCase = s.localization?.text_case_mode || getTextCaseMode();
   const autoProChecked = s.ai_auto_pro_on_squaring ? "checked" : "";
   const discardBlankChecked = s.discard_blank_default !== false ? "checked" : "";
+  const critDis = criticalUnlocked ? "" : "disabled";
 
   root.innerHTML = `
     <div class="page-header">
       <h1>⚙️ Impostazioni, Sync 2 PC &amp; Sistema</h1>
       <div class="inline-row">
         <button type="button" id="btnCopyDiagTop" class="sm primary">📋 Copia Diagnostica</button>
-        <span class="hint">Dati locali: <code>${esc(s.data_root || "")}</code></span>
+        <span class="hint tech-only">Dati locali: <code>${esc(s.data_root || "")}</code></span>
       </div>
     </div>
 
     <div class="panel" id="secAppearance">
-      <h3 style="margin-top:0;">1. 🎨 Aspetto &amp; Interfaccia (UI)</h3>
-      <div class="hint" style="margin-bottom:8px;">
-        Le preferenze di aspetto si sincronizzano in tempo reale su tutte le schede/finestre aperte sullo stesso PC.
-      </div>
+      <h3 style="margin-top:0;">1. 🎨 Aspetto, Font, Scorciatoie &amp; Localizzazione</h3>
       <div class="form-grid">
         <div class="field"><label for="sTheme">Tema</label>
           <select id="sTheme">
             <option value="dark" ${curTheme === "dark" ? "selected" : ""}>Scuro</option>
             <option value="light" ${curTheme === "light" ? "selected" : ""}>Chiaro</option>
             <option value="auto" ${curTheme === "auto" ? "selected" : ""}>Automatico (sistema)</option>
+          </select>
+        </div>
+        <div class="field"><label for="sFontFamily">Tipo di carattere (100% offline)</label>
+          <select id="sFontFamily">
+            <option value="modern" ${curFontFamily === "modern" ? "selected" : ""}>Sistema Moderno (Inter / Segoe UI)</option>
+            <option value="classic" ${curFontFamily === "classic" ? "selected" : ""}>Classico Ufficio</option>
+            <option value="readable" ${curFontFamily === "readable" ? "selected" : ""}>Alta Leggibilità</option>
+            <option value="tech" ${curFontFamily === "tech" ? "selected" : ""}>Tecnico (monospaziato)</option>
           </select>
         </div>
         <div class="field"><label for="sFont">Dimensione carattere</label>
@@ -63,94 +105,160 @@ export async function renderSettingsView(root, ctx) {
         </div>
         <div class="field"><label for="sDensity">Densità tabelle</label>
           <select id="sDensity">
-            <option value="compact" ${curDensity === "compact" ? "selected" : ""}>Compatta (più righe visibili)</option>
+            <option value="compact" ${curDensity === "compact" ? "selected" : ""}>Compatta</option>
             <option value="normal" ${curDensity === "normal" ? "selected" : ""}>Normale</option>
-            <option value="comfortable" ${curDensity === "comfortable" ? "selected" : ""}>Comoda (più spazio)</option>
+            <option value="comfortable" ${curDensity === "comfortable" ? "selected" : ""}>Comoda</option>
+          </select>
+        </div>
+        <div class="field"><label for="sShortcutProfile">Profilo scorciatoie sblocco</label>
+          <select id="sShortcutProfile">
+            <option value="danea" ${curShortcuts === "danea" ? "selected" : ""}>Stile Danea (F2 / Shift+F11)</option>
+            <option value="standard" ${curShortcuts === "standard" ? "selected" : ""}>Standard Windows/Web (F2)</option>
           </select>
         </div>
       </div>
+
+      <div class="inline-row" style="gap:16px;margin-bottom:10px;flex-wrap:wrap;">
+        <label class="inline-row" style="gap:6px;cursor:pointer;">
+          <input type="checkbox" id="sShowClock" ${showClock ? "checked" : ""} />
+          <span>Mostra data e ora in sidebar</span>
+        </label>
+        <label class="inline-row" style="gap:6px;cursor:pointer;">
+          <input type="checkbox" id="sShowTech" ${showTech ? "checked" : ""} />
+          <span>Mostra dettagli tecnici/diagnostici</span>
+        </label>
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:10px 0;" />
+      <div class="form-grid">
+        <div class="field"><label for="sLocaleDate">Formato date (visualizzazione &amp; export)</label>
+          <select id="sLocaleDate">
+            ${Object.entries(DATE_FORMATS).map(([k, lbl]) => `<option value="${k}" ${curDateFmt === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field"><label for="sLocaleNum">Formato numeri</label>
+          <select id="sLocaleNum">
+            ${Object.entries(NUMBER_FORMATS).map(([k, lbl]) => `<option value="${k}" ${curNumFmt === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field"><label for="sTextCase">Stile testi estratti</label>
+          <select id="sTextCase">
+            <option value="original" ${curTextCase === "original" ? "selected" : ""}>Mantieni struttura originale</option>
+            <option value="upper" ${curTextCase === "upper" ? "selected" : ""}>TUTTO MAIUSCOLO</option>
+          </select>
+        </div>
+      </div>
+      <button type="button" id="btnSaveLocale" class="primary sm">💾 Salva localizzazione &amp; aspetto</button>
+    </div>
+
+    <div class="panel" id="secSecondaryTypes">
+      <h3 style="margin-top:0;">2. 🗂️ Gestione Tipi Documento Secondari</h3>
+      <p class="hint" style="margin-top:0;">Scegli come trattare automaticamente i documenti non fiscali principali:</p>
+      <div class="table-wrap" style="max-height:none;margin-bottom:8px;">
+        <table>
+          <thead><tr><th>Tipo Documento</th><th>Comportamento Predefinito</th></tr></thead>
+          <tbody>
+            ${Object.entries(SECONDARY_LABELS).map(([code, label]) => `
+              <tr>
+                <td><strong>${esc(label)}</strong> <span class="hint tech-only">(${code})</span></td>
+                <td style="width:260px;">
+                  <select class="sec-type-sel" data-type-code="${code}">
+                    <option value="DA_REVISIONARE" ${(policies[code] || "ARCHIVIA") === "DA_REVISIONARE" ? "selected" : ""}>⛔ Da revisionare</option>
+                    <option value="ARCHIVIA" ${(policies[code] || "ARCHIVIA") === "ARCHIVIA" ? "selected" : ""}>📁 Archivia (senza allarme)</option>
+                    <option value="SCARTA" ${(policies[code] || "ARCHIVIA") === "SCARTA" ? "selected" : ""}>🗑️ Scarta automaticamente</option>
+                  </select>
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+      <button type="button" id="btnSaveSecondaryTypes" class="primary sm">💾 Salva regole tipi secondari</button>
     </div>
 
     <div class="panel" id="secAiBehavior">
-      <h3 style="margin-top:0;">2. 🤖 Comportamento AI &amp; Scansioni</h3>
-      <div class="alert-note" style="margin-bottom:10px;border-left:4px solid var(--primary);background:rgba(37,99,235,0.08);">
+      <h3 style="margin-top:0;">3. 🤖 Comportamento AI &amp; Scansioni</h3>
+      <div class="alert-note" style="margin-bottom:10px;border-left:4px solid var(--primary);background:rgba(37,99,235,0.08);color:var(--text);">
         <span>🔒</span>
         <span>
-          <strong>Avviso Privacy Aziendale — Google Gemini API (Pay-As-You-Go):</strong>
-          per elaborare DDT e fatture reali utilizza una chiave collegata al <strong>piano a consumo (Pay-As-You-Go)</strong> di Google AI Studio (pochi centesimi al mese) e non il piano gratuito: sul piano a pagamento Google non utilizza i tuoi documenti per addestrare i propri modelli. La chiave viene cifrata localmente con Windows DPAPI e <strong>non viene mai esportata</strong> nella cartella Sync.
+          <strong>Privacy Google Gemini (Pay-As-You-Go):</strong> usa una chiave a consumo (non il piano gratuito). La chiave viene cifrata localmente con Windows DPAPI e <strong>mai</strong> esportata nella cartella Sync.
         </span>
       </div>
       <div class="inline-row" style="margin-bottom:10px;">
-        <input id="sApiKey" type="password" placeholder="Inserisci nuova API Key Gemini (cifrata Windows DPAPI, mai esportata su Sync)" />
+        <input id="sApiKey" type="password" placeholder="Inserisci nuova API Key Gemini (cifrata Windows DPAPI)" />
         <button type="button" id="btnSaveApiKey" class="primary sm">Salva API Key</button>
         <span id="sApiKeySrc" class="badge info">Sorgente: ${esc(s.api_key_source || "NONE")}</span>
       </div>
-      <div class="form-grid">
-        <div class="field"><label for="sModelsFlash">Modelli Flash (ordine di priorità)</label><input id="sModelsFlash" value="${esc((s.models_flash || []).join(", "))}" /></div>
-        <div class="field"><label for="sModelsPro">Modelli PRO (rielaborazione / analisi)</label><input id="sModelsPro" value="${esc((s.models_pro || []).join(", "))}" /></div>
+      <div class="form-grid tech-only">
+        <div class="field"><label for="sModelsFlash">Modelli Flash (priorità)</label><input id="sModelsFlash" value="${esc((s.models_flash || []).join(", "))}" /></div>
+        <div class="field"><label for="sModelsPro">Modelli PRO (rielaborazione)</label><input id="sModelsPro" value="${esc((s.models_pro || []).join(", "))}" /></div>
       </div>
-      <div class="inline-row" style="margin-bottom:12px;">
+      <div class="inline-row tech-only" style="margin-bottom:10px;">
         <button type="button" id="btnDiscoverModels" class="sm">🔍 Rileva modelli da Google</button>
         <button type="button" id="btnSaveModels" class="sm">Salva modelli</button>
         <span id="sModelsOut" class="hint"></span>
       </div>
-      <hr style="border:none;border-top:1px solid var(--border);margin:10px 0;" />
-      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
-        <label class="inline-row" style="gap:8px;cursor:pointer;">
-          <input type="checkbox" id="sAutoProSquaring" ${autoProChecked} style="width:auto;" />
-          <span><strong>Passa automaticamente a Gemini PRO in caso di SQUADRATURA</strong> <span class="hint">(consigliato se hai quota PRO attiva)</span></span>
+      <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px;">
+        <label class="inline-row" style="gap:7px;cursor:pointer;">
+          <input type="checkbox" id="sAutoProSquaring" ${autoProChecked} />
+          <span><strong>Passa automaticamente a Gemini PRO in caso di SQUADRATURA</strong></span>
         </label>
-        <label class="inline-row" style="gap:8px;cursor:pointer;">
-          <input type="checkbox" id="sDiscardBlankDefault" ${discardBlankChecked} style="width:auto;" />
-          <span><strong>Scarta automaticamente i fogli bianchi (retro vuoto)</strong> durante il precontrollo scansioni</span>
+        <label class="inline-row" style="gap:7px;cursor:pointer;">
+          <input type="checkbox" id="sDiscardBlankDefault" ${discardBlankChecked} />
+          <span><strong>Scarta automaticamente i fogli bianchi (retro vuoto)</strong> durante il precontrollo</span>
         </label>
       </div>
       <div class="form-grid">
-        <div class="field"><label for="sBatchPages">Soglia blocco grande (pagine per sotto-blocco)</label><input id="sBatchPages" type="number" min="5" value="${esc(s.large_batch_max_pages ?? 25)}" /></div>
+        <div class="field"><label for="sBatchPages">Soglia blocco grande (pagine)</label><input id="sBatchPages" type="number" min="5" value="${esc(s.large_batch_max_pages ?? 25)}" /></div>
         <div class="field"><label for="sBatchMb">Soglia blocco grande (MB)</label><input id="sBatchMb" type="number" min="2" step="0.5" value="${esc(s.large_batch_max_mb ?? 15)}" /></div>
       </div>
       <button type="button" id="btnSaveAiPrefs" class="primary sm">💾 Salva preferenze AI &amp; Scansioni</button>
     </div>
 
     <div class="panel" id="secCompanySync">
-      <h3 style="margin-top:0;">3. 🏢 Profilo Azienda, Sync 2 PC &amp; Backup</h3>
+      <div class="page-header" style="margin-bottom:8px;">
+        <h3 style="margin:0;">4. ${criticalUnlocked ? "🔓" : "🔒"} Profilo Azienda, Sync 2 PC &amp; Backup</h3>
+        <button type="button" id="btnToggleCriticalLock" class="sm ${criticalUnlocked ? "ok" : "warn"}">
+          ${criticalUnlocked ? "🔒 Blocca modifiche" : "🔓 Sblocca per modificare"}
+        </button>
+      </div>
+      <div class="hint" style="margin-bottom:8px;">
+        ${criticalUnlocked ? "Modifiche sbloccate: al termine premi Blocca modifiche per proteggere questi dati." : "Sezione protetta da modifiche accidentali."}
+      </div>
       <div class="form-grid">
-        <div class="field"><label for="sAzNome">Ragione Sociale</label><input id="sAzNome" value="${esc(p.nome || "")}" /></div>
-        <div class="field"><label for="sAzPiva">Partita IVA</label><input id="sAzPiva" value="${esc(p.piva || "")}" /></div>
+        <div class="field"><label for="sAzNome">Ragione Sociale</label><input id="sAzNome" ${critDis} value="${esc(p.nome || "")}" /></div>
+        <div class="field"><label for="sAzPiva">Partita IVA</label><input id="sAzPiva" ${critDis} value="${esc(p.piva || "")}" /></div>
       </div>
       <div class="field" style="margin-bottom:10px;">
         <label for="sAzAlias">Alias riconosciuti (separati da virgola)</label>
         <div class="inline-row">
-          <input id="sAzAlias" value="${esc(p.alias || "")}" />
-          <button type="button" id="btnGenAliases" class="sm">✨ Genera alias</button>
-          <button type="button" id="btnSaveCompany" class="primary sm">Salva azienda</button>
+          <input id="sAzAlias" ${critDis} value="${esc(p.alias || "")}" />
+          <button type="button" id="btnGenAliases" class="sm" ${critDis}>✨ Genera alias</button>
+          <button type="button" id="btnSaveCompany" class="primary sm" ${critDis}>Salva azienda</button>
         </div>
       </div>
-      <hr style="border:none;border-top:1px solid var(--border);margin:12px 0;" />
-      <div class="hint" style="margin-bottom:6px;">
-        <strong>Sync 2 PC su reti diverse (Dropbox / OneDrive / Google Drive):</strong> ogni PC usa il proprio database locale veloce; la cartella Sync scambia snapshot verificati SHA-256 escludendo sempre segreti DPAPI.
-      </div>
+      <hr style="border:none;border-top:1px solid var(--border);margin:10px 0;" />
       <div class="inline-row" style="margin-bottom:8px;">
-        <input id="sSyncFolder" value="${esc(s.sync_folder || "")}" placeholder="Es. C:\\Users\\...\\Dropbox\\ArchivioDocumenti_Sync" />
-        <button type="button" id="btnSaveSyncFolder" class="sm">Salva percorso</button>
+        <input id="sSyncFolder" ${critDis} value="${esc(s.sync_folder || "")}" placeholder="Es. C:\\Users\\...\\Dropbox\\ArchivioDocumenti_Sync" />
+        <button type="button" id="btnSaveSyncFolder" class="sm" ${critDis}>Salva percorso</button>
       </div>
       <div class="inline-row" style="margin-bottom:8px;flex-wrap:wrap;">
         <button type="button" id="btnSyncExport" class="ok sm">⬆️ Esporta verso Sync</button>
         <button type="button" id="btnSyncImport" class="warn sm">⬇️ Importa da Sync</button>
         <button type="button" id="btnBackupNow" class="sm">💾 Crea Backup ora</button>
-        <button type="button" id="btnDbMaint" class="sm">🧹 Manutenzione VACUUM</button>
-        <button type="button" id="btnDbReset" class="err sm">💥 Reset Archivio</button>
-        <span id="sLastBackup" class="hint">Ultimo backup: ${esc(s.last_backup_at || "N/D")}</span>
+        <button type="button" id="btnDbMaint" class="sm" ${critDis}>🧹 Manutenzione</button>
+        <button type="button" id="btnDbReset" class="err sm" ${critDis}>💥 Reset Archivio</button>
+        <span id="sLastBackup" class="hint">Ultimo backup: ${esc(s.last_backup_at ? formatLocalDate(s.last_backup_at) : "N/D")}</span>
       </div>
       <div id="sSyncMsg" class="hint">${esc(syncSt.message || "")}</div>
     </div>
 
     <div class="panel" id="secLogsDiag">
       <div class="page-header" style="margin-bottom:8px;">
-        <h3 style="margin:0;">4. 📜 Log Applicativi &amp; Diagnostica</h3>
+        <h3 style="margin:0;">5. 📜 Log Applicativi &amp; Diagnostica</h3>
         <div class="inline-row" style="flex-wrap:wrap;">
           <button type="button" id="btnCopyLogs" class="sm">📋 Copia log filtrati</button>
-          <button type="button" id="btnCopyDiag" class="sm primary">📋 Copia Diagnostica (zero segreti)</button>
+          <button type="button" id="btnCopyDiag" class="sm primary">📋 Copia Diagnostica</button>
           <button type="button" id="btnClearLogs" class="sm">🗑️ Pulisci log</button>
         </div>
       </div>
@@ -161,11 +269,11 @@ export async function renderSettingsView(root, ctx) {
           <button type="button" class="sm ${currentLogLevel === "WARN" ? "warn" : ""}" data-log-lvl="WARN">WARN</button>
           <button type="button" class="sm ${currentLogLevel === "INFO" ? "primary" : ""}" data-log-lvl="INFO">INFO</button>
         </div>
-        <input id="logFilterModulo" placeholder="Modulo (es. AI, SYNC, SMART_MERGE)" value="${esc(currentLogModulo)}" style="width:220px;" />
+        <input id="logFilterModulo" placeholder="Modulo" value="${esc(currentLogModulo)}" style="width:180px;" />
         <input id="logFilterQuery" class="grow" placeholder="Cerca nei messaggi..." value="${esc(currentLogQuery)}" />
         <button type="button" id="btnRefreshLogs" class="sm">🔄 Filtra</button>
       </div>
-      <div class="table-wrap" style="max-height:300px;">
+      <div class="table-wrap" style="max-height:280px;">
         <table>
           <thead><tr><th>Data</th><th>Liv.</th><th>Modulo</th><th>Messaggio</th></tr></thead>
           <tbody id="logsTbody"></tbody>
@@ -174,7 +282,7 @@ export async function renderSettingsView(root, ctx) {
     </div>
   `;
 
-  bindSettingsEvents(ctx);
+  bindSettingsEvents(ctx, root);
   await loadLogsTable();
 }
 
@@ -189,7 +297,7 @@ async function loadLogsTable() {
   lastLoadedLogs = d.logs || [];
   tb.innerHTML = lastLoadedLogs.map((l) => `
     <tr>
-      <td>${esc(l.created_at)}</td>
+      <td>${esc(formatLocalDate(l.created_at))}</td>
       <td><span class="badge ${l.livello === "ERROR" ? "err" : (l.livello === "WARN" ? "warn" : "info")}">${esc(l.livello)}</span></td>
       <td>${esc(l.modulo)}</td>
       <td>${esc(l.messaggio)}</td>
@@ -202,13 +310,58 @@ async function copyDiagnosticsReport(btn) {
   await copyText(d.text || "", btn, "Diagnostica copiata negli appunti (zero segreti)");
 }
 
-function bindSettingsEvents(ctx) {
-  // 1. Aspetto & UI
+function bindSettingsEvents(ctx, root) {
   document.getElementById("sTheme")?.addEventListener("change", (e) => applyTheme(e.target.value, true));
   document.getElementById("sFont")?.addEventListener("change", (e) => applyFontSize(e.target.value, true));
+  document.getElementById("sFontFamily")?.addEventListener("change", (e) => applyFontFamily(e.target.value, true));
   document.getElementById("sDensity")?.addEventListener("change", (e) => applyTableDensity(e.target.value, true));
+  document.getElementById("sShortcutProfile")?.addEventListener("change", (e) => applyShortcutProfile(e.target.value, true));
+  document.getElementById("sShowClock")?.addEventListener("change", (e) => applySidebarClockVisibility(e.target.checked, true));
+  document.getElementById("sShowTech")?.addEventListener("change", (e) => applyShowTechnical(e.target.checked, true));
 
-  // 2. Comportamento AI & Scansioni
+  document.getElementById("btnSaveLocale")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const dateFormat = document.getElementById("sLocaleDate")?.value || "DD/MM/YYYY";
+    const numberFormat = document.getElementById("sLocaleNum")?.value || "IT";
+    const textCaseMode = document.getElementById("sTextCase")?.value || "original";
+    const fontFamily = document.getElementById("sFontFamily")?.value || "modern";
+    const shortcutProfile = document.getElementById("sShortcutProfile")?.value || "danea";
+    const showTechnical = Boolean(document.getElementById("sShowTech")?.checked);
+    const showClock = Boolean(document.getElementById("sShowClock")?.checked);
+
+    await Promise.all([
+      apiPostJson("/api/settings/localization", {
+        date_format: dateFormat,
+        number_format: numberFormat,
+        text_case_mode: textCaseMode,
+      }),
+      apiPostJson("/api/settings/ui-preferences", {
+        font_family: fontFamily,
+        shortcut_profile: shortcutProfile,
+        show_technical: showTechnical,
+        show_sidebar_clock: showClock,
+        text_case_mode: textCaseMode,
+      }),
+    ]);
+    setLocalizationPrefs({ dateFormat, numberFormat, textCaseMode });
+    broadcastEvent("LOCALIZATION_CHANGED", { dateFormat, numberFormat, textCaseMode });
+    if (ctx.refreshStatus) await ctx.refreshStatus();
+    toast("Preferenze di aspetto e localizzazione salvate");
+  }));
+
+  document.getElementById("btnSaveSecondaryTypes")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const policies = {};
+    document.querySelectorAll(".sec-type-sel").forEach((sel) => {
+      policies[sel.dataset.typeCode] = sel.value;
+    });
+    await apiPostJson("/api/settings/secondary-types", { policies });
+    toast("Regole per i tipi documento secondari salvate");
+  }));
+
+  document.getElementById("btnToggleCriticalLock")?.addEventListener("click", async () => {
+    criticalUnlocked = !criticalUnlocked;
+    await renderSettingsView(root, ctx);
+  });
+
   document.getElementById("btnSaveApiKey")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const res = await apiPostJson("/api/settings/api-key", { api_key: document.getElementById("sApiKey").value });
     document.getElementById("sApiKey").value = "";
@@ -238,7 +391,6 @@ function bindSettingsEvents(ctx) {
     if (ctx.refreshStatus) await ctx.refreshStatus();
   }));
 
-  // 3. Azienda & Sync 2 PC
   document.getElementById("btnGenAliases")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const d = await apiPostJson("/api/settings/company/aliases", { azienda_nome: document.getElementById("sAzNome").value });
     document.getElementById("sAzAlias").value = (d.aliases || []).join(", ");
@@ -281,9 +433,6 @@ function bindSettingsEvents(ctx) {
     const d = await apiPostJson("/api/backup");
     toast(`Backup creato: ${d.backup || "OK"}`);
     if (ctx.refreshStatus) await ctx.refreshStatus();
-    const st = ctx.lastStatus || (await apiJson("/api/status"));
-    const lbl = document.getElementById("sLastBackup");
-    if (lbl) lbl.textContent = `Ultimo backup: ${st.last_backup_at || "appena creato"}`;
   }));
   document.getElementById("btnDbMaint")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     await apiPostJson("/api/db/maintenance");
@@ -299,7 +448,6 @@ function bindSettingsEvents(ctx) {
     if (ctx.refreshStatus) await ctx.refreshStatus();
   });
 
-  // 4. Log & Diagnostica
   document.querySelectorAll("[data-log-lvl]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       currentLogLevel = btn.dataset.logLvl || "";
@@ -317,12 +465,9 @@ function bindSettingsEvents(ctx) {
     await loadLogsTable();
   };
   document.getElementById("btnRefreshLogs")?.addEventListener("click", applyLogFilters);
-  document.getElementById("logFilterModulo")?.addEventListener("keydown", (e) => { if (e.key === "Enter") applyLogFilters(); });
-  document.getElementById("logFilterQuery")?.addEventListener("keydown", (e) => { if (e.key === "Enter") applyLogFilters(); });
   document.getElementById("btnCopyLogs")?.addEventListener("click", (e) => {
-    const header = `=== LOG APPLICATIVI (livello=${currentLogLevel || "TUTTI"}, modulo=${currentLogModulo || "TUTTI"}, righe=${lastLoadedLogs.length}) ===`;
     const body = lastLoadedLogs.map((l) => `[${l.created_at}] [${l.livello}] [${l.modulo}] ${l.messaggio}`).join("\n");
-    copyText(`${header}\n${body || "Nessun log."}`, e.currentTarget, "Log filtrati copiati negli appunti");
+    copyText(body || "Nessun log.", e.currentTarget, "Log filtrati copiati");
   });
   document.getElementById("btnCopyDiag")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => copyDiagnosticsReport(e.currentTarget)));
   document.getElementById("btnCopyDiagTop")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => copyDiagnosticsReport(e.currentTarget)));

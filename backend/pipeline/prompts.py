@@ -97,12 +97,13 @@ class DocumentoEstratto(BaseModel):
     qualita_scansione: str = Field(default="BUONA")
     nota_scansione: str = Field(default="")
     nota_a_mano: str = Field(default="")
+    evidenza_trasporto: str = Field(default="")
     righe: List[RigaEstratta] = Field(default_factory=list)
 
     @field_validator(
         "fornitore", "destinatario_nome", "destinatario_piva", "tipo_documento",
         "numero_documento", "data_documento", "valuta", "area_fiscale",
-        "qualita_scansione", "nota_scansione", "nota_a_mano",
+        "qualita_scansione", "nota_scansione", "nota_a_mano", "evidenza_trasporto",
         mode="before",
     )
     @classmethod
@@ -181,7 +182,7 @@ def build_extraction_prompt(templates_block: Optional[str] = None, free_reading:
         "\"totale_documento_dichiarato\": null, \"imponibile\": null, \"iva_importo\": null, "
         "\"totale_ivato\": null, \"data_scadenza\": null, \"riferimenti_ddt\": null, "
         "\"ddt_cieco\": false, \"ha_pagina_successiva\": false, \"valuta\": \"EUR\", \"area_fiscale\": \"IT\", "
-        "\"qualita_scansione\": \"BUONA\", \"nota_scansione\": \"\", \"nota_a_mano\": \"\", "
+        "\"qualita_scansione\": \"BUONA\", \"nota_scansione\": \"\", \"nota_a_mano\": \"\", \"evidenza_trasporto\": \"\", "
         "\"righe\": [{\"codice_articolo\": \"\", \"codice_bobina\": \"\", \"descrizione\": \"\", "
         "\"unita_misura\": \"\", \"quantita\": 0, \"moltiplicatore\": 1, \"prezzo_unitario\": 0, "
         "\"sconti\": \"0\", \"prezzo_netto\": 0, \"importo_dichiarato\": null, \"aliquota_iva\": null, "

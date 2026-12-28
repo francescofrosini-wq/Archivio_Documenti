@@ -1,8 +1,9 @@
-/* Vista Archivio Documenti: filtri indipendenti per finestra (sessionStorage), KPI e apertura multi-finestra */
+/* Vista Archivio Documenti: filtri indipendenti per finestra, localizzazione e indicatori 🔒/🔧/💳 */
 
 import { apiJson } from "../api.js";
+import { applyTextCase, formatLocalDate, formatLocalEuro, formatLocalNumber } from "../formatters.js";
 import { getTabState, setTabState } from "../router.js";
-import { esc, formatEuro, statusBadgeClass, toast } from "../ui_helpers.js";
+import { esc, statusBadgeClass, toast } from "../ui_helpers.js";
 import { openInNewWindow } from "../window_sync.js";
 
 const NUMERIC_SORT = new Set(["id", "totale_calcolato", "squadratura", "imponibile", "totale_dichiarato"]);
@@ -27,6 +28,7 @@ export async function renderDocumentsView(root, ctx) {
       <h1>📄 Archivio Documenti</h1>
       <div class="inline-row">
         <a href="/ingresso" class="btn-inline primary" data-nav="/ingresso">📥 Carica PDF</a>
+        <a href="/cestino" class="btn-inline sm" data-nav="/cestino">🗑️ Cestino</a>
         <button type="button" id="btnDocsRefresh" class="sm">🔄 Aggiorna</button>
       </div>
     </div>
@@ -50,7 +52,7 @@ export async function renderDocumentsView(root, ctx) {
         </select>
         <select id="fTipo">
           <option value="">Tutti i tipi</option>
-          ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "CONTO_VISIONE", "OFFERTA", "PREVENTIVO", "LISTINO", "DA_REVISIONARE"]
+          ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "CONTO_VISIONE", "OFFERTA", "PREVENTIVO", "LISTINO", "TRASFERIMENTO_INTERNO", "ALLEGATO_COLLO", "DA_REVISIONARE"]
             .map((t) => `<option value="${t}" ${f.tipo === t ? "selected" : ""}>${t}</option>`).join("")}
         </select>
         <select id="fStato">
@@ -75,7 +77,7 @@ export async function renderDocumentsView(root, ctx) {
               <th class="num">Imponibile / Rif.</th>
               <th class="num sortable" data-sort="squadratura">Squad.</th>
               <th class="sortable" data-sort="stato">Stato</th>
-              <th>AI</th>
+              <th class="tech-only">AI</th>
               <th></th>
             </tr>
           </thead>
@@ -190,24 +192,28 @@ function renderDocsRows(ctx) {
     return String(a[f.sortField] ?? "").localeCompare(String(b[f.sortField] ?? ""), "it") * (f.sortAsc ? 1 : -1);
   });
 
-  tb.innerHTML = rows.map((d) => `
+  tb.innerHTML = rows.map((d) => {
+    const lockedTip = d.locked_at ? `Chiuso il ${formatLocalDate(d.locked_at)}` : "";
+    return `
     <tr class="clickable" data-doc-id="${d.id}">
       <td><strong>#${d.id}</strong></td>
       <td>${esc(d.tipo_documento)}</td>
-      <td>${esc(d.fornitore)}</td>
+      <td>${esc(applyTextCase(d.fornitore))}</td>
       <td>${esc(d.numero_ddt)}</td>
-      <td>${esc(d.data_ddt)}</td>
-      <td class="num">${formatEuro(d.totale_calcolato)}</td>
-      <td class="num">${formatEuro(d.imponibile ?? d.totale_dichiarato)}</td>
-      <td class="num">${d.squadratura != null ? Number(d.squadratura).toFixed(2) : "--"}</td>
+      <td>${esc(formatLocalDate(d.data_ddt))}</td>
+      <td class="num">${formatLocalEuro(d.totale_calcolato)}</td>
+      <td class="num">${formatLocalEuro(d.imponibile ?? d.totale_dichiarato)}</td>
+      <td class="num">${d.squadratura != null ? formatLocalNumber(d.squadratura, 2) : "--"}</td>
       <td>
-        <span class="badge ${statusBadgeClass(d.stato)}">${esc(d.stato)}</span>
-        ${(d.auto_corrections_count || 0) > 0 ? `<span title="${d.auto_corrections_count} correzioni automatiche applicate" style="margin-left:4px;cursor:help;">🔧</span>` : ""}
+        <span class="badge ${statusBadgeClass(d.stato)}" title="${esc(lockedTip)}">${d.is_locked ? "🔒 " : ""}${esc(d.stato)}</span>
+        ${(d.auto_corrections_count || 0) > 0 ? `<span title="${d.auto_corrections_count} correzioni automatiche applicate" style="margin-left:3px;cursor:help;">🔧</span>` : ""}
+        ${Number(d.pagato_al_ritiro || 0) === 1 ? `<span title="Pagato al ritiro" style="margin-left:3px;cursor:help;">💳</span>` : ""}
       </td>
-      <td class="hint">${esc(d.modello_ai || "")}</td>
+      <td class="hint tech-only">${esc(d.modello_ai || "")}</td>
       <td><button type="button" class="sm nav-popout" data-pop-doc="${d.id}" title="Apri #${d.id} in nuova finestra">↗</button></td>
     </tr>
-  `).join("") || `<tr><td colspan="11" class="hint" style="text-align:center;padding:22px;">Nessun documento trovato con i filtri attuali.</td></tr>`;
+  `;
+  }).join("") || `<tr><td colspan="11" class="hint" style="text-align:center;padding:22px;">Nessun documento trovato con i filtri attuali.</td></tr>`;
 
   tb.querySelectorAll("tr[data-doc-id]").forEach((tr) => {
     tr.addEventListener("click", () => ctx.navigate(`/documenti/${tr.dataset.docId}`));

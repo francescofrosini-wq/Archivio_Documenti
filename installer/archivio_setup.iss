@@ -3,7 +3,7 @@
 ; senza mai toccare i dati aziendali ({localappdata}\ArchivioDocumentiPro) ne' la cartella Sync.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.1"
+  #define MyAppVersion "0.1.2"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\dist\_stage"

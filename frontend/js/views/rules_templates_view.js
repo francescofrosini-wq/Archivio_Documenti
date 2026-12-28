@@ -18,13 +18,22 @@ function clearTemplateForm() {
   document.getElementById("tIstruzioniAi").value = "";
   const chk = document.getElementById("tAttivo");
   if (chk) chk.checked = true;
+  const metel = document.getElementById("tMetel");
+  if (metel) metel.checked = false;
+  const arrModo = document.getElementById("tArrModo");
+  if (arrModo) arrModo.value = "TOTALE_RIGA";
+  const arrDec = document.getElementById("tArrDec");
+  if (arrDec) arrDec.value = "4";
 }
 
 export async function renderTemplatesView(root) {
   root.innerHTML = `
     <div class="page-header">
       <h1>🧩 Fornitori &amp; Template di Estrazione (35–50+ Multi-Tipo)</h1>
-      <input id="tplSearchInput" placeholder="🔎 Cerca fornitore, tipo, variante o area..." style="width:280px;" />
+      <div class="inline-row">
+        <button type="button" id="btnReapplyMetel" class="sm" title="Riapplica estrazione codice produttore METEL in locale senza costi AI">⚡ Riapplica METEL (locale)</button>
+        <input id="tplSearchInput" placeholder="🔎 Cerca fornitore, tipo, variante o area..." style="width:260px;" />
+      </div>
     </div>
     <div class="panel">
       <h3 style="margin-top:0;">Nuovo / Modifica Template Fornitore</h3>
@@ -51,6 +60,27 @@ export async function renderTemplatesView(root) {
         <label for="tIstruzioniAi">Istruzioni precise colonne / layout per Gemini</label>
         <textarea id="tIstruzioniAi" rows="4"></textarea>
       </div>
+      <div class="form-grid">
+        <div class="field"><label for="tArrModo">Arrotondamento riga</label>
+          <select id="tArrModo">
+            <option value="TOTALE_RIGA">Solo sul totale di riga</option>
+            <option value="NETTO_UNITARIO">Prima sul netto unitario</option>
+          </select>
+        </div>
+        <div class="field"><label for="tArrDec">Decimali netto unitario</label>
+          <select id="tArrDec">
+            <option value="2">2 decimali</option>
+            <option value="3">3 decimali</option>
+            <option value="4" selected>4 decimali</option>
+          </select>
+        </div>
+        <div class="field" style="justify-content:end;">
+          <label class="inline-row" style="gap:6px;cursor:pointer;">
+            <input type="checkbox" id="tMetel" />
+            <span><strong>Codice METEL (AAABBBBBBBB) in testa descrizione</strong></span>
+          </label>
+        </div>
+      </div>
       <div class="inline-row">
         <label class="inline-row" style="gap:5px;cursor:pointer;">
           <input type="checkbox" id="tAttivo" checked style="width:auto;" />
@@ -71,6 +101,13 @@ export async function renderTemplatesView(root) {
   `;
 
   document.getElementById("tplSearchInput")?.addEventListener("input", () => renderTemplatesRows());
+  document.getElementById("btnReapplyMetel")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const ok = await showConfirm("Riapplica regola METEL", "Riapplicare la separazione codice produttore METEL in locale ai documenti non bloccati? Verrà creato prima un backup automatico.");
+    if (!ok) return;
+    const res = await apiPostJson("/api/documents/reapply-metel");
+    toast(res.message || "Regola METEL riapplicata");
+    broadcastEvent("DOC_UPDATED");
+  }));
   document.getElementById("btnSaveTpl")?.addEventListener("click", (e) =>
     withBusy(e.currentTarget, async () => {
       await apiPostJson("/api/templates", {
@@ -82,6 +119,9 @@ export async function renderTemplatesView(root) {
         parole_riconoscimento: document.getElementById("tParole").value || "",
         attivo: document.getElementById("tAttivo").checked,
         istruzioni_ai: document.getElementById("tIstruzioniAi").value,
+        estrai_codice_metel: Boolean(document.getElementById("tMetel")?.checked),
+        arrotondamento_modo: document.getElementById("tArrModo")?.value || "TOTALE_RIGA",
+        arrotondamento_decimali: parseInt(document.getElementById("tArrDec")?.value || "4", 10),
         approvato: true,
       });
       toast("Template salvato");
@@ -153,6 +193,9 @@ function renderTemplatesRows() {
       document.getElementById("tParole").value = t.parole_riconoscimento || "";
       document.getElementById("tAttivo").checked = Number(t.attivo ?? 1) === 1;
       document.getElementById("tIstruzioniAi").value = t.istruzioni_ai || "";
+      if (document.getElementById("tMetel")) document.getElementById("tMetel").checked = Number(t.estrai_codice_metel || 0) === 1;
+      if (document.getElementById("tArrModo")) document.getElementById("tArrModo").value = t.arrotondamento_modo || "TOTALE_RIGA";
+      if (document.getElementById("tArrDec")) document.getElementById("tArrDec").value = String(t.arrotondamento_decimali || 4);
       toast(`Template ${t.fornitore_key} (${t.tipo_documento}) caricato`);
     });
   });

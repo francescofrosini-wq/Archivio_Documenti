@@ -87,6 +87,13 @@ Ogni versione intermedia (`v0.1.0`, `v0.2.0`, ...) è un **rilascio completo, te
   4. **5–20+ PC nella stessa rete LAN (`LAN_SERVER` su PostgreSQL):** stesso backend/UI con connettore PostgreSQL dentro `backend/storage/`.
   5. **2+ PC su Reti Diverse in simultanea:** modalità `LAN_SERVER` combinata con **VPN privata cifrata del cliente** (es. Tailscale / WireGuard — zero server cloud nostri, GDPR blindato, tempo reale vero) e/o Sync incrementale per record tramite `record_uuid` + `updated_at` + `updated_by_device` (+ predisposizione `azienda_id` per futuro multi-azienda).
 
+### `T3-PREBETA` / `T4-BETA` — Preparazione e Beta Chiusa (5–10 Aziende)
+- **Libreria iniziale `15–30` template ufficiali (`COM-13`, `COM-34`):** grossisti principali del settore pronti e protetti prima della Beta, con elaborazione locale + paracadute AI e condivisione *opt-in* disattivata di default (`COM-23`, `COM-34`).
+- **Telemetria tecnica & Pannello Feedback in-app (`COM-33`):** architettura a 2 binari (metriche tecniche UE + ticket/feedback volontari) e Accordo di Beta Testing dedicato.
+- **Paracadute Tester (`COM-29`, `COM-30`, `COM-32`):** controllo `PRAGMA integrity_check` con ripristino guidato DB corrotto, export log sanitizzato per assistenza, backup automatico pre-aggiornamento (`pre_vX.Y.Z`) e test `upgrade`/`uninstall` in Windows Sandbox.
+- **Onboarding & Metriche Beta:** kit con 3 PDF demo di esempio (`OK`, `DDT CIECO`, `SQUADRATURA`) e contatore trasparente documenti elaborati *Locale vs AI*.
+- **Kit Reclutamento Beta (`COM-35`):** focus su **elettrico/termoidraulico/ferramenta**, video demo **60–90s** (DDT reale → verifica → export Excel/CSV), mini-modulo candidatura **GDPR-safe** (contatto volontario + top 3 grossisti) e linguaggio positivo non promozionale (`COM-28`).
+
 ### `v1.0.0` — Rilascio Stabile di Produzione
 - Collaudo completo end-to-end sui 2 PC con cartella Sync condivisa.
 - Rilascio del pacchetto unico definitivo `ArchivioDocumenti_Setup_v1.0.0.exe` e chiusura del primo ciclo di sviluppo.

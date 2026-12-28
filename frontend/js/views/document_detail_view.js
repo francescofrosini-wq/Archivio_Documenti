@@ -1,9 +1,20 @@
-/* Vista Dettaglio Documento: revisione affiancata PDF + righe, navigazione rapida, alias 1-clic, unione orfani e Ctrl+S */
+/* Vista Dettaglio Documento — Variante 4 + Barra Compatta/Lucchetto Variante 3, PDF.js e Undo Liv. 1/2 (V012-03..06) */
 
 import { apiDelete, apiJson, apiPostJson, apiPutJson } from "../api.js";
 import {
+  applyTextCase,
+  formatLocalDate,
+  formatLocalEuro,
+  formatLocalNumber,
+  parseLocalNumber,
+  roundHalfUp,
+} from "../formatters.js";
+import { mountPdfViewer, reloadPdfViewer, unmountPdfViewer } from "../pdf_viewer.js";
+import { getTabState, setTabState } from "../router.js";
+import {
   copyText,
   esc,
+  getShortcutProfile,
   openReportModal,
   showConfirm,
   statusBadgeClass,
@@ -16,22 +27,103 @@ import { openMergeOrphanPanel, renderTemplateProposalEditor } from "./document_d
 
 let activeDoc = null;
 let activeNeighbors = {};
+let activeSnapshots = [];
 let keyHandlerBound = null;
+let clickOutsideBound = null;
+let beforeUnloadBound = null;
+let isLocked = false;
+let isEditingUnlocked = false;
+let isDirty = false;
+let baselineFormState = null;
 
-export async function renderDocumentDetailView(root, docId, ctx) {
+function isReadOnlyMode() {
+  return isLocked && !isEditingUnlocked;
+}
+
+function getPdfPrefs() {
+  return getTabState("detail_pdf_prefs", { open: null, pdfLeft: false });
+}
+
+function savePdfPrefs(patch) {
+  const next = { ...getPdfPrefs(), ...patch };
+  setTabState("detail_pdf_prefs", next);
+  return next;
+}
+
+function snapshotCurrentForm() {
+  const elVal = (id) => document.getElementById(id)?.value ?? "";
+  return JSON.stringify({
+    tipo: elVal("dTipo"),
+    stato: elVal("dStato"),
+    fornitore: elVal("dFornitore"),
+    numero: elVal("dNumero"),
+    data: elVal("dData"),
+    destNome: elVal("dDestNome"),
+    destPiva: elVal("dDestPiva"),
+    imp: elVal("dImponibile"),
+    dich: elVal("dTotDich"),
+    rif: elVal("dRifDdt"),
+    valuta: elVal("dValuta"),
+    area: elVal("dAreaFiscale"),
+    cambio: elVal("dTassoCambio"),
+    eur: elVal("dControvaloreEur"),
+    notaMano: elVal("dNotaMano"),
+    pagatoRitiro: Boolean(document.getElementById("dPagatoRitiro")?.checked),
+    righe: collectRows(),
+  });
+}
+
+function updateDirtyIndicator() {
+  if (!baselineFormState || isReadOnlyMode()) {
+    isDirty = false;
+  } else {
+    isDirty = snapshotCurrentForm() !== baselineFormState;
+  }
+  const strip = document.getElementById("detailSummaryStrip");
+  const dirtyBadge = document.getElementById("dirtyBadge");
+  const undoBtn = document.getElementById("btnUndoLocal");
+  if (dirtyBadge) dirtyBadge.classList.toggle("hidden", !isDirty);
+  if (undoBtn) undoBtn.disabled = !isDirty || isReadOnlyMode();
+  if (strip) strip.classList.toggle("editing", isDirty || !isReadOnlyMode());
+}
+
+function switchTab(tabName) {
+  document.querySelectorAll(".detail-tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".detail-tab-pane").forEach((p) => {
+    p.classList.toggle("hidden", p.dataset.tabPane !== tabName);
+  });
+}
+
+export function cleanupDocumentDetailView() {
   if (keyHandlerBound) {
     window.removeEventListener("keydown", keyHandlerBound);
     keyHandlerBound = null;
   }
+  if (clickOutsideBound) {
+    document.removeEventListener("click", clickOutsideBound);
+    clickOutsideBound = null;
+  }
+  if (beforeUnloadBound) {
+    window.removeEventListener("beforeunload", beforeUnloadBound);
+    beforeUnloadBound = null;
+  }
+  unmountPdfViewer();
+}
 
+export async function renderDocumentDetailView(root, docId, ctx) {
+  cleanupDocumentDetailView();
   root.innerHTML = `<div class="panel">Caricamento documento #${esc(docId)}...</div>`;
   try {
-    const [res, nbRes] = await Promise.all([
+    const [res, nbRes, snapRes] = await Promise.all([
       apiJson(`/api/documents/${docId}`),
       apiJson(`/api/documents/${docId}/neighbors`).catch(() => ({})),
+      apiJson(`/api/documents/${docId}/snapshots`).catch(() => ({ snapshots: [] })),
     ]);
     activeDoc = res.document;
     activeNeighbors = nbRes || {};
+    activeSnapshots = snapRes.snapshots || [];
   } catch (err) {
     root.innerHTML = `<div class="panel">Errore apertura documento #${esc(docId)}: ${esc(err.message)}</div>`;
     return;
@@ -39,161 +131,266 @@ export async function renderDocumentDetailView(root, docId, ctx) {
 
   const d = activeDoc;
   const nb = activeNeighbors;
+  isLocked = Boolean(d.is_locked || (d.locked_at && String(d.locked_at).trim()));
+  isEditingUnlocked = !isLocked;
+  isDirty = false;
+
+  const pdfPrefs = getPdfPrefs();
   const autoSplit = d.stato === "DA_REVISIONARE" || d.stato === "SQUADRATURA";
+  const pdfOpen = pdfPrefs.open === null ? autoSplit : Boolean(pdfPrefs.open);
+  const pdfLeft = Boolean(pdfPrefs.pdfLeft);
+
+  // Poka-Yoke Bug #27: nascondi SEMPRE il bottone alias se il motivo riguarda una P.IVA diversa!
+  const motivoStr = String(d.motivo_revisione || "");
+  const isPivaMismatch = /p\.?\s*iva.*divers|altra azienda|non corrisponde.*p\.?\s*iva/i.test(motivoStr);
   const showAliasBtn =
+    !isPivaMismatch &&
     Boolean((d.destinatario_nome || "").trim()) &&
-    /intestatario|destinatario|p\.?\s*iva|azienda/i.test(String(d.motivo_revisione || ""));
+    /intestatario|destinatario|azienda/i.test(motivoStr);
+
   const remCount = Number(nb.remaining_review_count || 0);
   const saveNextLabel = nb.next_review_id
-    ? `✅ Salva e prossimo da revisionare (${remCount}) ▶`
-    : "✅ Salva e torna all'elenco";
-  document.title = `#${d.id} ${d.fornitore || ""} — Archivio Documenti Pro`;
+    ? `✅ Salva e prossimo (${remCount}) ▶`
+    : "✅ Salva e torna";
+  const autoCorrs = d.auto_corrections || [];
+  const noteCount = (motivoStr ? 1 : 0) + (d.template_layout_warning ? 1 : 0) + autoCorrs.length;
+  const readOnlyAttr = isReadOnlyMode() ? "disabled" : "";
+  const roInputAttr = isReadOnlyMode() ? "readonly" : "";
+  const mismatchRowsCount = (d.righe || []).filter(
+    (r) => r.importo_dichiarato != null && Math.abs(Number(r.importo_dichiarato) - Number(r.importo_calcolato || 0)) > 0.05
+  ).length;
+  const lockedLabel = d.locked_at ? `Chiuso il ${formatLocalDate(d.locked_at)}` : "";
+
+  document.title = `#${d.id} ${applyTextCase(d.fornitore || "")} — Archivio Documenti Pro`;
+
+  const hasCriticalBanner = d.stato === "DA_REVISIONARE" || d.stato === "SQUADRATURA";
+  const defaultTab = "righe";
 
   root.innerHTML = `
-    <div class="page-header">
-      <div class="inline-row">
-        <a href="/documenti" class="btn-inline sm" data-nav="/documenti">&larr; Elenco</a>
-        <button type="button" id="btnNavPrev" class="sm" ${nb.prev_id ? "" : "disabled"} title="Documento precedente">◀ Prec.</button>
-        <button type="button" id="btnNavNext" class="sm" ${nb.next_id ? "" : "disabled"} title="Documento successivo">Succ. ▶</button>
-        <h1>#${d.id} — ${esc(d.fornitore || "Documento")} ${esc(d.numero_ddt || "")}</h1>
-        <span id="detailBadge" class="badge ${statusBadgeClass(d.stato)}">${esc(d.stato)}</span>
+    <div class="detail-topbar">
+      <div class="detail-topbar-group">
+        <a href="/documenti" class="btn-inline sm" data-nav="/documenti" title="Torna all'elenco">&larr; Elenco</a>
+        <span class="nav-sep"></span>
+        <button type="button" id="btnNavPrev" class="sm" ${nb.prev_id ? "" : "disabled"} title="${nb.prev_id ? `Documento precedente #${nb.prev_id} (Alt+←)` : "Nessun documento precedente"}">◀ Prec.</button>
+        <button type="button" id="btnNavNext" class="sm" ${nb.next_id ? "" : "disabled"} title="${nb.next_id ? `Documento successivo #${nb.next_id} (Alt+→)` : "Nessun documento successivo"}">Succ. ▶</button>
+        <span class="detail-title" title="#${d.id} — ${esc(applyTextCase(d.fornitore || "Documento"))} ${esc(d.numero_ddt || "")}">#${d.id} ${esc(applyTextCase(d.fornitore || "Documento"))} ${esc(d.numero_ddt || "")}</span>
+        <span id="detailBadge" class="badge ${statusBadgeClass(d.stato)}" title="${esc(lockedLabel)}">${isLocked ? "🔒 " : ""}${esc(d.stato)}</span>
+        <span id="dirtyBadge" class="badge warn hidden">Modifiche non salvate</span>
       </div>
-      <div class="inline-row">
-        <button type="button" id="btnOpenPdf" class="sm">📄 Apri PDF</button>
-        <button type="button" id="btnTogglePdf" class="sm">◫ Affianca PDF</button>
-        <button type="button" id="btnCopyDocCard" class="sm">📋 Copia scheda</button>
-        <button type="button" id="btnMergeOrphan" class="sm">🔗 Unisci</button>
-        <button type="button" id="btnAnalyzeGaps" class="sm">🔎 Analisi AI</button>
-        <button type="button" id="btnProposeTpl" class="sm">🧩 Proponi Template</button>
-        <button type="button" id="btnReprocessFlash" class="sm">🔄 Rielabora Flash</button>
-        <button type="button" id="btnReprocessPro" class="sm warn">⚡ Rielabora PRO</button>
-        <button type="button" id="btnQuickOk" class="sm ok">✅ Segna OK</button>
-        <button type="button" id="btnSaveAndNextReview" class="sm ok">${esc(saveNextLabel)}</button>
-        <button type="button" id="btnQuickDiscard" class="sm warn">🗑️ Scarta</button>
-        <button type="button" id="btnDeleteDoc" class="sm err">💥 Elimina</button>
-        <button type="button" id="btnSaveDoc" class="sm primary">💾 Salva (Ctrl+S)</button>
+      <div class="detail-topbar-group">
+        <button type="button" id="btnInvertPdf" class="sm ${pdfOpen ? "" : "hidden"}" title="Sposta il PDF a sinistra o destra">⇄ Inverti PDF</button>
+        <button type="button" id="btnTogglePdf" class="sm ${pdfOpen ? "active-toggle" : ""}" title="Mostra/nascondi PDF affiancato (Alt+P)">◫ PDF</button>
+        <button type="button" id="btnUndoLocal" class="sm" ${isReadOnlyMode() ? "hidden" : ""} disabled title="Ripristina valori dell'ultimo salvataggio (Ctrl+Z)">↩ Annulla</button>
+        ${isReadOnlyMode()
+          ? `<button type="button" id="btnUnlockDoc" class="sm warn" title="Sblocca per modifica (${getShortcutProfile() === "danea" ? "F2 / Shift+F11" : "F2"})">🔓 Sblocca</button>`
+          : `<button type="button" id="btnSaveDoc" class="sm primary" title="Salva senza chiudere (Ctrl+S)">💾 Salva</button>
+             <button type="button" id="btnSaveAndLock" class="sm ok" title="Salva e chiudi con lucchetto (Ctrl+Enter)">🔒 Salva e chiudi</button>
+             <button type="button" id="btnSaveAndNextReview" class="sm ok">${esc(saveNextLabel)}</button>`
+        }
+        <div class="dropdown-wrap">
+          <button type="button" id="btnActionsMenu" class="sm">Azioni ▾</button>
+          <div id="actionsDropdown" class="dropdown-menu hidden">
+            <button type="button" id="btnOpenPdf">📄 Apri PDF in nuova scheda</button>
+            <button type="button" id="btnCopyDocCard">📋 Copia scheda</button>
+            <button type="button" id="btnMergeOrphan" ${isReadOnlyMode() ? "disabled" : ""}>🔗 Unisci a un altro documento</button>
+            <button type="button" id="btnAnalyzeGaps">🔎 Analisi AI lacune</button>
+            <button type="button" id="btnProposeTpl">🧩 Proponi Template</button>
+            <button type="button" id="btnReprocessFlash" ${isReadOnlyMode() ? "disabled" : ""}>🔄 Rielabora Flash</button>
+            <button type="button" id="btnReprocessPro" ${isReadOnlyMode() ? "disabled" : ""}>⚡ Rielabora PRO</button>
+            <button type="button" id="btnRestoreSnapshot" ${!isReadOnlyMode() && activeSnapshots.length ? "" : "disabled"}>↩ Ripristina versione prec. (${activeSnapshots.length})</button>
+            <hr style="border:none;border-top:1px solid var(--border);margin:3px 0;" />
+            <button type="button" id="btnQuickDiscard" class="warn" ${isReadOnlyMode() ? "disabled" : ""}>🗑️ Segna Scartato</button>
+            <button type="button" id="btnDeleteDoc" class="err" ${isReadOnlyMode() ? "disabled" : ""}>💥 Sposta nel Cestino</button>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div id="detailSplit" class="detail-split ${autoSplit ? "side-by-side" : ""}">
-      <div class="panel">
-        <div id="detailMotivo" class="alert-note ${d.motivo_revisione ? (d.stato === "DA_REVISIONARE" ? "critical" : "") : "hidden"}" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <div class="inline-row">
-            <span>${d.stato === "DA_REVISIONARE" ? "⛔" : "⚠️"}</span>
-            <span>${esc(d.motivo_revisione || "")}</span>
+    <div id="detailSplit" class="detail-split ${pdfOpen ? "side-by-side" : ""} ${pdfLeft ? "pdf-left" : ""}">
+      <div class="panel detail-main-pane">
+        <div id="detailSummaryStrip" class="detail-summary-strip ${isReadOnlyMode() ? "locked" : "editing"}">
+          <div class="inline-row" style="gap:10px;">
+            <span><strong>${isReadOnlyMode() ? "🔒 Sola lettura" : "✏️ In modifica"}</strong>${lockedLabel ? ` · <span class="hint">${esc(lockedLabel)}</span>` : ""}</span>
+            <span class="hint">Tipo: <strong>${esc(d.tipo_documento)}</strong></span>
+            <span class="hint">Data: <strong>${esc(formatLocalDate(d.data_ddt) || "—")}</strong></span>
+            ${Number(d.pagato_al_ritiro || 0) === 1 ? `<span class="badge info">💳 Pagato al ritiro</span>` : ""}
           </div>
-          ${showAliasBtn ? `<button type="button" id="btnAddCompanyAlias" class="sm primary">➕ Aggiungi "${esc(d.destinatario_nome)}" agli alias della mia azienda</button>` : ""}
-        </div>
-
-        <div id="layoutWarnBox" class="alert-note ${d.template_layout_warning ? "" : "hidden"}" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <span>⚠️ ${esc(d.template_layout_warning || "")}</span>
-          <div class="inline-row">
-            <button type="button" id="btnReprocessFree" class="sm">🔄 Riprova lettura libera (senza template)</button>
-            <button type="button" id="btnUpdateTplVariant" class="sm primary">🧩 Aggiorna / Crea Variante Template</button>
+          <div class="inline-row" style="gap:8px;">
+            <span class="hint">Tot. righe: <strong id="stripCalcTotal">0,00 €</strong></span>
+            <span class="hint">Delta: <strong id="stripDeltaTotal">--</strong></span>
           </div>
         </div>
 
-        <div id="autoCorrectionsBox" class="panel ${(d.auto_corrections || []).length ? "" : "hidden"}" style="border-left:4px solid var(--primary);background:rgba(37,99,235,0.08);margin-bottom:12px;padding:10px 14px;">
-          <div style="font-weight:700;margin-bottom:4px;">🔧 Correzioni automatiche applicate (${(d.auto_corrections || []).length})</div>
-          <ul style="margin:0;padding-left:18px;font-size:13px;">
-            ${(d.auto_corrections || []).map((c) => `<li>${esc(c)}</li>`).join("")}
-          </ul>
+        ${hasCriticalBanner && motivoStr ? `
+          <div id="detailMotivo" class="alert-note ${d.stato === "DA_REVISIONARE" ? "critical" : ""}" style="justify-content:space-between;flex-wrap:wrap;">
+            <div class="inline-row">
+              <span>${d.stato === "DA_REVISIONARE" ? "⛔" : "⚠️"}</span>
+              <span>${isPivaMismatch ? "Documento intestato a un'altra azienda — " : ""}${esc(motivoStr)}</span>
+            </div>
+            <div class="inline-row">
+              ${showAliasBtn ? `<button type="button" id="btnAddCompanyAlias" class="sm primary" ${isReadOnlyMode() ? "disabled" : ""}>➕ Aggiungi "${esc(d.destinatario_nome)}" agli alias</button>` : ""}
+              ${isPivaMismatch ? `<button type="button" id="btnQuickDiscardInline" class="sm warn" ${isReadOnlyMode() ? "disabled" : ""}>🗑️ Scarta</button>` : ""}
+            </div>
+          </div>
+        ` : ""}
+
+        <div id="templateProposalBox" class="panel hidden" style="border-left:4px solid var(--primary);margin-bottom:8px;"></div>
+        <div id="mergeOrphanBox" class="panel hidden" style="border-left:4px solid var(--warn);margin-bottom:8px;"></div>
+
+        <div class="detail-tabs">
+          <button type="button" class="detail-tab-btn ${defaultTab === "righe" ? "active" : ""}" data-tab="righe">📋 Righe (${(d.righe || []).length})</button>
+          <button type="button" class="detail-tab-btn" data-tab="testata">🧾 Testata &amp; Fiscale</button>
+          <button type="button" class="detail-tab-btn" data-tab="note">🔧 Note &amp; Correzioni (${noteCount})</button>
         </div>
 
-        <div id="templateProposalBox" class="panel hidden" style="border-left:4px solid var(--primary);margin-bottom:12px;"></div>
-        <div id="mergeOrphanBox" class="panel hidden" style="border-left:4px solid var(--warn);margin-bottom:12px;"></div>
+        <div class="detail-tab-content">
+          <div class="detail-tab-pane" data-tab-pane="righe" style="display:flex;flex-direction:column;height:100%;min-height:0;">
+            <div class="live-summary">
+              <div class="inline-row" style="gap:10px;">
+                <span>Totale righe: <strong id="liveCalcTotal">0,00 €</strong></span>
+                <span>Delta vs rif.: <strong id="liveDeltaTotal">--</strong></span>
+                ${mismatchRowsCount > 0 ? `<span class="badge warn" title="Passa il mouse sulle righe gialle per leggere il confronto esatto">🟡 ${mismatchRowsCount} rig${mismatchRowsCount === 1 ? "a" : "he"} con scarto</span>` : ""}
+              </div>
+              <div class="inline-row">
+                <button type="button" id="btnAddRow" class="sm ok" ${isReadOnlyMode() ? "disabled" : ""}>+ Aggiungi riga</button>
+              </div>
+            </div>
+            <div class="table-wrap detail-rows-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Codice</th>
+                    <th>Cod. Forn.</th>
+                    <th>Bobina</th>
+                    <th>Descrizione</th>
+                    <th>UM</th>
+                    <th class="num">Q.tà</th>
+                    <th class="num">Molt.</th>
+                    <th class="num">Prezzo U.</th>
+                    <th>Sconti</th>
+                    <th class="num">Netto</th>
+                    <th class="num">Importo</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="righeTbody"></tbody>
+              </table>
+            </div>
+          </div>
 
-        <div class="form-grid">
-          <div class="field"><label for="dTipo">Tipo Documento</label>
-            <select id="dTipo">
-              ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "CONTO_VISIONE", "OFFERTA", "PREVENTIVO", "LISTINO", "DA_REVISIONARE"]
-                .map((t) => `<option value="${t}" ${d.tipo_documento === t ? "selected" : ""}>${t}</option>`).join("")}
-            </select>
+          <div class="detail-tab-pane hidden" data-tab-pane="testata">
+            <div class="form-grid">
+              <div class="field"><label for="dTipo">Tipo Documento</label>
+                <select id="dTipo" ${readOnlyAttr}>
+                  ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "CONTO_VISIONE", "OFFERTA", "PREVENTIVO", "LISTINO", "TRASFERIMENTO_INTERNO", "ALLEGATO_COLLO", "DA_REVISIONARE"]
+                    .map((t) => `<option value="${t}" ${d.tipo_documento === t ? "selected" : ""}>${t}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label for="dStato">Stato</label>
+                <select id="dStato" ${readOnlyAttr}>
+                  ${["OK", "SQUADRATURA", "DA_REVISIONARE", "DDT CIECO", "SOSPESO", "SCARTATO"]
+                    .map((s) => `<option value="${s}" ${d.stato === s ? "selected" : ""}>${s}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label for="dFornitore">Fornitore</label><input id="dFornitore" ${roInputAttr} value="${esc(applyTextCase(d.fornitore))}" /></div>
+              <div class="field"><label for="dNumero">Numero Documento</label><input id="dNumero" ${roInputAttr} value="${esc(d.numero_ddt)}" /></div>
+              <div class="field"><label for="dData">Data (ISO in archivio)</label><input id="dData" ${roInputAttr} value="${esc(d.data_ddt)}" /></div>
+              <div class="field"><label for="dDestNome">Destinatario</label><input id="dDestNome" ${roInputAttr} value="${esc(applyTextCase(d.destinatario_nome))}" /></div>
+              <div class="field"><label for="dDestPiva">P.IVA Destinatario</label><input id="dDestPiva" ${roInputAttr} value="${esc(d.destinatario_piva)}" /></div>
+              <div class="field"><label for="dImponibile">Imponibile (${esc(d.valuta || "EUR")})</label><input id="dImponibile" ${roInputAttr} type="text" inputmode="decimal" value="${d.imponibile ?? ""}" /></div>
+              <div class="field"><label for="dTotDich">Tot. Dichiarato (${esc(d.valuta || "EUR")})</label><input id="dTotDich" ${roInputAttr} type="text" inputmode="decimal" value="${d.totale_dichiarato ?? ""}" /></div>
+              <div class="field"><label for="dRifDdt">Riferimenti DDT</label><input id="dRifDdt" ${roInputAttr} value="${esc(d.riferimenti_ddt || "")}" /></div>
+              <div class="field"><label for="dValuta">Valuta</label>
+                <select id="dValuta" ${readOnlyAttr}>
+                  ${["EUR", "USD", "GBP", "CHF"].map((v) => `<option value="${v}" ${(d.valuta || "EUR") === v ? "selected" : ""}>${v}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label for="dAreaFiscale">Area Fiscale</label>
+                <select id="dAreaFiscale" ${readOnlyAttr}>
+                  ${["IT", "UE", "EXTRA_UE"].map((a) => `<option value="${a}" ${(d.area_fiscale || "IT") === a ? "selected" : ""}>${a}</option>`).join("")}
+                </select>
+              </div>
+              <div id="fxCambioWrap" class="field ${(d.valuta || "EUR") === "EUR" ? "hidden" : ""}">
+                <label for="dTassoCambio">Tasso cambio verso EUR</label>
+                <input id="dTassoCambio" ${roInputAttr} type="text" inputmode="decimal" value="${d.tasso_cambio ?? ""}" />
+              </div>
+              <div id="fxEurWrap" class="field ${(d.valuta || "EUR") === "EUR" ? "hidden" : ""}">
+                <label for="dControvaloreEur">Controvalore (€)</label>
+                <input id="dControvaloreEur" ${roInputAttr} type="text" inputmode="decimal" value="${d.controvalore_eur ?? ""}" />
+              </div>
+              <div class="field">
+                <label for="dNotaMano">Nota a matita / cantiere</label>
+                <input id="dNotaMano" ${roInputAttr} value="${esc(d.nota_a_mano || "")}" placeholder="Eventuali scritte a mano a margine" />
+              </div>
+              <div class="field" style="justify-content:end;">
+                <label class="inline-row" style="cursor:pointer;gap:7px;">
+                  <input type="checkbox" id="dPagatoRitiro" ${Number(d.pagato_al_ritiro || 0) === 1 ? "checked" : ""} ${readOnlyAttr} />
+                  <span><strong>💳 Pagato al ritiro</strong></span>
+                </label>
+              </div>
+            </div>
+            ${d.destinatario_originale ? `<div class="hint tech-only">Destinatario originale letto dal foglio: <code>${esc(d.destinatario_originale)}</code></div>` : ""}
           </div>
-          <div class="field"><label for="dStato">Stato</label>
-            <select id="dStato">
-              ${["OK", "SQUADRATURA", "DA_REVISIONARE", "DDT CIECO", "SOSPESO", "SCARTATO"]
-                .map((s) => `<option value="${s}" ${d.stato === s ? "selected" : ""}>${s}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field"><label for="dFornitore">Fornitore</label><input id="dFornitore" value="${esc(d.fornitore)}" /></div>
-          <div class="field"><label for="dNumero">Numero Documento</label><input id="dNumero" value="${esc(d.numero_ddt)}" /></div>
-          <div class="field"><label for="dData">Data</label><input id="dData" value="${esc(d.data_ddt)}" /></div>
-          <div class="field"><label for="dDestNome">Destinatario</label><input id="dDestNome" value="${esc(d.destinatario_nome)}" /></div>
-          <div class="field"><label for="dDestPiva">P.IVA Destinatario</label><input id="dDestPiva" value="${esc(d.destinatario_piva)}" /></div>
-          <div class="field"><label for="dImponibile">Imponibile (${esc(d.valuta || "EUR")})</label><input id="dImponibile" type="number" step="0.01" value="${d.imponibile ?? ""}" /></div>
-          <div class="field"><label for="dTotDich">Tot. Dichiarato (${esc(d.valuta || "EUR")})</label><input id="dTotDich" type="number" step="0.01" value="${d.totale_dichiarato ?? ""}" /></div>
-          <div class="field"><label for="dRifDdt">Riferimenti DDT</label><input id="dRifDdt" value="${esc(d.riferimenti_ddt || "")}" /></div>
-          <div class="field"><label for="dValuta">Valuta</label>
-            <select id="dValuta">
-              ${["EUR", "USD", "GBP", "CHF"].map((v) => `<option value="${v}" ${(d.valuta || "EUR") === v ? "selected" : ""}>${v}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field"><label for="dAreaFiscale">Area Fiscale</label>
-            <select id="dAreaFiscale">
-              ${["IT", "UE", "EXTRA_UE"].map((a) => `<option value="${a}" ${(d.area_fiscale || "IT") === a ? "selected" : ""}>${a}</option>`).join("")}
-            </select>
-          </div>
-          <div id="fxCambioWrap" class="field ${(d.valuta || "EUR") === "EUR" ? "hidden" : ""}">
-            <label for="dTassoCambio">Tasso cambio verso EUR</label>
-            <input id="dTassoCambio" type="number" step="0.0001" value="${d.tasso_cambio ?? ""}" placeholder="Es. 0.92" />
-          </div>
-          <div id="fxEurWrap" class="field ${(d.valuta || "EUR") === "EUR" ? "hidden" : ""}">
-            <label for="dControvaloreEur">Controvalore (€)</label>
-            <input id="dControvaloreEur" type="number" step="0.01" value="${d.controvalore_eur ?? ""}" />
-          </div>
-          <div class="field">
-            <label for="dNotaMano">Nota a matita / cantiere sul foglio</label>
-            <input id="dNotaMano" value="${esc(d.nota_a_mano || "")}" placeholder="Eventuali scritte a mano a margine" />
-          </div>
-        </div>
 
-        <div class="live-summary">
-          <div>Totale righe live: <strong id="liveCalcTotal">0.00 €</strong> | Delta vs riferimento: <strong id="liveDeltaTotal">--</strong></div>
-          <div class="inline-row">
-            <button type="button" id="btnAddRow" class="sm ok">+ Aggiungi riga</button>
+          <div class="detail-tab-pane hidden" data-tab-pane="note">
+            ${lockedLabel ? `<div class="panel" style="margin-bottom:8px;"><strong>🔒 Stato chiusura:</strong> ${esc(lockedLabel)}</div>` : ""}
+            ${motivoStr ? `<div class="alert-note ${d.stato === "DA_REVISIONARE" ? "critical" : ""}"><span>${d.stato === "DA_REVISIONARE" ? "⛔" : "⚠️"}</span><span>${esc(motivoStr)}</span></div>` : ""}
+            ${d.template_layout_warning ? `
+              <div class="alert-note" style="justify-content:space-between;flex-wrap:wrap;">
+                <span>⚠️ ${esc(d.template_layout_warning)}</span>
+                <div class="inline-row">
+                  <button type="button" id="btnReprocessFree" class="sm" ${isReadOnlyMode() ? "disabled" : ""}>🔄 Lettura libera</button>
+                  <button type="button" id="btnUpdateTplVariant" class="sm primary">🧩 Aggiorna Template</button>
+                </div>
+              </div>` : ""}
+            <div class="panel" style="margin-bottom:8px;border-left:4px solid var(--primary);">
+              <strong>🔧 Correzioni automatiche applicate (${autoCorrs.length})</strong>
+              ${autoCorrs.length
+                ? `<ul style="margin:6px 0 0;padding-left:18px;">${autoCorrs.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>`
+                : `<div class="hint" style="margin-top:4px;">Nessuna correzione automatica applicata a questo documento.</div>`}
+            </div>
+            <div class="panel" style="margin-bottom:8px;">
+              <strong>↩ Versioni salvate (Undo Liv. 2 — ultime 10)</strong>
+              <div class="hint" style="margin-top:4px;">
+                ${activeSnapshots.length
+                  ? activeSnapshots.map((s) => `<div>• ${esc(formatLocalDate(s.created_at))} — ${esc(s.azione)}</div>`).join("")
+                  : "Nessuna versione precedente registrata."}
+              </div>
+            </div>
+            <div class="panel tech-only">
+              <strong>Dettagli tecnici</strong>
+              <div class="hint" style="margin-top:4px;">
+                Modello AI: <code>${esc(d.modello_ai || "N/D")}</code> · UUID: <code>${esc(d.record_uuid || "N/D")}</code> · Device: <code>${esc(d.updated_by_device || "N/D")}</code>
+              </div>
+            </div>
           </div>
-        </div>
-
-        <div class="table-wrap" style="max-height:56vh;">
-          <table>
-            <thead>
-              <tr>
-                <th>#</th><th>Codice</th><th>Bobina</th><th>Descrizione</th><th>UM</th>
-                <th class="num">Q.tà</th><th class="num">Molt.</th><th class="num">Prezzo U.</th>
-                <th>Sconti</th><th class="num">Netto</th><th class="num">Importo</th><th></th>
-              </tr>
-            </thead>
-            <tbody id="righeTbody"></tbody>
-          </table>
         </div>
       </div>
 
-      <div id="sidePdfPane" class="panel ${autoSplit ? "" : "hidden"}" style="padding:8px;">
-        <div class="inline-row" style="justify-content:space-between;margin-bottom:6px;">
-          <strong class="hint">Anteprima PDF originale</strong>
-          <div class="inline-row">
-            <input id="extractPagesInput" placeholder="Pagine es. 1,2" style="width:115px;padding:3px 7px;" />
-            <button type="button" id="btnExtractPages" class="sm">✂️ Estrai</button>
-          </div>
-        </div>
-        <iframe id="sidePdfFrame" title="Anteprima PDF" src="${autoSplit ? `/api/documents/${d.id}/pdf` : ""}"></iframe>
-      </div>
+      <div id="sidePdfPane" class="panel ${pdfOpen ? "" : "hidden"}" style="padding:7px;"></div>
     </div>
   `;
 
   if (ctx.bindNavLinks) ctx.bindNavLinks(root);
   renderRows(d.righe || []);
   recalcLive();
-  bindDetailEvents(ctx);
+  baselineFormState = snapshotCurrentForm();
+  updateDirtyIndicator();
 
-  keyHandlerBound = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-      e.preventDefault();
-      saveCurrentDoc(ctx);
-    }
-  };
-  window.addEventListener("keydown", keyHandlerBound);
+  if (pdfOpen) {
+    await initPdfPane(ctx);
+  }
+
+  ctx.setBeforeLeaveGuard(async () => {
+    if (!isDirty || isReadOnlyMode()) return true;
+    return await showConfirm(
+      "Modifiche non salvate",
+      "Ci sono modifiche non ancora salvate in questo documento. Uscire comunque e perderle?"
+    );
+  });
+
+  bindDetailEvents(ctx);
 }
 
 function rowTemplate(r, idx) {
@@ -201,20 +398,26 @@ function rowTemplate(r, idx) {
   const ivaVal = r.aliquota_iva != null ? Number(r.aliquota_iva) : null;
   const impCalc = Number(r.importo_calcolato || 0);
   const mismatch = impDich !== null && Math.abs(impDich - impCalc) > 0.05;
+  const mismatchTip = mismatch
+    ? `Calcolato ${formatLocalEuro(impCalc)} vs foglio ${formatLocalEuro(impDich)}`
+    : (r.note || "");
+  const ro = isReadOnlyMode() ? "readonly" : "";
+  const dis = isReadOnlyMode() ? "disabled" : "";
   return `
-    <tr class="${mismatch ? "row-mismatch" : ""}" data-imp-dich="${impDich ?? ""}" data-iva="${ivaVal ?? ""}">
+    <tr class="${mismatch ? "row-mismatch" : ""}" data-imp-dich="${impDich ?? ""}" data-iva="${ivaVal ?? ""}" title="${esc(mismatchTip)}">
       <td>${idx}</td>
-      <td><input class="row-inp r-cod" value="${esc(r.codice_articolo || "")}" /></td>
-      <td><input class="row-inp r-bob" value="${esc(r.codice_bobina || "")}" /></td>
-      <td><input class="row-inp r-desc" value="${esc(r.descrizione || "")}" title="${esc(r.note || "")}" /></td>
-      <td><input class="row-inp r-um" value="${esc(r.unita_misura || "")}" /></td>
-      <td><input class="row-inp num r-qty" type="number" step="0.01" value="${r.quantita ?? 0}" /></td>
-      <td><input class="row-inp num r-molt" type="number" step="0.0001" value="${r.moltiplicatore ?? 1}" /></td>
-      <td><input class="row-inp num r-pu" type="number" step="0.0001" value="${r.prezzo_unitario ?? 0}" /></td>
-      <td><input class="row-inp r-sc" value="${esc(r.sconti ?? "0")}" /></td>
-      <td class="num r-net">${Number(r.prezzo_netto || 0).toFixed(2)}</td>
-      <td class="num r-imp">${impCalc.toFixed(2)}</td>
-      <td><button type="button" class="sm err btn-del-row">✕</button></td>
+      <td><input class="row-inp r-cod" ${ro} value="${esc(applyTextCase(r.codice_articolo || ""))}" /></td>
+      <td><input class="row-inp r-cf" ${ro} value="${esc(applyTextCase(r.codice_fornitore || ""))}" /></td>
+      <td><input class="row-inp r-bob" ${ro} value="${esc(r.codice_bobina || "")}" /></td>
+      <td><input class="row-inp r-desc" ${ro} value="${esc(applyTextCase(r.descrizione || ""))}" title="${esc(r.note || "")}" /></td>
+      <td><input class="row-inp r-um" ${ro} value="${esc(applyTextCase(r.unita_misura || ""))}" /></td>
+      <td><input class="row-inp num r-qty" ${ro} type="text" inputmode="decimal" value="${r.quantita ?? 0}" /></td>
+      <td><input class="row-inp num r-molt" ${ro} type="text" inputmode="decimal" value="${r.moltiplicatore ?? 1}" /></td>
+      <td><input class="row-inp num r-pu" ${ro} type="text" inputmode="decimal" value="${r.prezzo_unitario ?? 0}" /></td>
+      <td><input class="row-inp r-sc" ${ro} value="${esc(r.sconti ?? "0")}" /></td>
+      <td class="num r-net">${formatLocalNumber(r.prezzo_netto || 0, 2)}</td>
+      <td class="num r-imp">${formatLocalNumber(impCalc, 2)}</td>
+      <td><button type="button" class="sm err btn-del-row" ${dis} title="Rimuovi riga">✕</button></td>
     </tr>
   `;
 }
@@ -223,11 +426,16 @@ function renderRows(righe) {
   const tb = document.getElementById("righeTbody");
   if (!tb) return;
   tb.innerHTML = righe.map((r, i) => rowTemplate(r, i + 1)).join("");
-  tb.addEventListener("input", recalcLive);
+  tb.addEventListener("input", () => {
+    recalcLive();
+    updateDirtyIndicator();
+  });
   tb.addEventListener("click", (e) => {
+    if (isReadOnlyMode()) return;
     if (e.target.closest(".btn-del-row")) {
       e.target.closest("tr")?.remove();
       recalcLive();
+      updateDirtyIndicator();
     }
   });
 }
@@ -235,9 +443,9 @@ function renderRows(righe) {
 function recalcLive() {
   let tot = 0;
   document.querySelectorAll("#righeTbody tr").forEach((tr) => {
-    const q = parseFloat(tr.querySelector(".r-qty")?.value || 0);
-    const m = parseFloat(tr.querySelector(".r-molt")?.value || 1);
-    const pu = parseFloat(tr.querySelector(".r-pu")?.value || 0);
+    const q = parseLocalNumber(tr.querySelector(".r-qty")?.value || 0);
+    const m = parseLocalNumber(tr.querySelector(".r-molt")?.value || 1) || 1;
+    const pu = parseLocalNumber(tr.querySelector(".r-pu")?.value || 0);
     const scRaw = String(tr.querySelector(".r-sc")?.value || "0").trim();
     let factor = 1.0;
     if (scRaw && scRaw !== "0" && scRaw !== "-" && scRaw !== "--") {
@@ -250,18 +458,23 @@ function recalcLive() {
       }
     }
     const net = pu * factor;
-    const imp = +(q * m * net).toFixed(2);
-    tot += imp;
-    tr.querySelector(".r-net").textContent = net.toFixed(2);
-    tr.querySelector(".r-imp").textContent = imp.toFixed(2);
+    const imp = roundHalfUp(q * m * net, 2);
+    tot = roundHalfUp(tot + imp, 2);
+    tr.querySelector(".r-net").textContent = formatLocalNumber(net, 2);
+    tr.querySelector(".r-imp").textContent = formatLocalNumber(imp, 2);
   });
-  const totEl = document.getElementById("liveCalcTotal");
-  if (totEl) totEl.textContent = `${tot.toFixed(2)} €`;
-  const impRef = parseFloat(document.getElementById("dImponibile")?.value);
-  const dichRef = parseFloat(document.getElementById("dTotDich")?.value);
-  const ref = !Number.isNaN(impRef) ? impRef : (!Number.isNaN(dichRef) ? dichRef : null);
-  const deltaEl = document.getElementById("liveDeltaTotal");
-  if (deltaEl) deltaEl.textContent = ref === null ? "--" : `${Math.abs(ref - tot).toFixed(2)} €`;
+  const totFormatted = formatLocalEuro(tot);
+  document.getElementById("liveCalcTotal") && (document.getElementById("liveCalcTotal").textContent = totFormatted);
+  document.getElementById("stripCalcTotal") && (document.getElementById("stripCalcTotal").textContent = totFormatted);
+
+  const rawImp = document.getElementById("dImponibile")?.value;
+  const rawDich = document.getElementById("dTotDich")?.value;
+  const ref = rawImp && rawImp.trim() !== ""
+    ? parseLocalNumber(rawImp)
+    : (rawDich && rawDich.trim() !== "" ? parseLocalNumber(rawDich) : null);
+  const deltaTxt = ref === null ? "--" : formatLocalEuro(Math.abs(ref - tot));
+  document.getElementById("liveDeltaTotal") && (document.getElementById("liveDeltaTotal").textContent = deltaTxt);
+  document.getElementById("stripDeltaTotal") && (document.getElementById("stripDeltaTotal").textContent = deltaTxt);
 }
 
 function collectRows() {
@@ -272,12 +485,13 @@ function collectRows() {
     const ivaVal = rawIva !== undefined && rawIva !== "" && !Number.isNaN(Number(rawIva)) ? Number(rawIva) : null;
     return {
       codice_articolo: tr.querySelector(".r-cod")?.value || "",
+      codice_fornitore: tr.querySelector(".r-cf")?.value || "",
       codice_bobina: tr.querySelector(".r-bob")?.value || "",
       descrizione: tr.querySelector(".r-desc")?.value || "",
       unita_misura: tr.querySelector(".r-um")?.value || "",
-      quantita: parseFloat(tr.querySelector(".r-qty")?.value || 0),
-      moltiplicatore: parseFloat(tr.querySelector(".r-molt")?.value || 1),
-      prezzo_unitario: parseFloat(tr.querySelector(".r-pu")?.value || 0),
+      quantita: parseLocalNumber(tr.querySelector(".r-qty")?.value || 0),
+      moltiplicatore: parseLocalNumber(tr.querySelector(".r-molt")?.value || 1) || 1,
+      prezzo_unitario: parseLocalNumber(tr.querySelector(".r-pu")?.value || 0),
       sconti: tr.querySelector(".r-sc")?.value || "0",
       importo_dichiarato: impDich,
       aliquota_iva: ivaVal,
@@ -285,12 +499,48 @@ function collectRows() {
   });
 }
 
-async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false } = {}) {
-  if (!activeDoc) return false;
+async function initPdfPane(ctx) {
+  const pane = document.getElementById("sidePdfPane");
+  if (!pane || !activeDoc) return;
+  await mountPdfViewer(pane, `/api/documents/${activeDoc.id}/pdf`, {
+    onClose: () => togglePdfPane(ctx, false),
+    onExtractPages: async () => {
+      const inp = document.getElementById("extractPagesInput");
+      const pages = (inp?.value || "")
+        .split(/[,;\s]+/).map((x) => parseInt(x, 10)).filter((n) => !Number.isNaN(n) && n > 0);
+      if (!pages.length) return toast("Inserisci numeri di pagina validi (es. 1,2)");
+      await apiPostJson(`/api/documents/${activeDoc.id}/extract-pdf-pages`, { pages });
+      toast(`Estratte pagine ${pages.join(", ")}`);
+      await reloadPdfViewer(pane, `/api/documents/${activeDoc.id}/pdf`);
+    },
+  });
+}
+
+async function togglePdfPane(ctx, forceState = null) {
+  const pane = document.getElementById("sidePdfPane");
+  const split = document.getElementById("detailSplit");
+  const btn = document.getElementById("btnTogglePdf");
+  const invBtn = document.getElementById("btnInvertPdf");
+  if (!pane || !split) return;
+  const shouldOpen = forceState === null ? pane.classList.contains("hidden") : Boolean(forceState);
+  pane.classList.toggle("hidden", !shouldOpen);
+  split.classList.toggle("side-by-side", shouldOpen);
+  btn?.classList.toggle("active-toggle", shouldOpen);
+  invBtn?.classList.toggle("hidden", !shouldOpen);
+  savePdfPrefs({ open: shouldOpen });
+  if (shouldOpen && !pane.innerHTML.trim()) {
+    await initPdfPane(ctx);
+  }
+}
+
+async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false, lockAfter = false } = {}) {
+  if (!activeDoc || isReadOnlyMode()) return false;
   let statoVal = document.getElementById("dStato").value;
   if (forceOkIfReview && (statoVal === "DA_REVISIONARE" || statoVal === "SQUADRATURA")) {
     statoVal = "OK";
   }
+  const impStr = document.getElementById("dImponibile")?.value || "";
+  const dichStr = document.getElementById("dTotDich")?.value || "";
   const payload = {
     tipo_documento: document.getElementById("dTipo").value,
     stato: statoVal,
@@ -299,29 +549,91 @@ async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false } = 
     data_ddt: document.getElementById("dData").value,
     destinatario_nome: document.getElementById("dDestNome").value,
     destinatario_piva: document.getElementById("dDestPiva").value,
-    imponibile: document.getElementById("dImponibile").value || null,
-    totale_dichiarato: document.getElementById("dTotDich").value || null,
+    imponibile: impStr.trim() ? parseLocalNumber(impStr) : null,
+    totale_dichiarato: dichStr.trim() ? parseLocalNumber(dichStr) : null,
     riferimenti_ddt: document.getElementById("dRifDdt").value || null,
     valuta: document.getElementById("dValuta")?.value || "EUR",
     area_fiscale: document.getElementById("dAreaFiscale")?.value || "IT",
-    tasso_cambio: document.getElementById("dTassoCambio")?.value || null,
-    controvalore_eur: document.getElementById("dControvaloreEur")?.value || null,
+    tasso_cambio: document.getElementById("dTassoCambio")?.value ? parseLocalNumber(document.getElementById("dTassoCambio").value) : null,
+    controvalore_eur: document.getElementById("dControvaloreEur")?.value ? parseLocalNumber(document.getElementById("dControvaloreEur").value) : null,
     nota_a_mano: document.getElementById("dNotaMano")?.value || "",
+    pagato_al_ritiro: Boolean(document.getElementById("dPagatoRitiro")?.checked),
     righe: collectRows(),
   };
   const d = await apiPutJson(`/api/documents/${activeDoc.id}`, payload);
-  if (d.ok) {
+  if (!d.ok) return false;
+  activeDoc = d.document;
+
+  if (lockAfter) {
+    const hasWarn = Boolean(
+      (activeDoc.motivo_revisione || "").trim() ||
+      (activeDoc.template_layout_warning || "").trim() ||
+      (activeDoc.auto_corrections || []).length ||
+      ["DA_REVISIONARE", "SQUADRATURA", "DDT CIECO"].includes(String(activeDoc.stato || "").toUpperCase())
+    );
+    let ack = !hasWarn;
+    if (hasWarn) {
+      ack = await showConfirm(
+        "Conferma chiusura con note/avvisi",
+        "Questo documento presenta note, correzioni automatiche o avvisi residui. Confermi di averne preso visione e vuoi chiudere comunque il lucchetto 🔒?"
+      );
+      if (!ack) {
+        toast("Documento salvato (lucchetto lasciato aperto)");
+        broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+        if (reload) await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+        return true;
+      }
+    }
+    await apiPostJson(`/api/documents/${activeDoc.id}/lock`, { acknowledge_notes: ack });
+    toast("Documento salvato e chiuso con lucchetto 🔒");
+  } else {
     toast("Documento salvato");
-    broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
-    if (ctx.refreshStatus) await ctx.refreshStatus();
-    if (reload) await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
-    return true;
   }
-  return false;
+
+  isDirty = false;
+  broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+  if (ctx.refreshStatus) await ctx.refreshStatus();
+  if (reload) await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+  return true;
+}
+
+async function unlockCurrentDoc(ctx) {
+  if (!activeDoc) return;
+  await apiPostJson(`/api/documents/${activeDoc.id}/unlock`);
+  toast("Documento sbloccato per modifica 🔓");
+  broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+  await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
 }
 
 function bindDetailEvents(ctx) {
   const reloadDetail = () => renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+
+  document.querySelectorAll(".detail-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  // Tracciamento modifiche non salvate
+  document.querySelectorAll(".detail-main-pane input, .detail-main-pane select, .detail-main-pane textarea").forEach((el) => {
+    el.addEventListener("input", updateDirtyIndicator);
+    el.addEventListener("change", updateDirtyIndicator);
+  });
+
+  // Menu Azioni dropdown
+  const menuBtn = document.getElementById("btnActionsMenu");
+  const menuEl = document.getElementById("actionsDropdown");
+  menuBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    menuEl?.classList.toggle("hidden");
+  });
+  clickOutsideBound = () => menuEl?.classList.add("hidden");
+  document.addEventListener("click", clickOutsideBound);
+
+  // Undo Liv. 1 (ripristina form locale senza salvare)
+  document.getElementById("btnUndoLocal")?.addEventListener("click", () => {
+    if (!isDirty) return;
+    reloadDetail();
+    toast("Modifiche locali annullate");
+  });
 
   document.getElementById("btnNavPrev")?.addEventListener("click", () => {
     if (activeNeighbors.prev_id) ctx.navigate(`/documenti/${activeNeighbors.prev_id}`);
@@ -329,46 +641,29 @@ function bindDetailEvents(ctx) {
   document.getElementById("btnNavNext")?.addEventListener("click", () => {
     if (activeNeighbors.next_id) ctx.navigate(`/documenti/${activeNeighbors.next_id}`);
   });
+  document.getElementById("btnInvertPdf")?.addEventListener("click", () => {
+    const split = document.getElementById("detailSplit");
+    const nextLeft = !split?.classList.contains("pdf-left");
+    split?.classList.toggle("pdf-left", nextLeft);
+    savePdfPrefs({ pdfLeft: nextLeft });
+  });
+  document.getElementById("btnTogglePdf")?.addEventListener("click", () => togglePdfPane(ctx));
+  document.getElementById("btnSaveDoc")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => saveCurrentDoc(ctx)));
+  document.getElementById("btnSaveAndLock")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => saveCurrentDoc(ctx, { lockAfter: true })));
+  document.getElementById("btnUnlockDoc")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => unlockCurrentDoc(ctx)));
   document.getElementById("btnSaveAndNextReview")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const saved = await saveCurrentDoc(ctx, { reload: false, forceOkIfReview: true });
     if (!saved) return;
-    if (activeNeighbors.next_review_id) ctx.navigate(`/documenti/${activeNeighbors.next_review_id}`);
-    else ctx.navigate("/documenti");
+    if (activeNeighbors.next_review_id) ctx.navigate(`/documenti/${activeNeighbors.next_review_id}`, { force: true });
+    else ctx.navigate("/documenti", { force: true });
   }));
-  document.getElementById("btnCopyDocCard")?.addEventListener("click", (e) => {
-    if (!activeDoc) return;
-    const d = activeDoc;
-    const lines = [
-      `=== SCHEDA DOCUMENTO #${d.id} ===`,
-      `Tipo: ${d.tipo_documento || ""} | Stato: ${d.stato || ""}`,
-      `Fornitore: ${d.fornitore || ""} | Numero: ${d.numero_ddt || ""} | Data: ${d.data_ddt || ""}`,
-      `Destinatario: ${d.destinatario_nome || ""} (P.IVA: ${d.destinatario_piva || "N/D"})`,
-      `Valuta: ${d.valuta || "EUR"} | Area: ${d.area_fiscale || "IT"} | Imponibile: ${d.imponibile ?? "--"} | Dichiarato: ${d.totale_dichiarato ?? "--"} | Calcolato: ${Number(d.totale_calcolato || 0).toFixed(2)}`,
-    ];
-    if (d.motivo_revisione) lines.push(`Motivo revisione: ${d.motivo_revisione}`);
-    if ((d.auto_corrections || []).length) {
-      lines.push("Correzioni automatiche:");
-      for (const c of d.auto_corrections) lines.push(`  - ${c}`);
-    }
-    lines.push("", `Righe (${(d.righe || []).length}):`);
-    (d.righe || []).forEach((r, idx) => {
-      lines.push(
-        `${idx + 1}. [${r.codice_articolo || "-"}] ${r.descrizione || ""} | Q=${r.quantita} ${r.unita_misura || ""} | Molt=${r.moltiplicatore} | PU=${r.prezzo_unitario} | Sc=${r.sconti} | Imp=${Number(r.importo_calcolato || 0).toFixed(2)}${r.codice_bobina ? ` | Bobina=${r.codice_bobina}` : ""}`
-      );
-    });
-    copyText(lines.join("\n"), e.currentTarget, `Scheda documento #${d.id} copiata negli appunti`);
+
+  document.getElementById("btnAddRow")?.addEventListener("click", () => {
+    const tb = document.getElementById("righeTbody");
+    tb?.insertAdjacentHTML("beforeend", rowTemplate({ unita_misura: "PZ", quantita: 1, moltiplicatore: 1, prezzo_unitario: 0, sconti: "0" }, tb.children.length + 1));
+    recalcLive();
+    updateDirtyIndicator();
   });
-  document.getElementById("btnMergeOrphan")?.addEventListener("click", () => openMergeOrphanPanel(activeDoc, ctx));
-  document.getElementById("btnAddCompanyAlias")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    const alias = (activeDoc.destinatario_nome || "").trim();
-    if (!alias) return;
-    const res = await apiPostJson("/api/settings/company/add-alias", { alias, doc_id: activeDoc.id });
-    const newStato = res.document?.stato || "";
-    toast(newStato === "OK" ? `Alias "${alias}" aggiunto — documento promosso a OK!` : (res.message || `Alias "${alias}" aggiunto`));
-    broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
-    if (ctx.refreshStatus) await ctx.refreshStatus();
-    await reloadDetail();
-  }));
 
   document.getElementById("dValuta")?.addEventListener("change", (e) => {
     const isEur = e.target.value === "EUR";
@@ -377,37 +672,63 @@ function bindDetailEvents(ctx) {
   });
   document.getElementById("dImponibile")?.addEventListener("input", recalcLive);
   document.getElementById("dTotDich")?.addEventListener("input", recalcLive);
-  document.getElementById("btnAddRow")?.addEventListener("click", () => {
-    const tb = document.getElementById("righeTbody");
-    tb?.insertAdjacentHTML("beforeend", rowTemplate({ unita_misura: "PZ", quantita: 1, moltiplicatore: 1, prezzo_unitario: 0, sconti: "0" }, tb.children.length + 1));
-    recalcLive();
-  });
+
   document.getElementById("btnOpenPdf")?.addEventListener("click", () => window.open(`/api/documents/${activeDoc.id}/pdf`, "_blank"));
-  document.getElementById("btnTogglePdf")?.addEventListener("click", () => {
-    const pane = document.getElementById("sidePdfPane");
-    const split = document.getElementById("detailSplit");
-    const hidden = pane.classList.toggle("hidden");
-    split.classList.toggle("side-by-side", !hidden);
-    if (!hidden) document.getElementById("sidePdfFrame").src = `/api/documents/${activeDoc.id}/pdf`;
+  document.getElementById("btnCopyDocCard")?.addEventListener("click", (e) => {
+    if (!activeDoc) return;
+    const d = activeDoc;
+    const lines = [
+      `=== SCHEDA DOCUMENTO #${d.id} ===`,
+      `Tipo: ${d.tipo_documento || ""} | Stato: ${d.stato || ""}${d.locked_at ? ` | Chiuso il: ${formatLocalDate(d.locked_at)}` : ""}`,
+      `Fornitore: ${d.fornitore || ""} | Numero: ${d.numero_ddt || ""} | Data: ${formatLocalDate(d.data_ddt)}`,
+      `Destinatario: ${d.destinatario_nome || ""} (P.IVA: ${d.destinatario_piva || "N/D"})`,
+      `Valuta: ${d.valuta || "EUR"} | Imponibile: ${d.imponibile ?? "--"} | Dichiarato: ${d.totale_dichiarato ?? "--"} | Calcolato: ${formatLocalNumber(d.totale_calcolato || 0, 2)}`,
+      "",
+      `Righe (${(d.righe || []).length}):`,
+    ];
+    (d.righe || []).forEach((r, idx) => {
+      lines.push(`${idx + 1}. [${r.codice_articolo || "-"}] ${r.descrizione || ""} | Q=${r.quantita} ${r.unita_misura || ""} | PU=${r.prezzo_unitario} | Sc=${r.sconti} | Imp=${formatLocalNumber(r.importo_calcolato || 0, 2)}`);
+    });
+    copyText(lines.join("\n"), e.currentTarget, `Scheda documento #${d.id} copiata`);
   });
-  document.getElementById("btnSaveDoc")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => saveCurrentDoc(ctx)));
-  document.getElementById("btnQuickOk")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    document.getElementById("dStato").value = "OK";
-    await saveCurrentDoc(ctx);
-  }));
-  document.getElementById("btnQuickDiscard")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+
+  document.getElementById("btnMergeOrphan")?.addEventListener("click", () => openMergeOrphanPanel(activeDoc, ctx));
+  document.getElementById("btnRestoreSnapshot")?.addEventListener("click", async () => {
+    const ok = await showConfirm("Ripristina versione precedente", "Ripristinare lo snapshot salvato prima dell'ultima modifica su questo documento?");
+    if (!ok) return;
+    await apiPostJson(`/api/documents/${activeDoc.id}/restore-snapshot`, {});
+    toast("Versione precedente ripristinata ↩");
+    broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+    await reloadDetail();
+  });
+
+  const discardDoc = async () => {
     document.getElementById("dStato").value = "SCARTATO";
     await saveCurrentDoc(ctx);
-  }));
+  };
+  document.getElementById("btnQuickDiscard")?.addEventListener("click", (e) => withBusy(e.currentTarget, discardDoc));
+  document.getElementById("btnQuickDiscardInline")?.addEventListener("click", (e) => withBusy(e.currentTarget, discardDoc));
+
   document.getElementById("btnDeleteDoc")?.addEventListener("click", async () => {
-    const ok = await showConfirm("Elimina documento", `Eliminare definitivamente il documento #${activeDoc.id}?`);
+    const ok = await showConfirm("Sposta nel Cestino", `Spostare il documento #${activeDoc.id} nel Cestino recuperabile?`);
     if (!ok) return;
     await apiDelete(`/api/documents/${activeDoc.id}`);
-    toast("Documento eliminato");
+    toast("Documento spostato nel Cestino 🗑️");
     broadcastEvent("DOC_DELETED", { id: activeDoc.id });
     if (ctx.refreshStatus) await ctx.refreshStatus();
-    ctx.navigate("/documenti");
+    ctx.navigate("/documenti", { force: true });
   });
+
+  document.getElementById("btnAddCompanyAlias")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const alias = (activeDoc.destinatario_nome || "").trim();
+    if (!alias) return;
+    const res = await apiPostJson("/api/settings/company/add-alias", { alias, doc_id: activeDoc.id });
+    toast(res.message || `Alias "${alias}" aggiunto`);
+    broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+    if (ctx.refreshStatus) await ctx.refreshStatus();
+    await reloadDetail();
+  }));
+
   document.getElementById("btnReprocessFlash")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     updateActivityBanner("AI_FLASH", `Rielaborazione Flash #${activeDoc.id}...`, 45, true);
     const res = await apiPostJson(`/api/documents/${activeDoc.id}/reprocess`, { mode: "flash" });
@@ -417,10 +738,9 @@ function bindDetailEvents(ctx) {
     await reloadDetail();
   }));
   document.getElementById("btnReprocessFree")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    updateActivityBanner("AI_FREE", `Lettura libera senza template #${activeDoc.id}...`, 45, true);
+    updateActivityBanner("AI_FREE", `Lettura libera #${activeDoc.id}...`, 45, true);
     const res = await apiPostJson(`/api/documents/${activeDoc.id}/reprocess`, { mode: "free" });
     updateActivityBanner("COMPLETATO", `Lettura libera completata (${res.model || "Flash"})`, 100, true);
-    toast("Lettura libera senza template completata");
     broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
     await reloadDetail();
   }));
@@ -428,22 +748,16 @@ function bindDetailEvents(ctx) {
     updateActivityBanner("AI_PRO", `Rielaborazione PRO #${activeDoc.id}...`, 45, true);
     const res = await apiPostJson(`/api/documents/${activeDoc.id}/reprocess-pro`);
     updateActivityBanner("COMPLETATO", `Rielaborato con ${res.model || "PRO"}`, 100, true);
-    toast("Rielaborazione PRO completata");
     broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
     await reloadDetail();
   }));
   document.getElementById("btnAnalyzeGaps")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const d = await apiPostJson(`/api/documents/${activeDoc.id}/analyze-gaps`);
     const rep = d.report || {};
-    const lines = [
-      `Modello: ${d.model || "N/D"}`,
-      `Sintesi: ${rep.sintesi || ""}`,
-      "",
-      "Lacune:", ...(rep.lacune || []).map((x) => `- ${x}`),
-      "",
-      "Suggerimenti:", ...(rep.suggerimenti || []).map((x) => `- ${x}`),
-    ];
-    openReportModal(`🔎 Analisi Documento #${activeDoc.id}`, lines.join("\n"));
+    openReportModal(
+      `🔎 Analisi Documento #${activeDoc.id}`,
+      [`Modello: ${d.model || "N/D"}`, `Sintesi: ${rep.sintesi || ""}`, "", "Lacune:", ...(rep.lacune || []).map((x) => `- ${x}`), "", "Suggerimenti:", ...(rep.suggerimenti || []).map((x) => `- ${x}`)].join("\n")
+    );
   }));
   const openProposal = async (defaultVar = "DEFAULT") => {
     const d = await apiPostJson(`/api/documents/${activeDoc.id}/propose-template`);
@@ -451,12 +765,55 @@ function bindDetailEvents(ctx) {
   };
   document.getElementById("btnProposeTpl")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => openProposal("DEFAULT")));
   document.getElementById("btnUpdateTplVariant")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => openProposal("V2_NUOVO_LAYOUT")));
-  document.getElementById("btnExtractPages")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    const pages = (document.getElementById("extractPagesInput").value || "")
-      .split(/[,;\s]+/).map((x) => parseInt(x, 10)).filter((n) => !Number.isNaN(n) && n > 0);
-    if (!pages.length) return toast("Inserisci numeri di pagina validi (es. 1,2)");
-    await apiPostJson(`/api/documents/${activeDoc.id}/extract-pdf-pages`, { pages });
-    toast(`Estratte pagine ${pages.join(", ")}`);
-    document.getElementById("sidePdfFrame").src = `/api/documents/${activeDoc.id}/pdf?t=${Date.now()}`;
-  }));
+
+  // Scorciatoie tastiera coerenti col profilo (Standard / Danea)
+  keyHandlerBound = (e) => {
+    const tag = String(e.target?.tagName || "").toUpperCase();
+    const inInput = ["INPUT", "TEXTAREA", "SELECT"].includes(tag);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (!isReadOnlyMode()) saveCurrentDoc(ctx);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      if (!isReadOnlyMode()) saveCurrentDoc(ctx, { lockAfter: true });
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !inInput) {
+      e.preventDefault();
+      if (isDirty && !isReadOnlyMode()) {
+        reloadDetail();
+        toast("Modifiche locali annullate");
+      }
+      return;
+    }
+    if (e.key === "F2" || (e.shiftKey && e.key === "F11")) {
+      e.preventDefault();
+      if (isReadOnlyMode()) unlockCurrentDoc(ctx);
+      return;
+    }
+    if (e.altKey && e.key === "ArrowLeft" && activeNeighbors.prev_id) {
+      e.preventDefault();
+      ctx.navigate(`/documenti/${activeNeighbors.prev_id}`);
+      return;
+    }
+    if (e.altKey && e.key === "ArrowRight" && activeNeighbors.next_id) {
+      e.preventDefault();
+      ctx.navigate(`/documenti/${activeNeighbors.next_id}`);
+      return;
+    }
+    if (e.altKey && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      togglePdfPane(ctx);
+    }
+  };
+  window.addEventListener("keydown", keyHandlerBound);
+  beforeUnloadBound = (e) => {
+    if (isDirty && !isReadOnlyMode()) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  };
+  window.addEventListener("beforeunload", beforeUnloadBound);
 }

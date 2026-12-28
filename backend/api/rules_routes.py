@@ -42,6 +42,9 @@ class TemplatePayload(BaseModel):
     schema_colonne: List[Dict[str, Any]] = Field(default_factory=list)
     istruzioni_ai: str = ""
     approvato: bool = True
+    estrai_codice_metel: bool = False
+    arrotondamento_modo: str = "TOTALE_RIGA"
+    arrotondamento_decimali: int = 4
 
 
 @router.get("/rules")

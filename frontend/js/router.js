@@ -17,6 +17,9 @@ export function parseRoute(pathname = window.location.pathname) {
   if (clean === "/ingresso") {
     return { name: "inbox", params: {}, navPath: "/ingresso", title: "Ingresso & Coda" };
   }
+  if (clean === "/cestino") {
+    return { name: "trash", params: {}, navPath: "/cestino", title: "Cestino" };
+  }
   if (clean === "/riconciliazione") {
     return { name: "reconcile", params: {}, navPath: "/riconciliazione", title: "Riconciliazione" };
   }

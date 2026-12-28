@@ -210,31 +210,38 @@ def reset_database(include_rules: bool = False, include_settings: bool = False) 
 
 
 def find_document_by_sha256(sha256_hex: str) -> Optional[Dict[str, Any]]:
-    """Cerca un documento già archiviato tramite hash SHA-256."""
+    """Cerca un documento attivo (escluso il Cestino) già archiviato tramite hash SHA-256."""
     if not sha256_hex:
         return None
     with get_conn() as conn:
         row = conn.execute(
             "SELECT id, stato, fornitore, numero_ddt, tipo_documento, pdf_path "
-            "FROM documenti WHERE pdf_sha256 = ? LIMIT 1",
+            "FROM documenti WHERE pdf_sha256 = ? AND COALESCE(deleted_at, '') = '' LIMIT 1",
             (sha256_hex.strip().lower(),),
         ).fetchone()
     return dict(row) if row else None
 
 
 def _enrich_doc_extra(doc: Dict[str, Any]) -> Dict[str, Any]:
-    """Espone in modo leggibile auto_corrections e auto_corrections_count estratti da extra_json."""
+    """Espone in modo leggibile auto_corrections, destinatario_originale e flag lucchetto/cestino."""
     corrs: List[str] = []
+    dest_orig = ""
     raw_extra = doc.get("extra_json")
     if raw_extra:
         try:
             obj = json.loads(raw_extra)
-            if isinstance(obj, dict) and isinstance(obj.get("auto_corrections"), list):
-                corrs = [str(x) for x in obj["auto_corrections"] if str(x).strip()]
+            if isinstance(obj, dict):
+                if isinstance(obj.get("auto_corrections"), list):
+                    corrs = [str(x) for x in obj["auto_corrections"] if str(x).strip()]
+                dest_orig = str(obj.get("destinatario_originale") or "")
         except Exception:
             corrs = []
     doc["auto_corrections"] = corrs
     doc["auto_corrections_count"] = len(corrs)
+    if dest_orig:
+        doc["destinatario_originale"] = dest_orig
+    doc["is_locked"] = bool(str(doc.get("locked_at") or "").strip())
+    doc["is_deleted"] = bool(str(doc.get("deleted_at") or "").strip())
     return doc
 
 
@@ -245,10 +252,16 @@ def list_documents(
     fornitore: Optional[str] = None,
     stato: Optional[str] = None,
     q: Optional[str] = None,
+    include_deleted: bool = False,
+    only_deleted: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Restituisce l'elenco documenti filtrato per anno, mese, tipo, fornitore, stato o testo libero."""
+    """Restituisce l'elenco documenti filtrato (di default esclude quelli nel Cestino soft-delete)."""
     clauses: List[str] = []
     params: List[Any] = []
+    if only_deleted:
+        clauses.append("COALESCE(deleted_at, '') <> ''")
+    elif not include_deleted:
+        clauses.append("COALESCE(deleted_at, '') = ''")
     if anno is not None:
         clauses.append("anno = ?")
         params.append(int(anno))
@@ -292,10 +305,194 @@ def get_document_detail(doc_id: int) -> Optional[Dict[str, Any]]:
 
 
 def delete_document(doc_id: int) -> bool:
-    """Elimina un documento e le sue righe (ON DELETE CASCADE)."""
+    """Elimina definitivamente un documento e le sue righe (ON DELETE CASCADE)."""
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM documenti WHERE id = ?", (int(doc_id),))
         return cur.rowcount > 0
+
+
+def soft_delete_document(doc_id: int) -> bool:
+    """Sposta un documento nel Cestino recuperabile (soft-delete Undo Livello 3)."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE documenti SET deleted_at = datetime('now', 'localtime'), "
+            "updated_at = datetime('now', 'localtime') "
+            "WHERE id = ? AND COALESCE(deleted_at, '') = ''",
+            (int(doc_id),),
+        )
+        return cur.rowcount > 0
+
+
+def restore_deleted_document(doc_id: int) -> bool:
+    """Ripristina un documento dal Cestino recuperabile."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE documenti SET deleted_at = '', updated_at = datetime('now', 'localtime') "
+            "WHERE id = ? AND COALESCE(deleted_at, '') <> ''",
+            (int(doc_id),),
+        )
+        return cur.rowcount > 0
+
+
+def list_deleted_documents() -> List[Dict[str, Any]]:
+    """Elenca i documenti attualmente presenti nel Cestino."""
+    return list_documents(only_deleted=True)
+
+
+def empty_trash() -> int:
+    """Svuota definitivamente tutti i documenti presenti nel Cestino."""
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM documenti WHERE COALESCE(deleted_at, '') <> ''")
+        return int(cur.rowcount or 0)
+
+
+def create_document_snapshot(doc_id: int, azione: str = "SALVA", keep: int = 10) -> Optional[int]:
+    """Salva uno snapshot completo (testata + righe) in document_snapshots per Undo Livello 2."""
+    doc = get_document_detail(doc_id)
+    if not doc:
+        return None
+    snap_json = json.dumps(doc, ensure_ascii=False)
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO document_snapshots (documento_id, azione, snapshot_json) VALUES (?, ?, ?)",
+            (int(doc_id), str(azione or "SALVA").upper(), snap_json),
+        )
+        snap_id = int(cur.lastrowid)
+        old_rows = conn.execute(
+            "SELECT id FROM document_snapshots WHERE documento_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?",
+            (int(doc_id), max(1, int(keep))),
+        ).fetchall()
+        for r in old_rows:
+            conn.execute("DELETE FROM document_snapshots WHERE id = ?", (int(r["id"]),))
+    return snap_id
+
+
+def list_document_snapshots(doc_id: int) -> List[Dict[str, Any]]:
+    """Elenca le versioni salvate (ultime 10) disponibili per il ripristino Undo Livello 2."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, documento_id, azione, created_at FROM document_snapshots "
+            "WHERE documento_id = ? ORDER BY id DESC",
+            (int(doc_id),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def restore_document_snapshot(doc_id: int, snapshot_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    """Ripristina testata e righe di un documento dallo snapshot (blocca se nel Cestino o chiuso con lucchetto)."""
+    with get_conn() as conn:
+        cur_doc = conn.execute(
+            "SELECT id, locked_at, deleted_at FROM documenti WHERE id = ?", (int(doc_id),)
+        ).fetchone()
+        if not cur_doc or str(cur_doc["deleted_at"] or "").strip():
+            return None
+        if str(cur_doc["locked_at"] or "").strip():
+            raise PermissionError("Documento chiuso con lucchetto: sbloccalo prima di ripristinare una versione precedente.")
+        if snapshot_id is not None:
+            row = conn.execute(
+                "SELECT id, snapshot_json FROM document_snapshots WHERE documento_id = ? AND id = ?",
+                (int(doc_id), int(snapshot_id)),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id, snapshot_json FROM document_snapshots WHERE documento_id = ? ORDER BY id DESC LIMIT 1",
+                (int(doc_id),),
+            ).fetchone()
+        if not row:
+            return None
+        snap = json.loads(row["snapshot_json"])
+        ddt_key_cand = snap.get("ddt_key")
+        if ddt_key_cand:
+            conflict = conn.execute(
+                "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ?", (ddt_key_cand, int(doc_id))
+            ).fetchone()
+            if conflict:
+                ddt_key_cand = None
+        if ddt_key_cand:
+            conn.execute("UPDATE documenti SET ddt_key = ? WHERE id = ?", (ddt_key_cand, int(doc_id)))
+        conn.execute(
+            """
+            UPDATE documenti
+            SET fornitore=?, destinatario_nome=?, destinatario_piva=?, tipo_documento=?,
+                numero_ddt=?, data_ddt=?, anno=?, mese=?, pdf_path=?, pdf_sha256=?, totale_calcolato=?,
+                totale_dichiarato=?, imponibile=?, iva_importo=?, totale_ivato=?, data_scadenza=?,
+                riferimenti_ddt=?, squadratura=?, stato=?, motivo_revisione=?, ddt_cieco=?,
+                modello_ai=?, source_type=?, source_channel=?,
+                valuta=?, area_fiscale=?, tasso_cambio=?, controvalore_eur=?, nota_a_mano=?,
+                qualita_scansione=?, nota_scansione=?, template_usato_id=?, template_layout_warning=?,
+                pagato_al_ritiro=?, extra_json=?,
+                updated_by_device=?, updated_at=datetime('now', 'localtime')
+            WHERE id=?
+            """,
+            (
+                snap.get("fornitore") or "",
+                snap.get("destinatario_nome") or "",
+                snap.get("destinatario_piva") or "",
+                snap.get("tipo_documento") or "DA_REVISIONARE",
+                snap.get("numero_ddt") or "",
+                snap.get("data_ddt") or "",
+                snap.get("anno"),
+                snap.get("mese"),
+                snap.get("pdf_path") or "",
+                snap.get("pdf_sha256") or "",
+                snap.get("totale_calcolato") or 0.0,
+                snap.get("totale_dichiarato"),
+                snap.get("imponibile"),
+                snap.get("iva_importo"),
+                snap.get("totale_ivato"),
+                snap.get("data_scadenza"),
+                snap.get("riferimenti_ddt"),
+                snap.get("squadratura"),
+                snap.get("stato") or "DA_REVISIONARE",
+                snap.get("motivo_revisione") or "",
+                1 if snap.get("ddt_cieco") else 0,
+                snap.get("modello_ai") or "",
+                snap.get("source_type") or "PDF",
+                snap.get("source_channel") or "UPLOAD",
+                snap.get("valuta") or "EUR",
+                snap.get("area_fiscale") or "IT",
+                snap.get("tasso_cambio"),
+                snap.get("controvalore_eur"),
+                snap.get("nota_a_mano") or "",
+                snap.get("qualita_scansione") or "",
+                snap.get("nota_scansione") or "",
+                snap.get("template_usato_id"),
+                snap.get("template_layout_warning") or "",
+                1 if snap.get("pagato_al_ritiro") else 0,
+                snap.get("extra_json") or "{}",
+                get_setting("device_id"),
+                int(doc_id),
+            ),
+        )
+        conn.execute("DELETE FROM righe WHERE documento_id = ?", (int(doc_id),))
+        for r in snap.get("righe") or []:
+            conn.execute(
+                """
+                INSERT INTO righe (
+                    documento_id, codice_articolo, codice_fornitore, codice_bobina, descrizione,
+                    unita_misura, quantita, moltiplicatore, prezzo_unitario, sconti, prezzo_netto,
+                    importo_calcolato, importo_dichiarato, aliquota_iva, note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(doc_id),
+                    r.get("codice_articolo") or "",
+                    r.get("codice_fornitore") or "",
+                    r.get("codice_bobina") or "",
+                    r.get("descrizione") or "",
+                    r.get("unita_misura") or "",
+                    r.get("quantita") or 0.0,
+                    r.get("moltiplicatore") if r.get("moltiplicatore") is not None else 1.0,
+                    r.get("prezzo_unitario") or 0.0,
+                    r.get("sconti") or "0",
+                    r.get("prezzo_netto") or 0.0,
+                    r.get("importo_calcolato") or 0.0,
+                    r.get("importo_dichiarato"),
+                    r.get("aliquota_iva"),
+                    r.get("note") or "",
+                ),
+            )
+    return get_document_detail(doc_id)
 
 
 def get_archive_tree(tipo_documento: Optional[str] = None) -> Dict[str, Dict[str, int]]:
@@ -386,6 +583,14 @@ def upsert_template(data: Dict[str, Any]) -> Dict[str, Any]:
     cols_json = json.dumps(cols, ensure_ascii=False) if isinstance(cols, list) else str(data.get("schema_colonne_json") or "[]")
     istruzioni = str(data.get("istruzioni_ai") or "").strip()
     approvato = 1 if data.get("approvato", True) else 0
+    estrai_codice_metel = 1 if data.get("estrai_codice_metel", False) else 0
+    arrotondamento_modo = str(data.get("arrotondamento_modo") or "TOTALE_RIGA").strip().upper()
+    if arrotondamento_modo not in ("TOTALE_RIGA", "NETTO_UNITARIO"):
+        arrotondamento_modo = "TOTALE_RIGA"
+    try:
+        arrotondamento_decimali = max(2, min(4, int(data.get("arrotondamento_decimali") or 4)))
+    except (TypeError, ValueError):
+        arrotondamento_decimali = 4
     azienda_id = str(data.get("azienda_id") or "DEFAULT").strip() or "DEFAULT"
     device_id = get_setting("device_id")
 
@@ -400,8 +605,10 @@ def upsert_template(data: Dict[str, Any]) -> Dict[str, Any]:
             INSERT INTO template_fornitore (
                 record_uuid, azienda_id, fornitore_key, fornitore_label, tipo_documento,
                 variante, attivo, area_fiscale, parole_riconoscimento,
-                schema_colonne_json, istruzioni_ai, approvato, updated_by_device, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+                schema_colonne_json, istruzioni_ai, approvato,
+                estrai_codice_metel, arrotondamento_modo, arrotondamento_decimali,
+                updated_by_device, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
             ON CONFLICT(fornitore_key, tipo_documento, variante) DO UPDATE SET
                 fornitore_label = excluded.fornitore_label,
                 attivo = excluded.attivo,
@@ -410,6 +617,9 @@ def upsert_template(data: Dict[str, Any]) -> Dict[str, Any]:
                 schema_colonne_json = excluded.schema_colonne_json,
                 istruzioni_ai = excluded.istruzioni_ai,
                 approvato = excluded.approvato,
+                estrai_codice_metel = excluded.estrai_codice_metel,
+                arrotondamento_modo = excluded.arrotondamento_modo,
+                arrotondamento_decimali = excluded.arrotondamento_decimali,
                 consecutive_failures = 0,
                 layout_warning = 0,
                 updated_by_device = excluded.updated_by_device,
@@ -418,7 +628,9 @@ def upsert_template(data: Dict[str, Any]) -> Dict[str, Any]:
             (
                 rec_uuid, azienda_id, key, label or key, tipo,
                 variante, attivo, area_fiscale, parole,
-                cols_json, istruzioni, approvato, device_id,
+                cols_json, istruzioni, approvato,
+                estrai_codice_metel, arrotondamento_modo, arrotondamento_decimali,
+                device_id,
             ),
         )
         row = conn.execute(

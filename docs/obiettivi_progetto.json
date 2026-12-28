@@ -41,17 +41,17 @@
     },
     {
       "codice": "T3-PREBETA",
-      "titolo": "Tappa 3: Blindatura Pre-Beta (Nuitka, Keygen 7gg, EULA Beta, Sentry EU)",
+      "titolo": "Tappa 3: Blindatura Pre-Beta (Nuitka, Keygen 7gg, 15-30 Template, Feedback/Telemetria EU, Paracadute)",
       "versioni": ["Pre-Beta"],
       "data_obiettivo": "2027-04-30",
-      "note": "Fine Mese 4: compilazione binaria, licenze Beta 7gg, installer offline firmato, grafica congelata."
+      "note": "Fine Mese 4: compilazione binaria, licenze Beta 7gg, libreria iniziale 15-30 grossisti (COM-13/34), telemetria/feedback 2 binari + accordo Beta (COM-33), condivisione template opt-in (COM-23/34), ripristino DB corrotto & export log (COM-30), checklist installer Sandbox + backup pre-upgrade (COM-29/32), Kit Reclutamento Beta + video demo 60-90s + modulo GDPR (COM-35), grafica congelata."
     },
     {
       "codice": "T4-BETA",
       "titolo": "Tappa 4: Beta Chiusa (5-10 Aziende) + Cantieri (v0.4) & Export (v0.5)",
       "versioni": ["v0.4.0", "v0.5.0"],
       "data_obiettivo": "2027-06-30",
-      "note": "Mesi 4-6: 4-8 settimane di Beta reale su aziende pilota, modulo Cantieri/Offerte ed Esportazioni/Scalabilita DB."
+      "note": "Mesi 4-6: 4-8 settimane di Beta reale su aziende pilota (con kit 3 PDF demo onboarding e contatore Locale vs AI), modulo Cantieri/Offerte ed Esportazioni/Scalabilita DB."
     },
     {
       "codice": "LANCIO-v1.0.0",

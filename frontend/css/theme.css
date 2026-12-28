@@ -1,4 +1,4 @@
-/* Archivio Documenti Pro — Palette Dark & Chiaro con contrasto verificato */
+/* Archivio Documenti Pro — Palette Dark & Chiaro, 4 Preset Font Offline & Scrollbar Sottili */
 
 :root {
   --bg: #0b1120;
@@ -18,7 +18,13 @@
   --err-text: #fecaca;
   --shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
   --ui-font-size: 13px;
-  --sidebar-width: 242px;
+  --ui-font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --ui-code-font: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sidebar-width: 244px;
+  --scroll-track: #0b1120;
+  --scroll-thumb: #334155;
+  --scroll-thumb-hover: #475569;
+  color-scheme: dark;
 }
 
 body.theme-light {
@@ -38,10 +44,41 @@ body.theme-light {
   --err: #dc2626;
   --err-text: #7f1d1d;
   --shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+  --scroll-track: #e2e8f0;
+  --scroll-thumb: #94a3b8;
+  --scroll-thumb-hover: #64748b;
+  color-scheme: light;
 }
+
+/* 4 Preset Font Family 100% offline */
+body.font-modern { --ui-font-family: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+body.font-classic { --ui-font-family: Georgia, "Times New Roman", "Liberation Serif", serif; }
+body.font-readable { --ui-font-family: Verdana, "Trebuchet MS", Tahoma, system-ui, sans-serif; letter-spacing: 0.015em; }
+body.font-tech { --ui-font-family: "Cascadia Mono", Consolas, "Liberation Mono", ui-monospace, monospace; }
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
 }
 
 html, body {
@@ -50,9 +87,9 @@ html, body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--ui-font-family);
   font-size: var(--ui-font-size);
-  line-height: 1.45;
+  line-height: 1.42;
   transition: background 0.16s ease, color 0.16s ease;
 }
 
@@ -81,7 +118,7 @@ button, .btn-inline {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 6px 11px;
+  padding: 5px 10px;
   font-size: calc(var(--ui-font-size) - 1px);
   font-weight: 600;
   cursor: pointer;
@@ -103,6 +140,13 @@ button.primary, .btn-inline.primary {
   background: var(--primary-dark);
   border-color: var(--primary);
   color: #ffffff;
+}
+
+button.active-toggle {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--primary);
+  color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
 }
 
 button.ok {
@@ -132,15 +176,27 @@ input, select, textarea {
   background: var(--input-bg);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 9px;
+  border-radius: 7px;
+  padding: 5px 8px;
   font-size: calc(var(--ui-font-size) - 1px);
   font-family: inherit;
   width: 100%;
   min-width: 0;
 }
 
+input:disabled, select:disabled, textarea:disabled,
+input[readonly], textarea[readonly] {
+  opacity: 0.85;
+  background: rgba(148, 163, 184, 0.08);
+  cursor: default;
+}
+
 input:focus, select:focus, textarea:focus {
   outline: 2px solid rgba(56, 189, 248, 0.35);
   border-color: var(--primary);
+}
+
+code {
+  font-family: var(--ui-code-font);
+  font-size: 0.92em;
 }

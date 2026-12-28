@@ -1,35 +1,51 @@
-/* Controller principale dell'app multi-finestra: routing URL, sidebar, BroadcastChannel, drag&drop e polling */
+/* Controller principale dell'app multi-finestra: routing URL, sidebar 📌, orologio, guardie unsaved e BroadcastChannel */
 
 import { apiJson, apiPostJson } from "./api.js";
+import { formatLocalDateTimeCompact, setLocalizationPrefs } from "./formatters.js";
 import { parseRoute } from "./router.js";
 import {
   DENSITY_KEY,
+  FONT_FAMILY_KEY,
   FONT_KEY,
+  SHOW_TECH_KEY,
+  SIDEBAR_CLOCK_KEY,
+  SIDEBAR_PIN_KEY,
   THEME_KEY,
+  applyFontFamily,
   applyFontSize,
+  applyShortcutProfile,
+  applyShowTechnical,
+  applySidebarClockVisibility,
   applyTableDensity,
   applyTheme,
   initGlobalModals,
+  openModal,
   showConfirm,
   toast,
   updateActivityBanner,
 } from "./ui_helpers.js";
-import { renderDocumentDetailView } from "./views/document_detail_view.js";
+import { cleanupDocumentDetailView, renderDocumentDetailView } from "./views/document_detail_view.js";
 import { loadDocumentsTable, renderDocumentsView, updateDocumentsKpi } from "./views/documents_view.js";
 import { handleBatchUpload, refreshInboxQueue, renderInboxView } from "./views/inbox_view.js";
 import { loadReconcile, renderReconcileView } from "./views/reconcile_view.js";
 import { loadRulesTable, loadTemplatesTable, renderRulesView, renderTemplatesView } from "./views/rules_templates_view.js";
 import { renderSettingsView } from "./views/settings_view.js";
+import { renderTrashView } from "./views/trash_view.js";
 import { onSyncEvent, openInNewWindow } from "./window_sync.js";
 
 let currentRoute = null;
+let lastRenderedPath = window.location.pathname;
 let lastQueueSignature = "";
 let wasActivityVisible = false;
+let beforeLeaveGuard = null;
+
 const ctx = {
   lastStatus: null,
   navigate,
   refreshStatus,
   bindNavLinks,
+  setBeforeLeaveGuard(fn) { beforeLeaveGuard = typeof fn === "function" ? fn : null; },
+  clearBeforeLeaveGuard() { beforeLeaveGuard = null; },
 };
 
 function highlightSidebar(navPath) {
@@ -38,10 +54,29 @@ function highlightSidebar(navPath) {
   });
 }
 
+function updateSidebarClock() {
+  const el = document.getElementById("sidebarClock");
+  if (!el) return;
+  el.textContent = formatLocalDateTimeCompact(new Date());
+}
+
+function applySidebarPin(pinned) {
+  const shell = document.getElementById("appShell");
+  const btn = document.getElementById("btnPinSidebar");
+  const isPinned = pinned !== false;
+  shell?.classList.toggle("sidebar-unpinned", !isPinned);
+  btn?.classList.toggle("pinned", isPinned);
+  if (btn) btn.title = isPinned ? "Sgancia menu laterale (auto-scomparsa)" : "Ancora menu laterale";
+  localStorage.setItem(SIDEBAR_PIN_KEY, isPinned ? "1" : "0");
+}
+
 async function renderCurrentRoute() {
   const root = document.getElementById("viewRoot");
   if (!root) return;
+  cleanupDocumentDetailView();
+  ctx.clearBeforeLeaveGuard();
   currentRoute = parseRoute(window.location.pathname);
+  lastRenderedPath = window.location.pathname;
   highlightSidebar(currentRoute.navPath);
   document.title = `${currentRoute.title} — Archivio Documenti Pro`;
 
@@ -49,6 +84,8 @@ async function renderCurrentRoute() {
     await renderInboxView(root, ctx);
   } else if (currentRoute.name === "document_detail") {
     await renderDocumentDetailView(root, currentRoute.params.docId, ctx);
+  } else if (currentRoute.name === "trash") {
+    await renderTrashView(root, ctx);
   } else if (currentRoute.name === "reconcile") {
     await renderReconcileView(root, ctx);
   } else if (currentRoute.name === "templates") {
@@ -62,12 +99,16 @@ async function renderCurrentRoute() {
   }
 }
 
-export function navigate(path) {
+export async function navigate(path, { force = false } = {}) {
   const target = path.startsWith("/") ? path : `/${path}`;
+  if (!force && beforeLeaveGuard) {
+    const canLeave = await beforeLeaveGuard();
+    if (!canLeave) return;
+  }
   if (window.location.pathname !== target) {
     window.history.pushState({}, "", target);
   }
-  renderCurrentRoute();
+  await renderCurrentRoute();
 }
 
 export function bindNavLinks(scope = document) {
@@ -87,8 +128,23 @@ export async function refreshStatus() {
     const d = await apiJson("/api/status");
     ctx.lastStatus = d;
 
+    if (d.localization) {
+      setLocalizationPrefs({
+        dateFormat: d.localization.date_format,
+        numberFormat: d.localization.number_format,
+        textCaseMode: d.localization.text_case_mode,
+      });
+      updateSidebarClock();
+    }
+    if (d.ui_preferences) {
+      applyFontFamily(d.ui_preferences.font_family, false);
+      applyShowTechnical(d.ui_preferences.show_technical, false);
+      applySidebarClockVisibility(d.ui_preferences.show_sidebar_clock, false);
+      applyShortcutProfile(d.ui_preferences.shortcut_profile, false);
+    }
+
     const verEl = document.getElementById("appVersionBadge");
-    if (verEl) verEl.textContent = `v${d.version || "0.1.0"}`;
+    if (verEl) verEl.textContent = `v${d.version || "0.1.2"}`;
 
     const pill = document.getElementById("connStatusPill");
     if (pill) {
@@ -106,6 +162,13 @@ export async function refreshStatus() {
 
     const dBadge = document.getElementById("badgeDocs");
     if (dBadge) dBadge.textContent = String(d.counts?.total ?? 0);
+
+    const tBadge = document.getElementById("badgeTrash");
+    const tCount = Number(d.trash_count || 0);
+    if (tBadge) {
+      tBadge.textContent = String(tCount);
+      tBadge.classList.toggle("hidden", tCount === 0);
+    }
 
     const syncDot = document.getElementById("syncStatusDot");
     const syncBar = document.getElementById("syncAlertBar");
@@ -164,9 +227,25 @@ export async function refreshStatus() {
   }
 }
 
+function isFileDrag(e) {
+  const types = e?.dataTransfer?.types;
+  if (!types) return false;
+  return Array.from(types).includes("Files");
+}
+
 function initSidebarAndGlobals() {
   initGlobalModals();
   bindNavLinks(document);
+
+  if (window.location.port === "8766") {
+    document.getElementById("devPortBadge")?.classList.remove("hidden");
+  }
+
+  applySidebarPin(localStorage.getItem(SIDEBAR_PIN_KEY) !== "0");
+  document.getElementById("btnPinSidebar")?.addEventListener("click", () => {
+    const currentlyPinned = localStorage.getItem(SIDEBAR_PIN_KEY) !== "0";
+    applySidebarPin(!currentlyPinned);
+  });
 
   document.querySelectorAll("[data-popout]").forEach((btn) => {
     btn.addEventListener("click", () => openInNewWindow(btn.dataset.popout));
@@ -175,6 +254,7 @@ function initSidebarAndGlobals() {
   document.getElementById("btnQuickExcel")?.addEventListener("click", () => {
     window.location.href = "/api/export/excel";
   });
+  document.getElementById("btnQuickHelp")?.addEventListener("click", () => openModal("helpModal"));
 
   document.getElementById("btnThemeToggle")?.addEventListener("click", () => {
     const next = document.body.classList.contains("theme-light") ? "dark" : "light";
@@ -188,30 +268,53 @@ function initSidebarAndGlobals() {
     toast("Arresto server in corso...");
   });
 
-  window.addEventListener("popstate", () => renderCurrentRoute());
+  window.addEventListener("popstate", async () => {
+    if (beforeLeaveGuard) {
+      const canLeave = await beforeLeaveGuard();
+      if (!canLeave) {
+        window.history.pushState({}, "", lastRenderedPath);
+        return;
+      }
+    }
+    await renderCurrentRoute();
+  });
 
-  // Drag & drop globale multi-file da qualsiasi finestra
+  // Fix #1: dragOverlay solo su veri file trascinati dal sistema operativo, mai su link/bottoni/testo interni
   window.addEventListener("dragover", (e) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     document.getElementById("dragOverlay")?.classList.add("active");
   });
   window.addEventListener("dragleave", (e) => {
     if (e.relatedTarget === null) document.getElementById("dragOverlay")?.classList.remove("active");
   });
-  window.addEventListener("drop", async (e) => {
-    e.preventDefault();
+  window.addEventListener("dragend", () => {
     document.getElementById("dragOverlay")?.classList.remove("active");
+  });
+  window.addEventListener("drop", async (e) => {
+    document.getElementById("dragOverlay")?.classList.remove("active");
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
     const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
     if (!files.length) return;
-    if (currentRoute?.name !== "inbox") navigate("/ingresso");
+    if (currentRoute?.name !== "inbox") await navigate("/ingresso");
     await handleBatchUpload(files, ctx);
   });
 
-  // Sincronizzazione automatica in tempo reale tra tutte le finestre aperte (BroadcastChannel)
   onSyncEvent(async (msg) => {
     if (msg.type === "THEME_CHANGED") applyTheme(msg.payload?.mode || "dark", false);
     if (msg.type === "FONT_CHANGED") applyFontSize(msg.payload?.preset || "normal", false);
+    if (msg.type === "FONT_FAMILY_CHANGED") applyFontFamily(msg.payload?.family || "modern", false);
     if (msg.type === "DENSITY_CHANGED") applyTableDensity(msg.payload?.density || "normal", false);
+    if (msg.type === "TECH_CHANGED") applyShowTechnical(msg.payload?.show, false);
+    if (msg.type === "CLOCK_CHANGED") applySidebarClockVisibility(msg.payload?.show, false);
+    if (msg.type === "SHORTCUT_PROFILE_CHANGED") applyShortcutProfile(msg.payload?.profile, false);
+    if (msg.type === "LOCALIZATION_CHANGED") {
+      setLocalizationPrefs(msg.payload || {});
+      updateSidebarClock();
+      if (currentRoute?.name === "documents") await loadDocumentsTable(ctx);
+      if (currentRoute?.name === "document_detail") await renderCurrentRoute();
+    }
     if (msg.type === "DOC_UPDATED" || msg.type === "DOC_DELETED" || msg.type === "SYNC_COMPLETED") {
       await refreshStatus();
       if (currentRoute?.name === "documents") await loadDocumentsTable(ctx);
@@ -228,7 +331,12 @@ function initSidebarAndGlobals() {
 
 applyTheme(localStorage.getItem(THEME_KEY) || "dark", false);
 applyFontSize(localStorage.getItem(FONT_KEY) || "normal", false);
+applyFontFamily(localStorage.getItem(FONT_FAMILY_KEY) || "modern", false);
 applyTableDensity(localStorage.getItem(DENSITY_KEY) || "normal", false);
+applyShowTechnical(localStorage.getItem(SHOW_TECH_KEY) === "1", false);
+applySidebarClockVisibility(localStorage.getItem(SIDEBAR_CLOCK_KEY) !== "0", false);
 initSidebarAndGlobals();
+updateSidebarClock();
+setInterval(updateSidebarClock, 30000);
 refreshStatus().then(() => renderCurrentRoute());
 setInterval(refreshStatus, 2500);

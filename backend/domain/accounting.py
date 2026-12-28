@@ -1,6 +1,7 @@
 """Calcoli contabili deterministici: moltiplicatori, guardie sconti/IVA (Regola 1), bobine (Regola 2) e squadratura (Regola 3)."""
 
 import re
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.config import SQUARING_TOLERANCE_EUR
@@ -8,6 +9,12 @@ from backend.domain.validators import sanitize_codice_bobina
 
 VALID_DIVISORS = (10.0, 100.0, 1000.0, 10000.0)
 VALID_MULTIPLIERS = (1.0, 0.1, 0.01, 0.001, 0.0001)
+
+
+def round_half_up(val: float, decimals: int = 2) -> float:
+    """Arrotondamento commerciale italiano ROUND_HALF_UP (0.005 -> 0.01) basato su Decimal."""
+    quant = Decimal("1").scaleb(-max(0, int(decimals)))
+    return float(Decimal(str(val)).quantize(quant, rounding=ROUND_HALF_UP))
 
 
 def _to_float(val: Any, default: float = 0.0) -> float:
@@ -285,11 +292,12 @@ def recalc_lines_and_total(
                         molt = candidate
                         break
 
-        imp = round(qty * molt * unit_eff, 2)
-        tot_calc += imp
+        imp = round_half_up(qty * molt * unit_eff, 2)
+        tot_calc = round_half_up(tot_calc + imp, 2)
         out.append(
             {
                 "codice_articolo": str(r.get("codice_articolo") or "").strip(),
+                "codice_fornitore": str(r.get("codice_fornitore") or "").strip(),
                 "codice_bobina": bobina,
                 "descrizione": str(r.get("descrizione") or "").strip(),
                 "unita_misura": str(r.get("unita_misura") or "").strip(),
@@ -297,7 +305,7 @@ def recalc_lines_and_total(
                 "moltiplicatore": molt,
                 "prezzo_unitario": p_unit,
                 "sconti": sconti,
-                "prezzo_netto": round(unit_eff, 6),
+                "prezzo_netto": round_half_up(unit_eff, 6),
                 "importo_calcolato": imp,
                 "importo_dichiarato": imp_dich,
                 "aliquota_iva": iva_val,
@@ -305,7 +313,7 @@ def recalc_lines_and_total(
             }
         )
 
-    return out, round(tot_calc, 2)
+    return out, round_half_up(tot_calc, 2)
 
 
 def compute_squaring(

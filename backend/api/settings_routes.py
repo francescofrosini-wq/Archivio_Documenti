@@ -117,6 +117,7 @@ def api_status() -> Dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "api_key_source": src,
         "counts": counts,
+        "trash_count": len(db.list_deleted_documents()),
         "queue_counts": get_queue_counts(),
         "models_flash": models["flash"],
         "models_pro": models["pro"],
@@ -125,6 +126,18 @@ def api_status() -> Dict[str, Any]:
         "network_mode": get_network_mode(),
         "large_batch_max_pages": int(db.get_setting("large_batch_max_pages") or DEFAULT_LARGE_BATCH_PAGES),
         "large_batch_max_mb": float(db.get_setting("large_batch_max_mb") or DEFAULT_LARGE_BATCH_MB),
+        "ui_preferences": {
+            "shortcut_profile": db.get_setting("shortcut_profile") or "danea",
+            "show_technical": (db.get_setting("ui_show_technical") or "0") == "1",
+            "show_sidebar_clock": (db.get_setting("ui_show_sidebar_clock") or "1") != "0",
+            "font_family": db.get_setting("ui_font_family") or "modern",
+            "text_case_mode": db.get_setting("text_case_mode") or "original",
+        },
+        "localization": {
+            "date_format": db.get_setting("locale_date_format") or "DD/MM/YYYY",
+            "number_format": db.get_setting("locale_number_format") or "IT",
+            "text_case_mode": db.get_setting("text_case_mode") or "original",
+        },
         "company_profile": db.get_company_profile(),
         "sync_folder": get_sync_folder(),
         "sync_status": check_sync_status(),
@@ -199,7 +212,7 @@ def api_add_company_alias(payload: AddCompanyAliasPayload) -> Dict[str, Any]:
     updated_doc = None
     if payload.doc_id:
         doc = db.get_document_detail(int(payload.doc_id))
-        if doc:
+        if doc and not doc.get("is_deleted") and not doc.get("is_locked"):
             new_prof = db.get_company_profile()
             ok_comp, comp_reason = check_recipient_matches_company(
                 str(doc.get("destinatario_nome") or ""),
@@ -224,6 +237,8 @@ def api_add_company_alias(payload: AddCompanyAliasPayload) -> Dict[str, Any]:
                         )
             updated_doc = db.get_document_detail(int(payload.doc_id))
             _ = comp_reason
+        elif doc:
+            updated_doc = doc
 
     return {
         "ok": True,
@@ -362,6 +377,140 @@ def api_db_maintenance() -> Dict[str, Any]:
 @router.post("/db/reset", dependencies=[Depends(verify_local_mutation)])
 def api_db_reset(payload: ResetDbPayload) -> Dict[str, Any]:
     return db.reset_database(include_rules=payload.include_rules, include_settings=payload.include_settings)
+
+
+DEFAULT_SECONDARY_TYPES_POLICY: Dict[str, str] = {
+    "CONTO_VISIONE": "DA_REVISIONARE",
+    "OFFERTA": "ARCHIVIA",
+    "PREVENTIVO": "ARCHIVIA",
+    "LISTINO": "ARCHIVIA",
+    "TRASFERIMENTO_INTERNO": "ARCHIVIA",
+    "ALLEGATO_COLLO": "ARCHIVIA",
+}
+
+ALLOWED_SECONDARY_ACTIONS = ("DA_REVISIONARE", "ARCHIVIA", "SCARTA")
+
+
+class SecondaryTypesPolicyPayload(BaseModel):
+    policies: Dict[str, str] = Field(default_factory=dict)
+
+
+class UiPreferencesPayload(BaseModel):
+    shortcut_profile: Optional[str] = None
+    show_technical: Optional[bool] = None
+    show_sidebar_clock: Optional[bool] = None
+    font_family: Optional[str] = None
+    text_case_mode: Optional[str] = None
+
+
+class LocalizationPayload(BaseModel):
+    date_format: Optional[str] = None
+    number_format: Optional[str] = None
+    text_case_mode: Optional[str] = None
+
+
+ALLOWED_DATE_FORMATS = ("DD/MM/YYYY", "DD/MM/YY", "YYYY-MM-DD", "MM/DD/YYYY")
+ALLOWED_NUMBER_FORMATS = ("IT", "CH", "US")
+ALLOWED_FONT_FAMILIES = ("modern", "classic", "readable", "tech")
+ALLOWED_SHORTCUT_PROFILES = ("danea", "standard")
+ALLOWED_TEXT_CASES = ("original", "upper")
+
+
+@router.get("/settings/ui-preferences")
+def api_get_ui_preferences() -> Dict[str, Any]:
+    return {
+        "ok": True,
+        "shortcut_profile": db.get_setting("shortcut_profile") or "danea",
+        "show_technical": (db.get_setting("ui_show_technical") or "0") == "1",
+        "show_sidebar_clock": (db.get_setting("ui_show_sidebar_clock") or "1") != "0",
+        "font_family": db.get_setting("ui_font_family") or "modern",
+        "text_case_mode": db.get_setting("text_case_mode") or "original",
+    }
+
+
+@router.post("/settings/ui-preferences", dependencies=[Depends(verify_local_mutation)])
+def api_save_ui_preferences(payload: UiPreferencesPayload) -> Dict[str, Any]:
+    if payload.shortcut_profile is not None:
+        sp = str(payload.shortcut_profile).strip().lower()
+        if sp in ALLOWED_SHORTCUT_PROFILES:
+            db.set_setting("shortcut_profile", sp)
+    if payload.show_technical is not None:
+        db.set_setting("ui_show_technical", "1" if payload.show_technical else "0")
+    if payload.show_sidebar_clock is not None:
+        db.set_setting("ui_show_sidebar_clock", "1" if payload.show_sidebar_clock else "0")
+    if payload.font_family is not None:
+        ff = str(payload.font_family).strip().lower()
+        if ff in ALLOWED_FONT_FAMILIES:
+            db.set_setting("ui_font_family", ff)
+    if payload.text_case_mode is not None:
+        tc = str(payload.text_case_mode).strip().lower()
+        if tc in ALLOWED_TEXT_CASES:
+            db.set_setting("text_case_mode", tc)
+    return api_get_ui_preferences()
+
+
+@router.get("/settings/localization")
+def api_get_localization() -> Dict[str, Any]:
+    return {
+        "ok": True,
+        "date_format": db.get_setting("locale_date_format") or "DD/MM/YYYY",
+        "number_format": db.get_setting("locale_number_format") or "IT",
+        "text_case_mode": db.get_setting("text_case_mode") or "original",
+        "allowed_date_formats": list(ALLOWED_DATE_FORMATS),
+        "allowed_number_formats": list(ALLOWED_NUMBER_FORMATS),
+        "allowed_text_cases": list(ALLOWED_TEXT_CASES),
+    }
+
+
+@router.post("/settings/localization", dependencies=[Depends(verify_local_mutation)])
+def api_save_localization(payload: LocalizationPayload) -> Dict[str, Any]:
+    if payload.date_format is not None:
+        df = str(payload.date_format).strip().upper()
+        if df in ALLOWED_DATE_FORMATS:
+            db.set_setting("locale_date_format", df)
+    if payload.number_format is not None:
+        nf = str(payload.number_format).strip().upper()
+        if nf in ALLOWED_NUMBER_FORMATS:
+            db.set_setting("locale_number_format", nf)
+    if payload.text_case_mode is not None:
+        tc = str(payload.text_case_mode).strip().lower()
+        if tc in ALLOWED_TEXT_CASES:
+            db.set_setting("text_case_mode", tc)
+    return api_get_localization()
+
+
+@router.get("/settings/secondary-types")
+def api_get_secondary_types() -> Dict[str, Any]:
+    import json as _json
+
+    raw = db.get_setting("secondary_types_policy_json")
+    merged = dict(DEFAULT_SECONDARY_TYPES_POLICY)
+    if raw:
+        try:
+            loaded = _json.loads(raw)
+            if isinstance(loaded, dict):
+                for k, v in loaded.items():
+                    ku = str(k).upper().strip()
+                    vu = str(v).upper().strip()
+                    if ku in merged and vu in ALLOWED_SECONDARY_ACTIONS:
+                        merged[ku] = vu
+        except Exception:
+            pass
+    return {"ok": True, "policies": merged, "allowed_actions": list(ALLOWED_SECONDARY_ACTIONS)}
+
+
+@router.post("/settings/secondary-types", dependencies=[Depends(verify_local_mutation)])
+def api_save_secondary_types(payload: SecondaryTypesPolicyPayload) -> Dict[str, Any]:
+    import json as _json
+
+    merged = dict(DEFAULT_SECONDARY_TYPES_POLICY)
+    for k, v in (payload.policies or {}).items():
+        ku = str(k).upper().strip()
+        vu = str(v).upper().strip()
+        if ku in merged and vu in ALLOWED_SECONDARY_ACTIONS:
+            merged[ku] = vu
+    db.set_setting("secondary_types_policy_json", _json.dumps(merged, ensure_ascii=False))
+    return {"ok": True, "policies": merged}
 
 
 @router.post("/shutdown", dependencies=[Depends(verify_local_mutation)])

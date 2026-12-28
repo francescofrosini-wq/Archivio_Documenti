@@ -15,6 +15,8 @@ ALLOWED_TIPI_DOC: Set[str] = {
     "OFFERTA",
     "PREVENTIVO",
     "LISTINO",
+    "TRASFERIMENTO_INTERNO",
+    "ALLEGATO_COLLO",
     "DA_REVISIONARE",
 }
 
@@ -101,15 +103,83 @@ def normalize_tipo_doc(val: Optional[str], fallback: str = "DA_REVISIONARE") -> 
     return safe_fallback
 
 
-def enforce_no_blind_ddt_classification(tipo_doc: Optional[str], extracted_text: str = "") -> Tuple[str, Optional[str]]:
-    """Se il testo è disponibile e il tipo è DDT ma mancano riferimenti di trasporto, declassa a DA_REVISIONARE."""
+def enforce_no_blind_ddt_classification(
+    tipo_doc: Optional[str],
+    extracted_text: str = "",
+    evidenza_trasporto: str = "",
+    is_scan: bool = False,
+) -> Tuple[str, Optional[str]]:
+    """Regola 4: nessun fallback cieco su DDT. Su scansioni valuta anche evidenza_trasporto di Gemini Vision."""
     normalized = normalize_tipo_doc(tipo_doc, fallback="DA_REVISIONARE")
-    if normalized == "DDT" and extracted_text.strip() and not has_transport_references(extracted_text):
+    if normalized != "DDT":
+        return normalized, None
+
+    ev_ok = has_transport_references(evidenza_trasporto) if evidenza_trasporto else False
+    txt_ok = has_transport_references(extracted_text) if extracted_text.strip() else False
+
+    if is_scan:
+        if ev_ok or txt_ok:
+            return "DDT", None
+        if extracted_text.strip() or evidenza_trasporto.strip():
+            return (
+                "DA_REVISIONARE",
+                "Classificato DA_REVISIONARE: assenza di chiari riferimenti di trasporto/DDT (Regola 4).",
+            )
+        return "DDT", None
+
+    if extracted_text.strip() and not txt_ok and not ev_ok:
         return (
             "DA_REVISIONARE",
             "Classificato DA_REVISIONARE: assenza di chiari riferimenti di trasporto/DDT nel testo (Regola 4).",
         )
     return normalized, None
+
+
+_COLLO_NOTE_RE = re.compile(
+    r"(?:\b(?:rif\.?\s*)?collo\s*[:#\-]?\s*[A-Za-z0-9/\-_]+)",
+    flags=re.IGNORECASE,
+)
+
+
+def extract_collo_note_from_description(descrizione: str, note_riga: str = "") -> Tuple[str, str]:
+    """Sposta eventuali riferimenti 'Collo ...' dalla descrizione alle note della riga."""
+    desc = str(descrizione or "").strip()
+    note = str(note_riga or "").strip()
+    if not desc:
+        return desc, note
+    matches = _COLLO_NOTE_RE.findall(desc)
+    if not matches:
+        return desc, note
+    cleaned = _COLLO_NOTE_RE.sub("", desc)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -|,;")
+    extra = " | ".join(m.strip() for m in matches if m.strip())
+    new_note = f"{note} | {extra}" if (note and extra not in note) else (note or extra)
+    return cleaned, new_note
+
+
+_METEL_PREFIX_RE = re.compile(r"^(?=[A-Z]{3}[A-Z0-9]{4,12}\s)(?=[A-Z0-9]*\d)([A-Z]{3}[A-Z0-9]{4,12})\s+(.+)$")
+
+
+def split_metel_code_from_description(
+    codice_articolo: str,
+    descrizione: str,
+    codice_fornitore: str = "",
+    enable_metel: bool = False,
+) -> Tuple[str, str, str]:
+    """Regola Comoli/METEL: estrae il codice produttore AAABBBBBBBB in testa alla descrizione."""
+    cod_art = str(codice_articolo or "").strip()
+    cod_forn = str(codice_fornitore or "").strip()
+    desc = str(descrizione or "").strip()
+    if not enable_metel or not desc:
+        return cod_art, desc, cod_forn
+    m = _METEL_PREFIX_RE.match(desc)
+    if not m:
+        return cod_art, desc, cod_forn
+    metel_code = m.group(1).strip()
+    rest_desc = m.group(2).strip()
+    if cod_art and cod_art != metel_code and not cod_forn:
+        cod_forn = cod_art
+    return metel_code, rest_desc, cod_forn
 
 
 def sanitize_codice_bobina(raw_val: Any) -> Tuple[str, Optional[str]]:

@@ -1,11 +1,18 @@
-/* Utility UI condivise: escaping sicuro, toast, modali conferma/report, tema e banner */
+/* Utility UI condivise: escaping, formattazione localizzata, toast, modali, tema, font e banner */
 
+import { formatLocalEuro } from "./formatters.js";
 import { broadcastEvent } from "./window_sync.js";
 
 export const THEME_KEY = "archivio_ui_theme";
 export const FONT_KEY = "archivio_ui_font_size";
+export const FONT_FAMILY_KEY = "archivio_ui_font_family";
 export const DENSITY_KEY = "archivio_ui_table_density";
+export const SHOW_TECH_KEY = "archivio_ui_show_technical";
+export const SIDEBAR_CLOCK_KEY = "archivio_ui_show_sidebar_clock";
+export const SIDEBAR_PIN_KEY = "archivio_ui_sidebar_pinned";
+export const SHORTCUT_PROFILE_KEY = "archivio_ui_shortcut_profile";
 export const FONT_PRESETS = { compact: "12px", normal: "13px", large: "14.5px", xlarge: "16px" };
+export const FONT_FAMILY_PRESETS = ["modern", "classic", "readable", "tech"];
 
 let confirmResolver = null;
 
@@ -14,13 +21,12 @@ export function esc(v) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 export function formatEuro(val) {
-  if (val === null || val === undefined || val === "") return "--";
-  const num = Number(val);
-  return Number.isNaN(num) ? "--" : `${num.toFixed(2)} €`;
+  return formatLocalEuro(val);
 }
 
 export function statusBadgeClass(stato) {
@@ -162,6 +168,14 @@ export function applyFontSize(preset, shouldBroadcast = false) {
   if (shouldBroadcast) broadcastEvent("FONT_CHANGED", { preset: p });
 }
 
+export function applyFontFamily(family, shouldBroadcast = false) {
+  const f = FONT_FAMILY_PRESETS.includes(family) ? family : "modern";
+  document.body.classList.remove("font-modern", "font-classic", "font-readable", "font-tech");
+  document.body.classList.add(`font-${f}`);
+  localStorage.setItem(FONT_FAMILY_KEY, f);
+  if (shouldBroadcast) broadcastEvent("FONT_FAMILY_CHANGED", { family: f });
+}
+
 export function applyTableDensity(density, shouldBroadcast = false) {
   const d = ["compact", "normal", "comfortable"].includes(density) ? density : "normal";
   document.body.classList.remove("table-compact", "table-comfortable");
@@ -169,6 +183,30 @@ export function applyTableDensity(density, shouldBroadcast = false) {
   if (d === "comfortable") document.body.classList.add("table-comfortable");
   localStorage.setItem(DENSITY_KEY, d);
   if (shouldBroadcast) broadcastEvent("DENSITY_CHANGED", { density: d });
+}
+
+export function applyShowTechnical(show, shouldBroadcast = false) {
+  const on = Boolean(show);
+  document.body.classList.toggle("show-technical", on);
+  localStorage.setItem(SHOW_TECH_KEY, on ? "1" : "0");
+  if (shouldBroadcast) broadcastEvent("TECH_CHANGED", { show: on });
+}
+
+export function applySidebarClockVisibility(show, shouldBroadcast = false) {
+  const on = show !== false;
+  document.body.classList.toggle("hide-sidebar-clock", !on);
+  localStorage.setItem(SIDEBAR_CLOCK_KEY, on ? "1" : "0");
+  if (shouldBroadcast) broadcastEvent("CLOCK_CHANGED", { show: on });
+}
+
+export function getShortcutProfile() {
+  return localStorage.getItem(SHORTCUT_PROFILE_KEY) || "danea";
+}
+
+export function applyShortcutProfile(profile, shouldBroadcast = false) {
+  const p = profile === "standard" ? "standard" : "danea";
+  localStorage.setItem(SHORTCUT_PROFILE_KEY, p);
+  if (shouldBroadcast) broadcastEvent("SHORTCUT_PROFILE_CHANGED", { profile: p });
 }
 
 export function updateActivityBanner(phase, msg, pct, visible = true) {

@@ -20,6 +20,7 @@ MULTIWINDOW_WEB_PATHS = (
     "/ingresso",
     "/documenti",
     "/documenti/{doc_id}",
+    "/cestino",
     "/riconciliazione",
     "/fornitori",
     "/regole",

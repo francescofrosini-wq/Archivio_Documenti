@@ -48,3 +48,19 @@ Avvia **Archivio Documenti Pro** dal Desktop (si apre automaticamente il browser
   - Controllo integrità `SHA-256` (blocca l'import se il cloud sta ancora scaricando il file).
   - Controllo versione (se PC 1 è su una versione più nuova, PC 2 ti avvisa di lanciare prima il nuovo installer).
   - Le chiavi API e le password Email/PEC locali di ciascun PC non vengono mai sovrascritte né caricate sul cloud.
+
+---
+
+## 5. Lucchetto `🔒`, Annulla (`↩ Undo`) e Scorciatoie Rapide
+
+| Funzione / Azione | Quando si usa | Come si attiva (Mouse / Tastiera) | Effetto & Paracadute |
+| :--- | :--- | :--- | :--- |
+| **Chiusura documento (`🔒`)** | A revisione finita, dopo aver corretto e accettato eventuali note/mancanze | Bottone `🔒 Salva e chiudi` · `Ctrl+Enter` | Salva data/ora chiusura, rende campi e righe sola lettura e blocca modifiche/fusioni accidentali |
+| **Sblocco modifica (`🔓`)** | Per ritoccare un documento chiuso (o Impostazioni critiche / Regole) | Bottone `🔓 Sblocca` · `F2` o `Shift+F11` | Riabilita la modifica con cornice di avviso e tasti `↩ Annulla` / `🔒 Salva e chiudi` |
+| **Salva senza chiudere** | Salvataggio intermedio mentre lavori | Bottone `💾 Salva` · `Ctrl+S` | Crea prima uno snapshot automatico (Liv. 2), poi salva lasciando aperto |
+| **Undo Liv. 1 (in scheda)** | Hai cancellato una riga o scritto un numero sbagliato prima di salvare | Bottone `↩ Annulla` · `Ctrl+Z` | Ripristina istantaneamente i valori dell'ultimo salvataggio |
+| **Undo Liv. 2 (versioni prec.)** | Vuoi tornare indietro dopo `Salva`, `Rielabora` o `Unisci` | Menu `Azioni ▾` → `↩ Ripristina versione precedente` | Ripristina una delle ultime 10 versioni salvate automaticamente |
+| **Undo Liv. 3 (Cestino)** | Hai eliminato un documento per sbaglio | Sezione **Cestino** → `↩ Ripristina` | Nessuna eliminazione definitiva al primo clic; svuotamento solo con doppia conferma |
+| **Documento prec. / succ.** | Scorrere i documenti uno dopo l'altro | `◀ Prec.` (`Alt+←`, decrementa ID) / `Succ. ▶` (`Alt+→`, incrementa ID) | Avvisa se ci sono modifiche non salvate; mantiene memorizzato lo stato `◫ PDF` |
+| **Affianca / Inverti PDF** | Vedere PDF e righe alla stessa altezza | Bottone `◫ PDF` (`Alt+P`) · `⇄ Inverti PDF` · `✕` | Sposta il PDF a sinistra o destra con 1 clic |
+| **Zoom, Manina & Rotazione PDF** | Leggere cifre piccole o scansioni storte | `Ctrl + Rotella` (zoom) · clic premuto (`✋`) · `↻ 90°` | Viewer locale offline identico su Edge, Chrome e Firefox |
