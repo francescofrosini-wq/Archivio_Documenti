@@ -2,4 +2,4 @@
 
 APP_NAME = "Archivio Documenti Pro"
 APP_VERSION = "0.1.1"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
