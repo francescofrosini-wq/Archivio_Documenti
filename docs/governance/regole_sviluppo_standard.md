@@ -44,7 +44,7 @@ Uniche deroghe fluide al gate (limitate **solo** a questi percorsi, mai codice/s
 3. **Sezione `## Note` di `docs/specifica_*.md`:** aggiornabile quando il messaggio utente inizia con `Promemoria per <progetto/versione>:`.
 
 ### 2.3 Obbligo `--dry-run` di Default
-Ogni script di **manutenzione, migrazione dati, pulizia, backup/ripristino o conversione sync** deve funzionare **in modalità simulazione (`--dry-run`) di default**: stampa cosa cambierebbe e quanti record/file toccherebbe senza alterare nulla su disco. Le modifiche reali si eseguono solo passando un flag esplicito (es. `--apply` o `--esegui`) dopo verifica dell'anteprima.
+Ogni script di **manutenzione, migrazione dati, pulizia, backup/ripristino o conversione sync** deve funzionare **in modalità simulazione (`--dry-run`) di default**: stampa cosa cambierebbe e quanti record/file toccherebbe senza alterare nulla su disco. Le modifiche reali si eseguono solo passando un flag esplicito (`--write`) dopo verifica dell'anteprima.
 
 *(Nota di tracciabilità: i dettagli letterali eventualmente presenti in `Rapportini/GEMINI.md` non sono leggibili fuori workspace; questa sezione codifica il principio operativo concordato. Allineare il testo esatto quando i due repository verranno fusi in un unico kit condiviso.)*
 

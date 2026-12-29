@@ -52,8 +52,10 @@
 
 ---
 
-## ⏳ Da fare ora (stasera a CASA — nuova chat fresca)
-1. Fare **`git pull`** (branch `fix/v0.1.4` + tag `v0.1.4`). In **Impostazioni → Sync** puntare una sola volta:
+## ⏳ Da fare ora (nuova chat / prossimo accesso in Ufficio)
+1. **Allineamento PC Ufficio (dopo `git pull` su `fix/v0.1.4`):**
+   - **Governance globale:** copiare **una sola volta** `docs\governance\GLOBAL_GEMINI.md` → `C:\Users\franc\.gemini\GEMINI.md` *(sta fuori da Git: appena apri la chat in Ufficio, l'assistente ti guiderà passo-passo per sistemarla)*.
+   - In **Impostazioni → Sync** puntare una sola volta:
    - app reale (`8765`) → `...\DB_CONDIVISO_ARCHIVIO_DOCUMENTI\PRODUZIONE` → *Importa da Sync*;
    - app prova (`DEV 8766`) → `...\DB_CONDIVIO_ARCHIVIO_DOCUMENTI\TEST_DEV` → *Importa da Sync*.
 2. **Sistemazione Sync Cifrato (`docs/specifica_sync_cifrato.md` v2):**
