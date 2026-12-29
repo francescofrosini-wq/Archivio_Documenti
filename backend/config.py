@@ -10,6 +10,11 @@ FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+APP_ID = "archivio_documenti_pro"
+
+ENV_PROD = "PROD"
+ENV_DEV = "DEV"
+ALLOWED_ENVS = (ENV_PROD, ENV_DEV)
 
 SQUARING_TOLERANCE_EUR = 0.05
 MAX_PDF_MB = 25
@@ -27,6 +32,20 @@ NETWORK_MODE_LAN_SERVER = "LAN_SERVER"
 ALLOWED_NETWORK_MODES = (NETWORK_MODE_LOCAL_SINGLE, NETWORK_MODE_LOCAL_SYNC, NETWORK_MODE_LAN_SERVER)
 DEFAULT_NETWORK_MODE = NETWORK_MODE_LOCAL_SINGLE
 DEFAULT_AZIENDA_ID = "DEFAULT"
+
+
+def get_port() -> int:
+    """Restituisce la porta locale configurata via ARCHIVIO_PORT (fallback 8765)."""
+    raw = (os.environ.get("ARCHIVIO_PORT") or "").strip()
+    if not raw:
+        return DEFAULT_PORT
+    try:
+        port = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"ARCHIVIO_PORT non valido: {raw!r} (atteso intero 1-65535).") from exc
+    if not (1 <= port <= 65535):
+        raise ValueError(f"ARCHIVIO_PORT fuori intervallo: {port} (atteso 1-65535).")
+    return port
 
 
 def get_network_mode() -> str:
@@ -85,6 +104,28 @@ def set_paths(paths: Optional[DataPaths]) -> DataPaths:
     global _ACTIVE_PATHS
     _ACTIVE_PATHS = paths if paths is not None else DataPaths.from_root(resolve_default_data_root())
     return _ACTIVE_PATHS
+
+
+def get_env(paths: Optional[DataPaths] = None) -> str:
+    """Restituisce l'ambiente attivo (PROD o DEV) con guardia anti-incrocio su cartella _DEV."""
+    p = paths or get_paths()
+    folder_name = p.data_root.name.strip()
+    is_dev_folder = folder_name.upper().endswith("_DEV")
+    is_exact_prod_folder = folder_name.lower() == "archiviodocumentipro"
+    raw = (os.environ.get("ARCHIVIO_ENV") or "").strip().upper()
+    if not raw:
+        return ENV_DEV if is_dev_folder else ENV_PROD
+    if raw not in ALLOWED_ENVS:
+        raise ValueError(f"ARCHIVIO_ENV non valido: {raw!r} (atteso PROD o DEV).")
+    if raw == ENV_PROD and is_dev_folder:
+        raise ValueError(
+            f"Configurazione incoerente: ARCHIVIO_ENV=PROD su cartella dati di sviluppo ({p.data_root})."
+        )
+    if raw == ENV_DEV and is_exact_prod_folder:
+        raise ValueError(
+            f"Configurazione incoerente: ARCHIVIO_ENV=DEV sulla cartella dati di produzione ({p.data_root})."
+        )
+    return raw
 
 
 def ensure_data_dirs(paths: Optional[DataPaths] = None) -> DataPaths:

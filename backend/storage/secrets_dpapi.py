@@ -11,12 +11,20 @@ SECRET_SETTING_KEYS = (
     "gemini_api_key_enc",
     "email_pec_password_enc",
     "imap_password_enc",
+    "sync_vault_secret_enc",
 )
 
 LOCAL_ONLY_SETTING_KEYS = SECRET_SETTING_KEYS + (
     "sync_folder",
     "device_id",
     "last_sync_epoch",
+    "sync_vault_id",
+    "sync_env",
+    "sync_last_snapshot_id",
+    "sync_last_parent_snapshot_id",
+    "sync_last_revision",
+    "sync_last_db_content_hash",
+    "sync_last_utc",
 )
 
 
