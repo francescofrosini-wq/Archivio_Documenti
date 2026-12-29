@@ -26,13 +26,17 @@
   th { color:var(--muted); font-size:11px; text-transform:uppercase; }
   .num { text-align:right; font-variant-numeric:tabular-nums; }
   .sim { display:flex; flex-wrap:wrap; align-items:center; gap:14px; background:var(--alt); padding:12px 14px; border-radius:10px; margin-bottom:14px; }
+  .legend { display:flex; flex-wrap:wrap; gap:16px; font-size:12.5px; color:var(--muted); margin-bottom:8px; }
+  .legend-item { display:inline-flex; align-items:center; gap:6px; }
+  .legend-dot { width:11px; height:11px; border-radius:999px; display:inline-block; }
+  .chart-svg { width:100%; height:260px; display:block; background:var(--bg); border:1px solid var(--border); border-radius:10px; }
   input[type="range"] { width:180px; accent-color:var(--pri); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>📊 Cruscotto Tempi, Risorse Gemini, Crescita &amp; Costi</h1>
-  <div class="sub">Archivio Documenti Pro · Aggiornato il 2026-12-26 23:44 · Soglia pausa automatica: 20 min</div>
+  <div class="sub">Archivio Documenti Pro · Aggiornato il 2026-12-29 00:53 · Soglia pausa automatica: 20 min</div>
   <div class="sim">
     <strong>Simulatore Tariffa Tua:</strong>
     <input id="rngRate" type="range" min="20" max="80" step="5" value="40" />
@@ -45,6 +49,20 @@
     <div class="card"><h3 style="margin-top:0;">🧩 Crescita Software per Fase (Commit Git)</h3><div id="catChart"></div></div>
   </div>
   <div class="card" style="margin-bottom:16px;">
+    <h3 style="margin-top:0;">📈 Andamento nel Tempo: Sviluppo, Costi &amp; Crescita Software</h3>
+    <div class="legend">
+      <span class="legend-item"><span class="legend-dot" style="background:var(--pri);"></span>Tempo attivo cumulato (ore)</span>
+      <span class="legend-item"><span class="legend-dot" style="background:var(--warn);"></span>Costo reale cumulato (€)</span>
+      <span class="legend-item"><span class="legend-dot" style="background:var(--ok);"></span>Crescita codice stimata (righe nette)</span>
+      <span style="margin-left:auto;font-size:12px;">Scale normalizzate 0–100% per confrontare i trend · passa sui pallini per i valori esatti</span>
+    </div>
+    <div id="timelineChart"></div>
+    <table style="margin-top:10px;">
+      <thead><tr><th>Data</th><th class="num">Ore giorno</th><th class="num">Ore cum.</th><th class="num">Costo € cum.</th><th class="num">Commit cum.</th><th class="num">Righe stimate</th></tr></thead>
+      <tbody id="tlBody"></tbody>
+    </table>
+  </div>
+  <div class="card" style="margin-bottom:16px;">
     <h3 style="margin-top:0;">🔮 Previsione Costi Futuri (Tutte le Fasi: Funzioni + Correzioni + Test)</h3>
     <table><thead><tr><th>Release</th><th>Obiettivo</th><th class="num">Ore Stimate</th><th class="num">Funzioni</th><th class="num">Fix + Test</th><th class="num">Costo Tu + AI</th><th class="num">Equiv. Esterno</th></tr></thead><tbody id="fcBody"></tbody></table>
   </div>
@@ -54,7 +72,7 @@
   </div>
 </div>
 <script>
-const DATA = {"config": {"soglia_pausa_min": 20, "tariffa_oraria_utente_eur": 40.0, "tariffa_mercato_esterno_eur": 65.0, "moltiplicatore_sviluppo_esterno": 3.0, "abbonamento_ai_mensile_eur": 22.0, "api_gemini_app_eur": 0.0, "spese_vive": [], "roadmap_futura": [{"versione": "v0.2.0", "titolo": "FatturaPA XML/P7M, Watch Folder & Email/PEC", "peso_relativo": 1.2}, {"versione": "v0.3.0", "titolo": "Riconciliazione Avanzata, Articoli & Bobine", "peso_relativo": 1.3}, {"versione": "v0.4.0", "titolo": "Cantieri/Commesse & Offerte/Listini", "peso_relativo": 1.4}, {"versione": "v0.5.0", "titolo": "Esportazioni Avanzate & Scalabilita DB", "peso_relativo": 1.1}, {"versione": "v1.0.0", "titolo": "Blindatura, Licenze, Pagamenti & Rilascio Commerciale", "peso_relativo": 1.6}]}, "analytics": {"sessions": [{"session_id": "9bf40e2e-3c0f-459f-92a6-72a7ba57315b", "short_id": "9bf40e2e", "date": "2026-12-25", "start_local": "2026-12-25 23:09", "end_local": "2026-12-25 23:09", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 1, "user_min": 0.0, "ai_min": 0.5, "pause_min": 0.0, "ai_calls_main": 5, "ai_calls_subagents": 0, "input_tokens": 92639, "cache_read_tokens": 154007, "output_tokens": 12480, "manual_exclude_min": 0.0, "note": "", "active_min": 0.5}, {"session_id": "3a29ea03-2a67-4f15-bedf-9c94aa20f965", "short_id": "3a29ea03", "date": "2026-12-25", "start_local": "2026-12-25 23:32", "end_local": "2026-12-26 08:32", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 30, "user_min": 113.6, "ai_min": 30.1, "pause_min": 396.3, "ai_calls_main": 112, "ai_calls_subagents": 0, "input_tokens": 1366757, "cache_read_tokens": 27270546, "output_tokens": 273780, "manual_exclude_min": 0.0, "note": "", "active_min": 143.7}, {"session_id": "1c5efe00-b775-4d50-8ca3-c703721c99b4", "short_id": "1c5efe00", "date": "2026-12-26", "start_local": "2026-12-26 13:35", "end_local": "2026-12-26 13:42", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 4, "user_min": 5.0, "ai_min": 2.5, "pause_min": 0.0, "ai_calls_main": 15, "ai_calls_subagents": 0, "input_tokens": 67404, "cache_read_tokens": 533296, "output_tokens": 16567, "manual_exclude_min": 0.0, "note": "", "active_min": 7.5}, {"session_id": "35899350-82d2-4a3d-8e57-cc15ade56263", "short_id": "35899350", "date": "2026-12-26", "start_local": "2026-12-26 18:41", "end_local": "2026-12-26 18:56", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 4, "user_min": 10.1, "ai_min": 4.9, "pause_min": 0.0, "ai_calls_main": 18, "ai_calls_subagents": 0, "input_tokens": 90158, "cache_read_tokens": 770059, "output_tokens": 17126, "manual_exclude_min": 0.0, "note": "", "active_min": 15.0}, {"session_id": "1bd20590-de26-41e9-9bf2-eae721cd10b6", "short_id": "1bd20590", "date": "2026-12-26", "start_local": "2026-12-26 18:58", "end_local": "2026-12-26 23:44", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 72, "user_min": 192.4, "ai_min": 42.1, "pause_min": 51.4, "ai_calls_main": 199, "ai_calls_subagents": 112, "input_tokens": 2886625, "cache_read_tokens": 49625178, "output_tokens": 226326, "manual_exclude_min": 0.0, "note": "", "active_min": 234.5}, {"session_id": "d4f40323-876b-4103-8135-f0811f66841d", "short_id": "d4f40323", "date": "2026-12-26", "start_local": "2026-12-26 19:44", "end_local": "2026-12-26 20:31", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 3, "user_min": 2.4, "ai_min": 1.3, "pause_min": 43.6, "ai_calls_main": 11, "ai_calls_subagents": 0, "input_tokens": 49339, "cache_read_tokens": 284395, "output_tokens": 7207, "manual_exclude_min": 0.0, "note": "", "active_min": 3.7}], "tot_user_min": 323.5, "tot_ai_min": 81.4, "tot_pause_min": 491.3, "tot_excl_min": 0.0, "tot_active_min": 404.9, "tot_active_h": 6.75, "tot_calls": 360, "tot_sub_calls": 112, "tot_in": 4552922, "tot_cache": 78637481, "tot_out": 553486, "active_months": 1, "cost_user_time": 269.93, "cost_ai_sub": 22.0, "api_app_eur": 0.0, "extra_eur": 0, "cost_total_real": 291.93, "cost_ext_equiv": 1315.92, "cost_per_1k_lines": 21.66, "phase_shares": {"FUNZIONI": 28.9, "BUGFIX": 7.9, "TEST_QA": 10.5, "INFRA": 10.5, "ANALISI_DOCS": 42.1}, "forecasts": [{"versione": "v0.2.0", "titolo": "FatturaPA XML/P7M, Watch Folder & Email/PEC", "ore_stimate": 9.6, "ore_funzioni": 2.8, "ore_fix_test": 1.8, "costo_tuo_eur": 397.2, "costo_esterno_eur": 1872.0}, {"versione": "v0.3.0", "titolo": "Riconciliazione Avanzata, Articoli & Bobine", "ore_stimate": 10.4, "ore_funzioni": 3.0, "ore_fix_test": 1.9, "costo_tuo_eur": 430.3, "costo_esterno_eur": 2028.0}, {"versione": "v0.4.0", "titolo": "Cantieri/Commesse & Offerte/Listini", "ore_stimate": 11.2, "ore_funzioni": 3.2, "ore_fix_test": 2.1, "costo_tuo_eur": 463.4, "costo_esterno_eur": 2184.0}, {"versione": "v0.5.0", "titolo": "Esportazioni Avanzate & Scalabilita DB", "ore_stimate": 8.8, "ore_funzioni": 2.5, "ore_fix_test": 1.6, "costo_tuo_eur": 364.1, "costo_esterno_eur": 1716.0}, {"versione": "v1.0.0", "titolo": "Blindatura, Licenze, Pagamenti & Rilascio Commerciale", "ore_stimate": 12.8, "ore_funzioni": 3.7, "ore_fix_test": 2.4, "costo_tuo_eur": 529.6, "costo_esterno_eur": 2496.0}], "snapshot": {"backend_lines": 7643, "frontend_lines": 3471, "tests_lines": 2153, "installer_lines": 211, "app_files": 63, "test_methods": 39, "total_code_lines": 13478}, "by_cat": {"FUNZIONI": {"commits": 11, "lines_added": 11242}, "BUGFIX": {"commits": 3, "lines_added": 862}, "TEST_QA": {"commits": 4, "lines_added": 3641}, "INFRA": {"commits": 4, "lines_added": 2290}, "ANALISI_DOCS": {"commits": 16, "lines_added": 5626}}}, "cats": [["FUNZIONI", "Nuove Funzioni"], ["BUGFIX", "Risoluzione Problemi"], ["TEST_QA", "Test & Collaudo QA"], ["INFRA", "Infrastruttura & Build"], ["ANALISI_DOCS", "Analisi, Strategia & Docs"]]};
+const DATA = {"config": {"soglia_pausa_min": 20, "tariffa_oraria_utente_eur": 40.0, "tariffa_mercato_esterno_eur": 65.0, "moltiplicatore_sviluppo_esterno": 3.0, "abbonamento_ai_mensile_eur": 22.0, "api_gemini_app_eur": 0.0, "spese_vive": [], "roadmap_futura": [{"versione": "v0.2.0", "titolo": "FatturaPA XML/P7M, Watch Folder & Email/PEC", "peso_relativo": 1.2}, {"versione": "v0.3.0", "titolo": "Riconciliazione Avanzata, Articoli & Bobine", "peso_relativo": 1.3}, {"versione": "v0.4.0", "titolo": "Cantieri/Commesse & Offerte/Listini", "peso_relativo": 1.4}, {"versione": "v0.5.0", "titolo": "Esportazioni Avanzate & Scalabilita DB", "peso_relativo": 1.1}, {"versione": "v1.0.0", "titolo": "Blindatura, Licenze, Pagamenti & Rilascio Commerciale", "peso_relativo": 1.6}]}, "analytics": {"sessions": [{"session_id": "9bf40e2e-3c0f-459f-92a6-72a7ba57315b", "short_id": "9bf40e2e", "date": "2026-12-25", "start_local": "2026-12-25 23:09", "end_local": "2026-12-25 23:09", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 1, "user_min": 0.0, "ai_min": 0.5, "pause_min": 0.0, "ai_calls_main": 5, "ai_calls_subagents": 0, "input_tokens": 92639, "cache_read_tokens": 154007, "output_tokens": 12480, "manual_exclude_min": 0.0, "note": "", "active_min": 0.5}, {"session_id": "3a29ea03-2a67-4f15-bedf-9c94aa20f965", "short_id": "3a29ea03", "date": "2026-12-25", "start_local": "2026-12-25 23:32", "end_local": "2026-12-26 08:32", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 30, "user_min": 113.6, "ai_min": 30.1, "pause_min": 396.3, "ai_calls_main": 112, "ai_calls_subagents": 0, "input_tokens": 1366757, "cache_read_tokens": 27270546, "output_tokens": 273780, "manual_exclude_min": 0.0, "note": "", "active_min": 143.7}, {"session_id": "1c5efe00-b775-4d50-8ca3-c703721c99b4", "short_id": "1c5efe00", "date": "2026-12-26", "start_local": "2026-12-26 13:35", "end_local": "2026-12-26 13:42", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 4, "user_min": 5.0, "ai_min": 2.5, "pause_min": 0.0, "ai_calls_main": 15, "ai_calls_subagents": 0, "input_tokens": 67404, "cache_read_tokens": 533296, "output_tokens": 16567, "manual_exclude_min": 0.0, "note": "", "active_min": 7.5}, {"session_id": "35899350-82d2-4a3d-8e57-cc15ade56263", "short_id": "35899350", "date": "2026-12-26", "start_local": "2026-12-26 18:41", "end_local": "2026-12-26 18:56", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 4, "user_min": 10.1, "ai_min": 4.9, "pause_min": 0.0, "ai_calls_main": 18, "ai_calls_subagents": 0, "input_tokens": 90158, "cache_read_tokens": 770059, "output_tokens": 17126, "manual_exclude_min": 0.0, "note": "", "active_min": 15.0}, {"session_id": "1bd20590-de26-41e9-9bf2-eae721cd10b6", "short_id": "1bd20590", "date": "2026-12-26", "start_local": "2026-12-26 18:58", "end_local": "2026-12-26 23:44", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 72, "user_min": 192.4, "ai_min": 42.1, "pause_min": 51.4, "ai_calls_main": 199, "ai_calls_subagents": 112, "input_tokens": 2886625, "cache_read_tokens": 49625178, "output_tokens": 226326, "manual_exclude_min": 0.0, "note": "", "active_min": 234.5}, {"session_id": "d4f40323-876b-4103-8135-f0811f66841d", "short_id": "d4f40323", "date": "2026-12-26", "start_local": "2026-12-26 19:44", "end_local": "2026-12-26 20:31", "pc": "CASA", "model": "Gemini Neon (High)", "user_messages": 3, "user_min": 2.4, "ai_min": 1.3, "pause_min": 43.6, "ai_calls_main": 11, "ai_calls_subagents": 0, "input_tokens": 49339, "cache_read_tokens": 284395, "output_tokens": 7207, "manual_exclude_min": 0.0, "note": "", "active_min": 3.7}, {"session_id": "b8ec5bd9-742d-4cc0-9701-ca286dfaa93d", "short_id": "b8ec5bd9", "date": "2026-12-28", "start_local": "2026-12-28 22:55", "end_local": "2026-12-29 00:53", "pc": "CASA", "model": "Gemini Helium (High)", "user_messages": 32, "user_min": 82.7, "ai_min": 7.2, "pause_min": 28.2, "ai_calls_main": 87, "ai_calls_subagents": 0, "input_tokens": 884398, "cache_read_tokens": 12166216, "output_tokens": 93569, "manual_exclude_min": 0.0, "note": "", "active_min": 89.9}], "timeline": [{"date": "2026-12-25", "active_h_day": 2.4, "cum_active_h": 2.4, "commits_day": 1, "cum_commits": 1, "cum_code_est": 0, "months_cum": 1}, {"date": "2026-12-26", "active_h_day": 4.34, "cum_active_h": 6.74, "commits_day": 38, "cum_commits": 39, "cum_code_est": 13062, "months_cum": 1}, {"date": "2026-12-27", "active_h_day": 0.0, "cum_active_h": 6.74, "commits_day": 17, "cum_commits": 56, "cum_code_est": 13528, "months_cum": 1}, {"date": "2026-12-28", "active_h_day": 1.5, "cum_active_h": 8.24, "commits_day": 7, "cum_commits": 63, "cum_code_est": 16319, "months_cum": 1}, {"date": "2026-12-29", "active_h_day": 0.0, "cum_active_h": 8.24, "commits_day": 1, "cum_commits": 64, "cum_code_est": 16852, "months_cum": 1}], "tot_user_min": 406.2, "tot_ai_min": 88.6, "tot_pause_min": 519.5, "tot_excl_min": 0.0, "tot_active_min": 494.8, "tot_active_h": 8.25, "tot_calls": 447, "tot_sub_calls": 112, "tot_in": 5437320, "tot_cache": 90803697, "tot_out": 647055, "active_months": 1, "cost_user_time": 329.87, "cost_ai_sub": 22.0, "api_app_eur": 0.0, "extra_eur": 0, "cost_total_real": 351.87, "cost_ext_equiv": 1608.1, "cost_per_1k_lines": 20.61, "phase_shares": {"FUNZIONI": 17.2, "BUGFIX": 20.3, "TEST_QA": 10.9, "INFRA": 14.1, "ANALISI_DOCS": 37.5}, "forecasts": [{"versione": "v0.2.0", "titolo": "FatturaPA XML/P7M, Watch Folder & Email/PEC", "ore_stimate": 9.8, "ore_funzioni": 1.7, "ore_fix_test": 3.1, "costo_tuo_eur": 405.2, "costo_esterno_eur": 1911.0}, {"versione": "v0.3.0", "titolo": "Riconciliazione Avanzata, Articoli & Bobine", "ore_stimate": 10.7, "ore_funzioni": 1.8, "ore_fix_test": 3.3, "costo_tuo_eur": 442.3, "costo_esterno_eur": 2086.5}, {"versione": "v0.4.0", "titolo": "Cantieri/Commesse & Offerte/Listini", "ore_stimate": 11.5, "ore_funzioni": 2.0, "ore_fix_test": 3.6, "costo_tuo_eur": 475.4, "costo_esterno_eur": 2242.5}, {"versione": "v0.5.0", "titolo": "Esportazioni Avanzate & Scalabilita DB", "ore_stimate": 9.0, "ore_funzioni": 1.5, "ore_fix_test": 2.8, "costo_tuo_eur": 372.1, "costo_esterno_eur": 1755.0}, {"versione": "v1.0.0", "titolo": "Blindatura, Licenze, Pagamenti & Rilascio Commerciale", "ore_stimate": 13.1, "ore_funzioni": 2.3, "ore_fix_test": 4.1, "costo_tuo_eur": 541.6, "costo_esterno_eur": 2554.5}], "snapshot": {"backend_lines": 8711, "frontend_lines": 5343, "tests_lines": 2804, "installer_lines": 211, "app_files": 73, "test_methods": 60, "total_code_lines": 17069}, "by_cat": {"FUNZIONI": {"commits": 11, "lines_added": 11242}, "BUGFIX": {"commits": 13, "lines_added": 2468}, "TEST_QA": {"commits": 7, "lines_added": 8384}, "INFRA": {"commits": 9, "lines_added": 4624}, "ANALISI_DOCS": {"commits": 24, "lines_added": 6041}}}, "cats": [["FUNZIONI", "Nuove Funzioni"], ["BUGFIX", "Risoluzione Problemi"], ["TEST_QA", "Test & Collaudo QA"], ["INFRA", "Infrastruttura & Build"], ["ANALISI_DOCS", "Analisi, Strategia & Docs"]]};
 const an = DATA.analytics, cfg = DATA.config;
 const fmtEur = (n) => "€ " + Number(n || 0).toLocaleString("it-IT", {minimumFractionDigits:2, maximumFractionDigits:2});
 const fmtNum = (n) => Number(n || 0).toLocaleString("it-IT");
@@ -95,6 +113,51 @@ function render(rate) {
   document.getElementById("sessBody").innerHTML = an.sessions.map((s) => `
     <tr><td>${s.date}</td><td>${s.pc}</td><td><code>${s.short_id}</code></td><td>${s.model}</td><td class="num">${s.user_min}</td><td class="num">${s.ai_min}</td><td class="num"><strong>${s.active_min}</strong></td><td class="num">${s.pause_min}</td><td class="num">${s.ai_calls_main}+${s.ai_calls_subagents}</td><td class="num">${fmtNum(s.input_tokens + s.cache_read_tokens + s.output_tokens)}</td></tr>
   `).join("") || `<tr><td colspan="10" style="color:var(--muted);">Nessuna sessione registrata.</td></tr>`;
+
+  const tl = (an.timeline || []).map((pt) => ({
+    ...pt,
+    cum_cost: pt.cum_active_h * rate + pt.months_cum * cfg.abbonamento_ai_mensile_eur + an.api_app_eur + an.extra_eur,
+  }));
+  const tlBox = document.getElementById("timelineChart");
+  const tlBody = document.getElementById("tlBody");
+  if (!tl.length) {
+    tlBox.innerHTML = `<div style="color:var(--muted);padding:16px;">Dati temporali non ancora disponibili.</div>`;
+    tlBody.innerHTML = "";
+    return;
+  }
+  const W = 960, H = 260, PL = 46, PR = 24, PT = 20, PB = 34;
+  const maxH = Math.max(...tl.map((x) => x.cum_active_h), 1);
+  const maxCost = Math.max(...tl.map((x) => x.cum_cost), 1);
+  const maxCode = Math.max(...tl.map((x) => x.cum_code_est), 1);
+  const xPos = (i) => tl.length === 1 ? (W - PL - PR) / 2 + PL : PL + (i / (tl.length - 1)) * (W - PL - PR);
+  const yPos = (val, maxV) => PT + (1 - val / maxV) * (H - PT - PB);
+  const mkPath = (fn, maxV) => tl.map((pt, i) => `${i === 0 ? "M" : "L"}${xPos(i).toFixed(1)},${yPos(fn(pt), maxV).toFixed(1)}`).join(" ");
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map((f) => {
+    const y = PT + (1 - f) * (H - PT - PB);
+    return `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3,4" stroke-width="1" />` +
+           `<text x="${PL - 8}" y="${(y + 4).toFixed(1)}" fill="var(--muted)" font-size="10" text-anchor="end">${Math.round(f * 100)}%</text>`;
+  }).join("");
+  const xLabels = tl.map((pt, i) => {
+    const show = tl.length <= 10 || i === 0 || i === tl.length - 1 || i % Math.ceil(tl.length / 8) === 0;
+    return show ? `<text x="${xPos(i).toFixed(1)}" y="${H - 10}" fill="var(--muted)" font-size="10" text-anchor="middle">${pt.date.slice(5)}</text>` : "";
+  }).join("");
+  const dots = tl.map((pt, i) => {
+    const x = xPos(i).toFixed(1);
+    return `<circle cx="${x}" cy="${yPos(pt.cum_active_h, maxH).toFixed(1)}" r="3.6" fill="var(--pri)"><title>${pt.date} — Ore cum.: ${pt.cum_active_h.toFixed(2)} h</title></circle>` +
+           `<circle cx="${x}" cy="${yPos(pt.cum_cost, maxCost).toFixed(1)}" r="3.6" fill="var(--warn)"><title>${pt.date} — Costo cum.: ${fmtEur(pt.cum_cost)}</title></circle>` +
+           `<circle cx="${x}" cy="${yPos(pt.cum_code_est, maxCode).toFixed(1)}" r="3.6" fill="var(--ok)"><title>${pt.date} — Righe stimate: ${fmtNum(pt.cum_code_est)} (${pt.cum_commits} commit)</title></circle>`;
+  }).join("");
+  tlBox.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+    ${gridLines}
+    <path d="${mkPath((p) => p.cum_active_h, maxH)}" fill="none" stroke="var(--pri)" stroke-width="2.5" stroke-linejoin="round" />
+    <path d="${mkPath((p) => p.cum_cost, maxCost)}" fill="none" stroke="var(--warn)" stroke-width="2.5" stroke-linejoin="round" />
+    <path d="${mkPath((p) => p.cum_code_est, maxCode)}" fill="none" stroke="var(--ok)" stroke-width="2.5" stroke-linejoin="round" />
+    ${dots}
+    ${xLabels}
+  </svg>`;
+  tlBody.innerHTML = tl.map((pt) => `
+    <tr><td>${pt.date}</td><td class="num">${pt.active_h_day.toFixed(2)} h</td><td class="num"><strong>${pt.cum_active_h.toFixed(2)} h</strong></td><td class="num" style="color:var(--warn);"><strong>${fmtEur(pt.cum_cost)}</strong></td><td class="num">${pt.cum_commits}</td><td class="num">${fmtNum(pt.cum_code_est)}</td></tr>
+  `).join("");
 }
 
 const rng = document.getElementById("rngRate");

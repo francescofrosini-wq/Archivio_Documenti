@@ -162,30 +162,51 @@
       "manual_exclude_min": 0.0,
       "note": "",
       "active_min": 3.7
+    },
+    "b8ec5bd9-742d-4cc0-9701-ca286dfaa93d": {
+      "session_id": "b8ec5bd9-742d-4cc0-9701-ca286dfaa93d",
+      "short_id": "b8ec5bd9",
+      "date": "2026-12-28",
+      "start_local": "2026-12-28 22:55",
+      "end_local": "2026-12-29 00:53",
+      "pc": "CASA",
+      "model": "Gemini Helium (High)",
+      "user_messages": 32,
+      "user_min": 82.7,
+      "ai_min": 7.2,
+      "pause_min": 28.2,
+      "ai_calls_main": 87,
+      "ai_calls_subagents": 0,
+      "input_tokens": 884398,
+      "cache_read_tokens": 12166216,
+      "output_tokens": 93569,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 89.9
     }
   },
   "git_summary": {
-    "total_commits": 38,
+    "total_commits": 64,
     "by_category": {
       "FUNZIONI": {
         "commits": 11,
         "lines_added": 11242
       },
       "BUGFIX": {
-        "commits": 3,
-        "lines_added": 862
+        "commits": 13,
+        "lines_added": 2468
       },
       "TEST_QA": {
-        "commits": 4,
-        "lines_added": 3641
+        "commits": 7,
+        "lines_added": 8384
       },
       "INFRA": {
-        "commits": 4,
-        "lines_added": 2290
+        "commits": 9,
+        "lines_added": 4624
       },
       "ANALISI_DOCS": {
-        "commits": 16,
-        "lines_added": 5626
+        "commits": 24,
+        "lines_added": 6041
       }
     },
     "by_day": [
@@ -197,20 +218,38 @@
       },
       {
         "date": "2026-12-26",
-        "commits": 37,
+        "commits": 38,
         "code_added": 13982,
         "cum_code_est": 13062
+      },
+      {
+        "date": "2026-12-27",
+        "commits": 17,
+        "code_added": 545,
+        "cum_code_est": 13528
+      },
+      {
+        "date": "2026-12-28",
+        "commits": 7,
+        "code_added": 3512,
+        "cum_code_est": 16319
+      },
+      {
+        "date": "2026-12-29",
+        "commits": 1,
+        "code_added": 692,
+        "cum_code_est": 16852
       }
     ],
     "snapshot": {
-      "backend_lines": 7643,
-      "frontend_lines": 3471,
-      "tests_lines": 2153,
+      "backend_lines": 8711,
+      "frontend_lines": 5343,
+      "tests_lines": 2804,
       "installer_lines": 211,
-      "app_files": 63,
-      "test_methods": 39,
-      "total_code_lines": 13478
+      "app_files": 73,
+      "test_methods": 60,
+      "total_code_lines": 17069
     }
   },
-  "updated_at": "2026-12-26T23:44:40"
+  "updated_at": "2026-12-29T00:53:50"
 }

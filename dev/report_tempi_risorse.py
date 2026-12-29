@@ -446,8 +446,47 @@ def _compute_analytics(store: Dict[str, Any]) -> Dict[str, Any]:
             }
         )
 
+    # Serie storica giornaliera (Tempo sviluppo + Costo stimato + Crescita software)
+    sess_by_day: Dict[str, float] = {}
+    for s in sessions:
+        d = str(s.get("date") or "")[:10]
+        if not d:
+            continue
+        sess_by_day[d] = sess_by_day.get(d, 0.0) + (float(s.get("active_min") or 0.0) / 60.0)
+
+    git_by_day: Dict[str, Dict[str, Any]] = {
+        str(x.get("date") or ""): x for x in (git_sum.get("by_day") or []) if x.get("date")
+    }
+    all_days = sorted(set(sess_by_day.keys()) | set(git_by_day.keys()))
+    timeline = []
+    cum_h = 0.0
+    cum_commits = 0
+    last_code_est = 0
+    seen_months_tl = set()
+    for d in all_days:
+        h_day = round(sess_by_day.get(d, 0.0), 2)
+        cum_h = round(cum_h + h_day, 2)
+        g = git_by_day.get(d)
+        c_day = int(g.get("commits") or 0) if g else 0
+        cum_commits += c_day
+        if g and int(g.get("cum_code_est") or 0) > 0:
+            last_code_est = int(g["cum_code_est"])
+        seen_months_tl.add(d[:7])
+        timeline.append(
+            {
+                "date": d,
+                "active_h_day": h_day,
+                "cum_active_h": cum_h,
+                "commits_day": c_day,
+                "cum_commits": cum_commits,
+                "cum_code_est": last_code_est,
+                "months_cum": len(seen_months_tl),
+            }
+        )
+
     return {
         "sessions": sessions,
+        "timeline": timeline,
         "tot_user_min": round(tot_user_min, 1),
         "tot_ai_min": round(tot_ai_min, 1),
         "tot_pause_min": round(tot_pause_min, 1),
@@ -597,6 +636,10 @@ def render_dashboard_html(store: Dict[str, Any], an: Dict[str, Any]) -> str:
   th {{ color:var(--muted); font-size:11px; text-transform:uppercase; }}
   .num {{ text-align:right; font-variant-numeric:tabular-nums; }}
   .sim {{ display:flex; flex-wrap:wrap; align-items:center; gap:14px; background:var(--alt); padding:12px 14px; border-radius:10px; margin-bottom:14px; }}
+  .legend {{ display:flex; flex-wrap:wrap; gap:16px; font-size:12.5px; color:var(--muted); margin-bottom:8px; }}
+  .legend-item {{ display:inline-flex; align-items:center; gap:6px; }}
+  .legend-dot {{ width:11px; height:11px; border-radius:999px; display:inline-block; }}
+  .chart-svg {{ width:100%; height:260px; display:block; background:var(--bg); border:1px solid var(--border); border-radius:10px; }}
   input[type="range"] {{ width:180px; accent-color:var(--pri); }}
 </style>
 </head>
@@ -614,6 +657,20 @@ def render_dashboard_html(store: Dict[str, Any], an: Dict[str, Any]) -> str:
   <div class="two">
     <div class="card"><h3 style="margin-top:0;">⏱️ Ripartizione Tempo (Tuo vs AI vs Pause)</h3><div id="timeChart"></div></div>
     <div class="card"><h3 style="margin-top:0;">🧩 Crescita Software per Fase (Commit Git)</h3><div id="catChart"></div></div>
+  </div>
+  <div class="card" style="margin-bottom:16px;">
+    <h3 style="margin-top:0;">📈 Andamento nel Tempo: Sviluppo, Costi &amp; Crescita Software</h3>
+    <div class="legend">
+      <span class="legend-item"><span class="legend-dot" style="background:var(--pri);"></span>Tempo attivo cumulato (ore)</span>
+      <span class="legend-item"><span class="legend-dot" style="background:var(--warn);"></span>Costo reale cumulato (€)</span>
+      <span class="legend-item"><span class="legend-dot" style="background:var(--ok);"></span>Crescita codice stimata (righe nette)</span>
+      <span style="margin-left:auto;font-size:12px;">Scale normalizzate 0–100% per confrontare i trend · passa sui pallini per i valori esatti</span>
+    </div>
+    <div id="timelineChart"></div>
+    <table style="margin-top:10px;">
+      <thead><tr><th>Data</th><th class="num">Ore giorno</th><th class="num">Ore cum.</th><th class="num">Costo € cum.</th><th class="num">Commit cum.</th><th class="num">Righe stimate</th></tr></thead>
+      <tbody id="tlBody"></tbody>
+    </table>
   </div>
   <div class="card" style="margin-bottom:16px;">
     <h3 style="margin-top:0;">🔮 Previsione Costi Futuri (Tutte le Fasi: Funzioni + Correzioni + Test)</h3>
@@ -666,6 +723,51 @@ function render(rate) {{
   document.getElementById("sessBody").innerHTML = an.sessions.map((s) => `
     <tr><td>${{s.date}}</td><td>${{s.pc}}</td><td><code>${{s.short_id}}</code></td><td>${{s.model}}</td><td class="num">${{s.user_min}}</td><td class="num">${{s.ai_min}}</td><td class="num"><strong>${{s.active_min}}</strong></td><td class="num">${{s.pause_min}}</td><td class="num">${{s.ai_calls_main}}+${{s.ai_calls_subagents}}</td><td class="num">${{fmtNum(s.input_tokens + s.cache_read_tokens + s.output_tokens)}}</td></tr>
   `).join("") || `<tr><td colspan="10" style="color:var(--muted);">Nessuna sessione registrata.</td></tr>`;
+
+  const tl = (an.timeline || []).map((pt) => ({{
+    ...pt,
+    cum_cost: pt.cum_active_h * rate + pt.months_cum * cfg.abbonamento_ai_mensile_eur + an.api_app_eur + an.extra_eur,
+  }}));
+  const tlBox = document.getElementById("timelineChart");
+  const tlBody = document.getElementById("tlBody");
+  if (!tl.length) {{
+    tlBox.innerHTML = `<div style="color:var(--muted);padding:16px;">Dati temporali non ancora disponibili.</div>`;
+    tlBody.innerHTML = "";
+    return;
+  }}
+  const W = 960, H = 260, PL = 46, PR = 24, PT = 20, PB = 34;
+  const maxH = Math.max(...tl.map((x) => x.cum_active_h), 1);
+  const maxCost = Math.max(...tl.map((x) => x.cum_cost), 1);
+  const maxCode = Math.max(...tl.map((x) => x.cum_code_est), 1);
+  const xPos = (i) => tl.length === 1 ? (W - PL - PR) / 2 + PL : PL + (i / (tl.length - 1)) * (W - PL - PR);
+  const yPos = (val, maxV) => PT + (1 - val / maxV) * (H - PT - PB);
+  const mkPath = (fn, maxV) => tl.map((pt, i) => `${{i === 0 ? "M" : "L"}}${{xPos(i).toFixed(1)}},${{yPos(fn(pt), maxV).toFixed(1)}}`).join(" ");
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map((f) => {{
+    const y = PT + (1 - f) * (H - PT - PB);
+    return `<line x1="${{PL}}" y1="${{y.toFixed(1)}}" x2="${{W - PR}}" y2="${{y.toFixed(1)}}" stroke="var(--border)" stroke-dasharray="3,4" stroke-width="1" />` +
+           `<text x="${{PL - 8}}" y="${{(y + 4).toFixed(1)}}" fill="var(--muted)" font-size="10" text-anchor="end">${{Math.round(f * 100)}}%</text>`;
+  }}).join("");
+  const xLabels = tl.map((pt, i) => {{
+    const show = tl.length <= 10 || i === 0 || i === tl.length - 1 || i % Math.ceil(tl.length / 8) === 0;
+    return show ? `<text x="${{xPos(i).toFixed(1)}}" y="${{H - 10}}" fill="var(--muted)" font-size="10" text-anchor="middle">${{pt.date.slice(5)}}</text>` : "";
+  }}).join("");
+  const dots = tl.map((pt, i) => {{
+    const x = xPos(i).toFixed(1);
+    return `<circle cx="${{x}}" cy="${{yPos(pt.cum_active_h, maxH).toFixed(1)}}" r="3.6" fill="var(--pri)"><title>${{pt.date}} — Ore cum.: ${{pt.cum_active_h.toFixed(2)}} h</title></circle>` +
+           `<circle cx="${{x}}" cy="${{yPos(pt.cum_cost, maxCost).toFixed(1)}}" r="3.6" fill="var(--warn)"><title>${{pt.date}} — Costo cum.: ${{fmtEur(pt.cum_cost)}}</title></circle>` +
+           `<circle cx="${{x}}" cy="${{yPos(pt.cum_code_est, maxCode).toFixed(1)}}" r="3.6" fill="var(--ok)"><title>${{pt.date}} — Righe stimate: ${{fmtNum(pt.cum_code_est)}} (${{pt.cum_commits}} commit)</title></circle>`;
+  }}).join("");
+  tlBox.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${{W}} ${{H}}" preserveAspectRatio="xMidYMid meet">
+    ${{gridLines}}
+    <path d="${{mkPath((p) => p.cum_active_h, maxH)}}" fill="none" stroke="var(--pri)" stroke-width="2.5" stroke-linejoin="round" />
+    <path d="${{mkPath((p) => p.cum_cost, maxCost)}}" fill="none" stroke="var(--warn)" stroke-width="2.5" stroke-linejoin="round" />
+    <path d="${{mkPath((p) => p.cum_code_est, maxCode)}}" fill="none" stroke="var(--ok)" stroke-width="2.5" stroke-linejoin="round" />
+    ${{dots}}
+    ${{xLabels}}
+  </svg>`;
+  tlBody.innerHTML = tl.map((pt) => `
+    <tr><td>${{pt.date}}</td><td class="num">${{pt.active_h_day.toFixed(2)}} h</td><td class="num"><strong>${{pt.cum_active_h.toFixed(2)}} h</strong></td><td class="num" style="color:var(--warn);"><strong>${{fmtEur(pt.cum_cost)}}</strong></td><td class="num">${{pt.cum_commits}}</td><td class="num">${{fmtNum(pt.cum_code_est)}}</td></tr>
+  `).join("");
 }}
 
 const rng = document.getElementById("rngRate");
