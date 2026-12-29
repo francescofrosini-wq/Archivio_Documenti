@@ -509,3 +509,19 @@ class TestSyncEncryptedApi(unittest.TestCase):
         self.assertFalse(r_unl.json()["dpapi_saved"])
         self.assertIn("DPAPI", r_unl.json()["warning"])
         self.assertTrue(r_unl.json()["status"]["unlocked"])
+
+    def test_pick_folder_returns_path_and_handles_cancel(self) -> None:
+        fake_ok = mock.Mock(returncode=0, stdout=str(self.sync_dir), stderr="")
+        with mock.patch("backend.api.sync_routes.subprocess.run", return_value=fake_ok) as m_run:
+            r_ok = self.client.post("/api/sync-enc/pick-folder", json={"initial_dir": ""}, headers=self.headers)
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_ok.json()["path"], str(self.sync_dir))
+        self.assertFalse(r_ok.json()["cancelled"])
+        self.assertEqual(m_run.call_count, 1)
+
+        fake_cancel = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch("backend.api.sync_routes.subprocess.run", return_value=fake_cancel):
+            r_cancel = self.client.post("/api/sync-enc/pick-folder", json={"initial_dir": ""}, headers=self.headers)
+        self.assertEqual(r_cancel.status_code, 200)
+        self.assertEqual(r_cancel.json()["path"], "")
+        self.assertTrue(r_cancel.json()["cancelled"])

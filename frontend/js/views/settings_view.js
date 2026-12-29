@@ -229,13 +229,16 @@ export async function renderSettingsView(root, ctx) {
 
     <div class="panel" id="secCompanySync">
       <div class="page-header" style="margin-bottom:8px;">
-        <h3 style="margin:0;">4. ${criticalUnlocked ? "🔓" : "🔒"} Profilo Azienda, Sync 2 PC &amp; Backup</h3>
-        <button type="button" id="btnToggleCriticalLock" class="sm ${criticalUnlocked ? "ok" : "warn"}">
-          ${criticalUnlocked ? "🔒 Blocca modifiche" : "🔓 Sblocca per modificare"}
+        <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
+          <h3 style="margin:0;">4. Profilo Azienda, Sync 2 PC &amp; Backup</h3>
+          <span class="badge ${criticalUnlocked ? "warn" : "ok"}">${criticalUnlocked ? "🔓 Modifiche attive" : "🔒 Protetto"}</span>
+        </div>
+        <button type="button" id="btnToggleCriticalLock" class="sm ${criticalUnlocked ? "ok" : ""}">
+          ${criticalUnlocked ? "Blocca e proteggi" : "Sblocca modifiche"}
         </button>
       </div>
       <div class="hint" style="margin-bottom:8px;">
-        ${criticalUnlocked ? "Modifiche sbloccate: al termine premi Blocca modifiche per proteggere questi dati." : "Sezione protetta da modifiche accidentali."}
+        ${criticalUnlocked ? "Configurazione e azioni sensibili sbloccate (valgono anche per la sezione 4b). Al termine premi Blocca e proteggi." : "Configurazione e azioni sensibili protette (valgono anche per la sezione 4b). I comandi quotidiani (Invia/Ricevi/Backup) restano sempre attivi."}
       </div>
       <div class="form-grid">
         <div class="field"><label for="sAzNome">Ragione Sociale</label><input id="sAzNome" ${critDis} value="${esc(p.nome || "")}" /></div>
@@ -302,6 +305,7 @@ export async function renderSettingsView(root, ctx) {
   bindSettingsEvents(ctx, root);
   await mountEncryptedSyncPanel(document.getElementById("syncEncryptedHost"), ctx, {
     initialStatus: s.sync_enc_status || null,
+    configUnlocked: criticalUnlocked,
   });
   await loadLogsTable();
 }

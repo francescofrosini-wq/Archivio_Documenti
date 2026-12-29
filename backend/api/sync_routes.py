@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -42,6 +44,7 @@ router = APIRouter(prefix="/api/sync-enc", tags=["sync-encrypted"])
 
 _CACHE_LOCK = threading.Lock()
 _UNLOCK_LOCK = threading.Lock()
+_PICK_FOLDER_LOCK = threading.Lock()
 _STATUS_CACHE_TTL_SECONDS = 45.0
 _VAULT_CACHE: Dict[str, Any] = {
     "folder": "",
@@ -66,6 +69,10 @@ _MANUAL_LOCKED: Dict[str, str] = {
 
 class EncFolderPayload(BaseModel):
     sync_enc_folder: str = ""
+
+
+class EncPickFolderPayload(BaseModel):
+    initial_dir: str = ""
 
 
 class EncInitPayload(BaseModel):
@@ -338,6 +345,50 @@ def get_sync_enc_summary(*, deep: bool = False, use_cache: bool = True) -> Dict[
 @router.get("/status")
 def api_sync_enc_status(deep: bool = Query(default=True)) -> Dict[str, Any]:
     return {"ok": True, **get_sync_enc_summary(deep=deep, use_cache=not deep)}
+
+
+@router.post("/pick-folder", dependencies=[Depends(verify_local_mutation)])
+def api_sync_enc_pick_folder(payload: EncPickFolderPayload) -> Any:
+    """Apre il selettore cartelle nativo Windows in un micro-processo isolato (sicuro per Uvicorn)."""
+    if not _PICK_FOLDER_LOCK.acquire(blocking=False):
+        return JSONResponse(status_code=409, content={"ok": False, "detail": "Finestra di selezione cartella già aperta."})
+    try:
+        raw_init = str(payload.initial_dir or "").strip()
+        init_dir = raw_init if (raw_init and Path(raw_init).is_dir()) else ""
+        title = "Scegli la cartella dedicata per il Sync cifrato"
+        script = (
+            "import sys, tkinter as tk; from tkinter import filedialog; "
+            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); r.update(); "
+            "p = filedialog.askdirectory(title=sys.argv[2], initialdir=sys.argv[1] or None, mustexist=False); "
+            "r.destroy(); print(p or '', end='')"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script, init_dir, title],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or "").strip()
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "detail": f"Selettore cartelle non disponibile ({err_msg or 'errore grafico'}). Incolla il percorso manualmente.",
+                },
+            )
+        chosen = (proc.stdout or "").strip()
+        if not chosen:
+            return {"ok": True, "path": "", "cancelled": True}
+        return {"ok": True, "path": str(Path(chosen)), "cancelled": False}
+    except subprocess.TimeoutExpired:
+        return JSONResponse(status_code=408, content={"ok": False, "detail": "Selezione cartella scaduta. Riprova."})
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"ok": False, "detail": f"Impossibile aprire il selettore cartelle: {exc}"})
+    finally:
+        _PICK_FOLDER_LOCK.release()
 
 
 @router.post("/folder", dependencies=[Depends(verify_local_mutation)])

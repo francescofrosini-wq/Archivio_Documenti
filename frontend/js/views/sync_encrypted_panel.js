@@ -13,6 +13,8 @@ let lastGcPreview = null;
 let lastGcSummary = "";
 let loadedHistoryItems = [];
 let lastPersistentWarning = "";
+let lastConfigUnlocked = true;
+let pendingFolderDraft = null;
 
 export function hasPendingRecoveryKey() {
   return Boolean(pendingRecoveryKeyInfo?.key);
@@ -124,7 +126,7 @@ function renderPersistentWarning() {
   `;
 }
 
-function renderWizardSection(st) {
+function renderWizardSection(st, cfgDis = "") {
   const isInit = wizardMode === "init";
   const env = st.env || "N/D";
   return `
@@ -132,10 +134,12 @@ function renderWizardSection(st) {
       <div class="inline-row" style="justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;">
         <strong>Passo 2 → 3: ${isInit ? "Crea nuovo vault cifrato" : "Collega questo PC a un vault esistente"}</strong>
         <div class="inline-row" style="gap:4px;">
-          <button type="button" id="btnEncModeInit" class="sm ${isInit ? "primary" : ""}">🆕 Crea nuovo vault</button>
-          <button type="button" id="btnEncModeLink" class="sm ${!isInit ? "primary" : ""}">🔗 Collega PC esistente</button>
+          <button type="button" id="btnEncModeInit" class="sm ${isInit ? "primary" : ""}" ${cfgDis}>🆕 Crea nuovo vault</button>
+          <button type="button" id="btnEncModeLink" class="sm ${!isInit ? "primary" : ""}" ${cfgDis}>🔗 Collega PC esistente</button>
         </div>
       </div>
+
+      ${cfgDis ? `<div class="hint" style="margin-bottom:8px;">🔒 Configurazione protetta: premi <strong>Sblocca modifiche</strong> nella sezione 4 per creare o collegare un vault.</div>` : ""}
 
       ${isInit ? `
         <form id="encInitForm" autocomplete="off">
@@ -143,58 +147,58 @@ function renderWizardSection(st) {
           <div class="form-grid" style="margin-bottom:8px;">
             <div class="field">
               <label for="encInitKdfMode">Metodo di protezione</label>
-              <select id="encInitKdfMode" name="encInitKdfMode">
+              <select id="encInitKdfMode" name="encInitKdfMode" ${cfgDis}>
                 <option value="RECOVERY_KEY_256">Recovery Key 256-bit (consigliata, generata offline)</option>
                 <option value="ARGON2ID_V1">Passphrase lunga (min. 20 caratteri, Argon2id)</option>
               </select>
             </div>
             <div class="field">
               <label for="encInitSecret" id="lblEncInitSecret">Recovery Key manuale (opzionale: lascia vuoto per generarla)</label>
-              <input id="encInitSecret" name="encInitSecret" type="password" autocomplete="new-password" placeholder="Vuoto = genera automaticamente" />
+              <input id="encInitSecret" name="encInitSecret" type="password" autocomplete="new-password" placeholder="Vuoto = genera automaticamente" ${cfgDis} />
             </div>
             <div class="field">
               <label for="encInitConfirm" id="lblEncInitConfirm">Conferma chiave / passphrase</label>
-              <input id="encInitConfirm" name="encInitConfirm" type="password" autocomplete="new-password" placeholder="Ripeti solo se inserita manualmente" />
+              <input id="encInitConfirm" name="encInitConfirm" type="password" autocomplete="new-password" placeholder="Ripeti solo se inserita manualmente" ${cfgDis} />
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
             <label class="inline-row" style="gap:6px;cursor:pointer;">
-              <input type="checkbox" id="encInitRemember" name="encInitRemember" checked />
+              <input type="checkbox" id="encInitRemember" name="encInitRemember" checked ${cfgDis} />
               <span>Ricorda su questo PC con protezione <strong>Windows DPAPI</strong> (mai esportata nel cloud)</span>
             </label>
             <label class="inline-row" style="gap:6px;cursor:pointer;">
-              <input type="checkbox" id="encInitAckLoss" name="encInitAckLoss" />
+              <input type="checkbox" id="encInitAckLoss" name="encInitAckLoss" ${cfgDis} />
               <span><strong>Ho salvato o salverò la chiave al sicuro.</strong> So che il produttore non può aprire o recuperare i backup se la perdo.</span>
             </label>
             <label class="inline-row" style="gap:6px;cursor:pointer;">
-              <input type="checkbox" id="encInitResetLink" name="encInitResetLink" />
+              <input type="checkbox" id="encInitResetLink" name="encInitResetLink" ${cfgDis} />
               <span class="hint">Ricollega esplicitamente questo PC a un nuovo vault (reset collegamento locale)</span>
             </label>
           </div>
-          <button type="submit" id="btnEncInitSubmit" class="primary sm">🔐 Crea vault cifrato</button>
+          <button type="submit" id="btnEncInitSubmit" class="primary sm" ${cfgDis}>🔐 Crea vault cifrato</button>
         </form>
       ` : `
         <form id="encLinkForm" autocomplete="off">
           <input id="encLinkUser" name="username" type="text" autocomplete="username" value="archivio-sync-vault-${esc(env)}" hidden />
           <div class="field" style="margin-bottom:8px;">
             <label for="encLinkSecret">Recovery Key o Passphrase del vault esistente</label>
-            <input id="encLinkSecret" name="encLinkSecret" type="password" autocomplete="current-password" placeholder="Inserisci la chiave usata sull'altro PC" />
+            <input id="encLinkSecret" name="encLinkSecret" type="password" autocomplete="current-password" placeholder="Inserisci la chiave usata sull'altro PC" ${cfgDis} />
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
             <label class="inline-row" style="gap:6px;cursor:pointer;">
-              <input type="checkbox" id="encLinkRemember" name="encLinkRemember" checked />
+              <input type="checkbox" id="encLinkRemember" name="encLinkRemember" checked ${cfgDis} />
               <span>Ricorda su questo PC con protezione <strong>Windows DPAPI</strong> (mai esportata nel cloud)</span>
             </label>
             <label class="inline-row" style="gap:6px;cursor:pointer;">
-              <input type="checkbox" id="encLinkAckLoss" name="encLinkAckLoss" />
+              <input type="checkbox" id="encLinkAckLoss" name="encLinkAckLoss" ${cfgDis} />
               <span><strong>Confermo di avere copia sicura della chiave.</strong> So che senza di essa non potrò aprire i dati cifrati.</span>
             </label>
             <label class="inline-row" style="gap:6px;cursor:pointer;">
-              <input type="checkbox" id="encLinkResetLink" name="encLinkResetLink" />
+              <input type="checkbox" id="encLinkResetLink" name="encLinkResetLink" ${cfgDis} />
               <span class="hint">Ricollega esplicitamente questo PC a questo vault (reset collegamento locale)</span>
             </label>
           </div>
-          <button type="submit" id="btnEncLinkSubmit" class="primary sm">🔗 Verifica chiave e collega PC</button>
+          <button type="submit" id="btnEncLinkSubmit" class="primary sm" ${cfgDis}>🔗 Verifica chiave e collega PC</button>
         </form>
       `}
     </div>
@@ -302,8 +306,15 @@ function renderMaintenanceSection() {
   `;
 }
 
-export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = null } = {}) {
+export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = null, configUnlocked = undefined } = {}) {
   if (!container) return;
+  if (configUnlocked !== undefined) lastConfigUnlocked = Boolean(configUnlocked);
+  const cfgUnlocked = lastConfigUnlocked;
+  const cfgDis = cfgUnlocked ? "" : "disabled";
+  if (!cfgUnlocked) {
+    showRotateBox = false;
+    showMaintenanceBox = false;
+  }
   let st = initialStatus;
   if (!st) {
     try {
@@ -318,6 +329,8 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
   const canShowWizard = st.configured && !st.vault_present;
   const canShowUnlock = st.configured && st.vault_present && !st.unlocked;
   const isUnlocked = Boolean(st.configured && st.vault_present && st.unlocked);
+  const displayedFolder = pendingFolderDraft !== null ? pendingFolderDraft : (st.folder || "");
+  const folderDirty = pendingFolderDraft !== null && pendingFolderDraft.trim() !== String(st.folder || "").trim();
 
   container.innerHTML = `
     <div class="panel" id="secSyncEncrypted">
@@ -334,9 +347,13 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
 
       <div class="inline-row" style="margin-bottom:8px;flex-wrap:wrap;">
         <label for="encFolderInput" class="hint" style="min-width:110px;">Passo 1 — Cartella:</label>
-        <input id="encFolderInput" name="encFolderInput" value="${esc(st.folder || "")}" placeholder="Es. C:\\Users\\...\\Dropbox\\SyncApps\\ArchivioDocumentiPro\\${esc(env)}" />
-        <button type="button" id="btnEncSaveFolder" class="sm">Salva cartella</button>
+        <input id="encFolderInput" name="encFolderInput" ${cfgDis} value="${esc(displayedFolder)}" placeholder="Es. C:\\Users\\...\\Dropbox\\SyncApps\\ArchivioDocumentiPro\\${esc(env)}" />
+        <button type="button" id="btnEncPickFolder" class="sm" ${cfgDis}>📁 Sfoglia...</button>
+        <button type="button" id="btnEncSaveFolder" class="sm ${folderDirty ? "primary" : ""}" ${cfgDis}>Salva cartella</button>
         <button type="button" id="btnEncCheckDeep" class="sm">🔄 Verifica ora</button>
+      </div>
+      <div id="encFolderDirtyHint" class="hint ${folderDirty ? "" : "hidden"}" style="margin-bottom:6px;color:var(--warn);">
+        ⚠️ Percorso selezionato non ancora salvato: premi <strong>Salva cartella</strong> per confermarlo.
       </div>
 
       <div id="encStatusMsg" class="hint" style="margin-bottom:8px;">
@@ -344,22 +361,24 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
         ${st.remote_revision ? ` · Ultima revisione remota: <strong>#${esc(st.remote_revision)}</strong>${lastRemote ? ` (${esc(lastRemote)})` : ""}` : ""}
       </div>
 
+      ${!cfgUnlocked ? `<div class="hint" style="margin-bottom:8px;">🔒 Configurazione e azioni sensibili protette: premi <strong>Sblocca modifiche</strong> nella sezione 4 per cambiarle.</div>` : ""}
+
       ${isUnlocked ? `
         <div class="inline-row" style="flex-wrap:wrap;gap:6px;">
           <button type="button" id="btnEncExport" class="ok sm">⬆️ Invia modifiche</button>
           <button type="button" id="btnEncImport" class="primary sm">⬇️ Ricevi aggiornamenti</button>
           <button type="button" id="btnEncLock" class="sm">🔒 Blocca RAM</button>
-          <button type="button" id="btnEncForgetKey" class="sm warn">🧹 Dimentica chiave locale</button>
-          <button type="button" id="btnEncToggleRotate" class="sm">🔁 Cambia chiave</button>
-          <button type="button" id="btnEncToggleMaint" class="sm">🛠️ Storico &amp; GC</button>
+          <button type="button" id="btnEncForgetKey" class="sm warn" ${cfgDis}>🧹 Dimentica chiave locale</button>
+          <button type="button" id="btnEncToggleRotate" class="sm" ${cfgDis}>🔁 Cambia chiave</button>
+          <button type="button" id="btnEncToggleMaint" class="sm" ${cfgDis}>🛠️ Storico &amp; GC</button>
           <span class="hint tech-only">Vault: <code>${esc(String(st.vault_id || "").slice(0, 8))}</code> · ${esc(st.kdf_mode || "")}</span>
         </div>
       ` : ""}
 
-      ${canShowWizard ? renderWizardSection(st) : ""}
+      ${canShowWizard ? renderWizardSection(st, cfgDis) : ""}
       ${canShowUnlock ? renderUnlockSection(st) : ""}
-      ${isUnlocked ? renderRotateSection(st) : ""}
-      ${isUnlocked ? renderMaintenanceSection() : ""}
+      ${isUnlocked && cfgUnlocked ? renderRotateSection(st) : ""}
+      ${isUnlocked && cfgUnlocked ? renderMaintenanceSection() : ""}
     </div>
   `;
 
@@ -408,7 +427,43 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
     await reloadPanel(false);
   });
 
+  const syncDirtyHint = () => {
+    const val = container.querySelector("#encFolderInput")?.value ?? "";
+    const isDirty = pendingFolderDraft !== null && val.trim() !== String(st.folder || "").trim();
+    container.querySelector("#encFolderDirtyHint")?.classList.toggle("hidden", !isDirty);
+    container.querySelector("#btnEncSaveFolder")?.classList.toggle("primary", isDirty);
+  };
+  container.querySelector("#encFolderInput")?.addEventListener("input", (e) => {
+    pendingFolderDraft = e.target.value;
+    syncDirtyHint();
+  });
+
+  container.querySelector("#btnEncPickFolder")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const inp = container.querySelector("#encFolderInput");
+    const res = await apiPostJson("/api/sync-enc/pick-folder", { initial_dir: inp?.value || "" });
+    if (res.path && inp) {
+      pendingFolderDraft = res.path;
+      inp.value = res.path;
+      syncDirtyHint();
+      toast("Cartella selezionata: premi 'Salva cartella' per confermare.");
+    }
+  }));
+
   container.querySelector("#btnEncSaveFolder")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const val = String(container.querySelector("#encFolderInput")?.value ?? "");
+    const cleanVal = val.trim();
+    const currentSaved = String(st.folder || "").trim();
+    if (!cleanVal) {
+      if (!currentSaved) {
+        toast("Seleziona o incolla prima il percorso della cartella Sync cifrata.");
+        return;
+      }
+      const unlinkOk = await showConfirm(
+        "Scollega cartella Sync",
+        "Vuoi davvero scollegare la cartella Sync cifrata da questo PC?\n(I file cifrati sul cloud NON vengono eliminati.)"
+      );
+      if (!unlinkOk) return;
+    }
     if (pendingRecoveryKeyInfo?.key) {
       const proceed = await showConfirm(
         "Recovery Key non ancora verificata",
@@ -416,10 +471,10 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
       );
       if (!proceed) return;
     }
-    const val = container.querySelector("#encFolderInput")?.value || "";
-    const res = await apiPostJson("/api/sync-enc/folder", { sync_enc_folder: val });
+    const res = await apiPostJson("/api/sync-enc/folder", { sync_enc_folder: cleanVal });
+    pendingFolderDraft = null;
     resetPanelTransientState({ clearRecovery: false, clearWarning: true });
-    toast(val.trim() ? "Cartella Sync cifrata salvata" : "Cartella Sync cifrata scollegata");
+    toast(cleanVal ? "Cartella Sync cifrata salvata" : "Cartella Sync cifrata scollegata");
     if (ctx.refreshStatus) await ctx.refreshStatus();
     await mountEncryptedSyncPanel(container, ctx, { initialStatus: res.status });
   }));
