@@ -12,7 +12,10 @@
 - **Branch attivo:** `fix/v0.1.4`
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB)*
 - **Stato test & qualità:** `84/84` pytest verdi (incluso guardiano `tests/test_frontend_form_a11y.py`) · `Ruff`: OK · JS frontend: OK (`node --check`) · licenze: `0` GPL/AGPL (`certifi` MPL 2.0) · **⚠️ `pip-audit`: `pillow 13.0.0` → `CVE-2026-137940` (nessuna fix version pubblicata)**
-- **Server DEV (`8766`):** **spento** per chiusura sessione. DB `%LOCALAPPDATA%\ArchivioDocumentiPro_DEV` contiene l'ultimo collaudo completo **`PLICO_21_27_test_4.pdf`** (`PL-20261229-1414-BADB`).
+- **Server DEV (`8766`):** **spento** per chiusura sessione. DB `%LOCALAPPDATA%\ArchivioDocumentiPro_DEV` (`23` doc, `PLICO_21_27_test_4.pdf`) e reale `ArchivioDocumentiPro` (`34` doc) **esportati su Dropbox in 2 sottocartelle separate**:
+  - `Z:\Lavoro Dropbox\AVR\AVR DOCUMENTI\DB_CONDIVISO_ARCHIVIO_DOCUMENTI\PRODUZIONE` (`34` doc, `115` file, `v0.1.4 / schema v6`)
+  - `Z:\Lavoro Dropbox\AVR\AVR DOCUMENTI\DB_CONDIVISO_ARCHIVIO_DOCUMENTI\TEST_DEV` (`23` doc, `65` file, `v0.1.4 / schema v6`)
+  - *(Vecchio snapshot `v0.1.0` da `18` doc lasciato intatto nella radice come backup storico.)*
 - **Modello consigliato per prossima chat (PC Casa):**
   - **`Gemini Helium (Medium)`** per aprire branch `fix/v0.1.5` e implementare `MIG-14` + pagine continuazione `0` righe + coerenza `#48`.
   - **`Gemini Helium (High)`** per audit `pillow CVE-2026-137940`, audit sicurezza codice o spacchettamento `GEMINI.md` / Kit Standard Progetti.
@@ -39,7 +42,9 @@
 ---
 
 ## ⏳ Da fare ora (stasera a CASA — nuova chat fresca)
-1. Fare **`git pull`** (branch `fix/v0.1.4` + tag `v0.1.4`) e verificare che i dati di test/collaudo siano allineati.
+1. Fare **`git pull`** (branch `fix/v0.1.4` + tag `v0.1.4`). In **Impostazioni → Sync** puntare una sola volta:
+   - app reale (`8765`) → `...\DB_CONDIVISO_ARCHIVIO_DOCUMENTI\PRODUZIONE` → *Importa da Sync*;
+   - app prova (`DEV 8766`) → `...\DB_CONDIVIO_ARCHIVIO_DOCUMENTI\TEST_DEV` → *Importa da Sync*.
 2. **Aprire `v0.1.5` (branch dedicato):**
    - `MIG-14`: `⏹ Ferma coda` (stop cooperativo), `🗑️ Togli` su righe `IN_CODA`, chiarezza stato *Precontrollo pronto — in attesa di conferma* vs *Coda in attesa* + contrasto `Annulla`/`Avvia elaborazione`, barra avanzamento con **% reale pagine/file + cronometro secondi** sulla singola chiamata AI.
    - **2 rifiniture reali emerse da `PLICO_21_27_test_4.pdf`:** pagine di continuazione a **`0` righe** con stesso `fornitore + numero_ddt` ma `tipo`/`data` diversi (`#34/#35` Pancani `26/10254`, `#50/#51` Hilti `258825576`); coerenza `#48` (`22` righe a `0,0 €` → `OK` anziché `DDT CIECO`).
