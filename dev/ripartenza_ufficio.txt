@@ -1,0 +1,22 @@
+RIPARTENZA SESSIONE UFFICIO — Archivio Documenti Pro
+Data: 2026-12-29
+Branch: sviluppo-v0
+Versione attuale: v0.1.2 (schema DB 5)
+Test automatici: 60/60 verdi
+
+COSE FATTE IN QUESTA SESSIONE (CASA):
+- Creato hub unico di officina a schede: dev\officina.py, dev\officina.html, dev\apri_officina.bat
+- Verificato test sicurezza batch Windows (2/2 verdi)
+- Registrata spesa 55,00 EUR crediti AI (2026-12-29) in docs\registro_tempi_dati.json
+- Salvati in docs\idee_e_promemoria.md:
+  - DEV-06: Collegamento su Desktop Ufficio per dev\apri_officina.bat
+  - DEV-07: Registro spese con data e smistamento multi-progetto
+  - DEV-08: Nuovo progetto separato Rapportini Vocali Multipiattaforma (app mobile + core PC + output tabellare aperto)
+
+PROSSIMI PASSI IN UFFICIO:
+1. git pull origin sviluppo-v0
+2. Creare collegamento sul Desktop del PC Ufficio per dev\apri_officina.bat (DEV-06)
+3. Ultimare i 3 test manuali pendenti di v0.1.1 (Quality Gate pre-v0.2.0):
+   - TC-02 / TC-03: installazione e aggiornamento installer .exe con antivirus attivo (dati %LOCALAPPDATA% intatti)
+   - TC-50: Sync reale Casa <-> Ufficio tramite cartella Dropbox condivisa
+4. Poi: Punto 0 (Tagliando Note) e progettazione punto-per-punto v0.2.0 (FatturaPA XML/P7M, Watch Folder, Email/PEC)
