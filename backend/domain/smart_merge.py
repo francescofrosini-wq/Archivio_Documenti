@@ -5,15 +5,22 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.config import DEFAULT_AZIENDA_ID, SQUARING_TOLERANCE_EUR
-from backend.domain.accounting import compute_squaring, recalc_lines_and_total
+from backend.domain.accounting import compute_squaring, recalc_lines_and_total, round_half_up
 from backend.domain.rules_engine import apply_rules_to_text, list_rules
 from backend.domain.validators import (
     check_recipient_matches_company,
     compute_ddt_key,
     enforce_no_blind_ddt_classification,
     norm_vendor_key,
+    split_metel_code_from_description,
 )
-from backend.storage.database import add_log, get_company_profile, get_conn, get_setting
+from backend.storage.database import (
+    add_log,
+    get_company_profile,
+    get_conn,
+    get_setting,
+    get_template_by_id,
+)
 from backend.storage.file_archive import merge_pdf_files, parse_doc_date
 
 
@@ -110,6 +117,24 @@ def save_extracted_document(
         elif post_rules.get("tipo_documento") and post_rules["tipo_documento"] != tipo_norm:
             tipo_norm = post_rules["tipo_documento"]
 
+    if template_usato_id:
+        tpl_info = get_template_by_id(template_usato_id)
+        if tpl_info and int(tpl_info.get("estrai_codice_metel") or 0) == 1:
+            metel_rows = []
+            for r in righe_in or []:
+                rc = dict(r)
+                ca, de, cf = split_metel_code_from_description(
+                    str(rc.get("codice_articolo") or ""),
+                    str(rc.get("descrizione") or ""),
+                    str(rc.get("codice_fornitore") or ""),
+                    enable_metel=True,
+                )
+                rc["codice_articolo"] = ca
+                rc["descrizione"] = de
+                rc["codice_fornitore"] = cf
+                metel_rows.append(rc)
+            righe_in = metel_rows
+
     righe_norm, tot_calc = recalc_lines_and_total(
         righe_in,
         default_divisor=rule_divisore,
@@ -134,7 +159,7 @@ def save_extracted_document(
                         f"Documento #{existing['id']} chiuso con lucchetto: sbloccalo prima di sovrascriverlo."
                     )
                 conflict = conn.execute(
-                    "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ?",
+                    "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ? AND COALESCE(deleted_at, '') = ''",
                     (ddt_key, int(existing["id"])),
                 ).fetchone()
                 if conflict:
@@ -194,6 +219,11 @@ def save_extracted_document(
                 ).fetchall()
             ]
             seen_keys = {_row_dedup_key(r) for r in prev_rows}
+            seen_bobine = {
+                str(r.get("codice_bobina") or "").strip()
+                for r in prev_rows
+                if str(r.get("codice_bobina") or "").strip()
+            }
             combined_rows = list(prev_rows)
             added_rows = 0
             skipped_rows = 0
@@ -201,6 +231,16 @@ def save_extracted_document(
                 rk = _row_dedup_key(nr)
                 if rk not in seen_keys:
                     seen_keys.add(rk)
+                    bob = str(nr.get("codice_bobina") or "").strip()
+                    if bob:
+                        if bob in seen_bobine:
+                            nr = dict(nr)
+                            nr["codice_bobina"] = ""
+                            prev_note = str(nr.get("note") or "").strip()
+                            dup_msg = f"Codice bobina duplicato '{bob}' rimosso in Smart Merge (Regola 2)."
+                            nr["note"] = f"{prev_note} | {dup_msg}" if prev_note else dup_msg
+                        else:
+                            seen_bobine.add(bob)
                     combined_rows.append(nr)
                     added_rows += 1
                 else:
@@ -213,7 +253,7 @@ def save_extracted_document(
                     documento_id=doc_id,
                 )
             righe_to_insert = combined_rows
-            tot_calc = round(sum(float(r.get("importo_calcolato") or 0.0) for r in righe_to_insert), 2)
+            tot_calc = round_half_up(sum(float(r.get("importo_calcolato") or 0.0) for r in righe_to_insert), 2)
 
         tot_confronto, squad = compute_squaring(imponibile, totale_dichiarato, tot_calc)
         prof = get_company_profile()
@@ -246,6 +286,7 @@ def save_extracted_document(
             and (totale_dichiarato is None or float(totale_dichiarato) == 0.0)
             and all(
                 float(r.get("prezzo_unitario") or 0.0) == 0.0
+                and float(r.get("prezzo_netto") or 0.0) == 0.0
                 and (r.get("importo_dichiarato") is None or float(r.get("importo_dichiarato") or 0.0) == 0.0)
                 for r in righe_to_insert
             )
@@ -256,6 +297,9 @@ def save_extracted_document(
             stato = "DA_REVISIONARE"
             if not motivi:
                 motivi.append("Tipo documento non classificato con certezza: richiesta revisione manuale.")
+        elif tipo_norm == "DDT" and len(righe_to_insert) == 0:
+            stato = "DA_REVISIONARE"
+            motivi.append("DDT privo di righe articolo estratte: richiesta verifica manuale.")
         elif not ok_comp or (is_self_emitted and tipo_norm not in ("BOLLA_RESO",)):
             stato = "DA_REVISIONARE"
         elif tipo_norm == "CONTO_VISIONE":
@@ -313,7 +357,8 @@ def save_extracted_document(
             key_to_store = ddt_key
             if replace_existing:
                 conflict = conn.execute(
-                    "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ?", (ddt_key, doc_id)
+                    "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ? AND COALESCE(deleted_at, '') = ''",
+                    (ddt_key, doc_id),
                 ).fetchone()
                 if conflict:
                     cur_key_row = conn.execute("SELECT ddt_key FROM documenti WHERE id = ?", (doc_id,)).fetchone()
@@ -522,7 +567,12 @@ def merge_orphan_into_document(source_doc_id: int, target_doc_id: int) -> Dict[s
                     r["importo_calcolato"], r["importo_dichiarato"], r["aliquota_iva"], r["note"],
                 ),
             )
-        conn.execute("DELETE FROM documenti WHERE id = ?", (src_id,))
+        # Soft-delete dell'orfano così resta recuperabile dal Cestino (Undo Livello 3)
+        conn.execute(
+            "UPDATE documenti SET deleted_at = datetime('now', 'localtime'), "
+            "updated_at = datetime('now', 'localtime') WHERE id = ?",
+            (src_id,),
+        )
 
     add_log(
         "INFO",

@@ -43,20 +43,30 @@ def _run_vacuum() -> None:
 
 
 def create_db_backup(keep: int = 10, reason: str = "auto") -> Optional[Path]:
-    """Crea un backup consistente del database SQLite usando l'API online backup."""
+    """Crea un backup consistente del database SQLite in staging, lo verifica e lo pubblica atomicamente."""
     paths = ensure_data_dirs()
     if not paths.db_path.exists() or paths.db_path.stat().st_size == 0:
         return None
     safe_reason = re.sub(r"[^a-zA-Z0-9_\-]+", "_", str(reason or "auto")).strip("_") or "auto"
     ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     bak_path = paths.backup_dir / f"archivio_documenti_{safe_reason}_{ts}.db"
+    tmp_path = paths.backup_dir / f".archivio_documenti_{safe_reason}_{ts}.tmp"
     src = sqlite3.connect(str(paths.db_path), timeout=10.0)
-    dst = sqlite3.connect(str(bak_path), timeout=10.0)
+    dst = sqlite3.connect(str(tmp_path), timeout=10.0)
     try:
         src.backup(dst)
-    finally:
+        ic = dst.execute("PRAGMA integrity_check;").fetchall()
+        if ic != [("ok",)]:
+            raise RuntimeError(f"Backup non integro: {ic}")
+    except Exception:
         dst.close()
         src.close()
+        tmp_path.unlink(missing_ok=True)
+        raise
+    else:
+        dst.close()
+        src.close()
+        tmp_path.replace(bak_path)
 
     backups = sorted(
         paths.backup_dir.glob("archivio_documenti_*.db"),
@@ -324,8 +334,27 @@ def soft_delete_document(doc_id: int) -> bool:
 
 
 def restore_deleted_document(doc_id: int) -> bool:
-    """Ripristina un documento dal Cestino recuperabile."""
+    """Ripristina un documento dal Cestino recuperabile gestendo eventuali collisioni di ddt_key."""
     with get_conn() as conn:
+        row = conn.execute(
+            "SELECT ddt_key FROM documenti WHERE id = ? AND COALESCE(deleted_at, '') <> ''",
+            (int(doc_id),),
+        ).fetchone()
+        if not row:
+            return False
+        ddt_key_val = str(row["ddt_key"] or "").strip()
+        if ddt_key_val:
+            conflict = conn.execute(
+                "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ? AND COALESCE(deleted_at, '') = ''",
+                (ddt_key_val, int(doc_id)),
+            ).fetchone()
+            if conflict:
+                conn.execute(
+                    "UPDATE documenti SET ddt_key = NULL, deleted_at = '', "
+                    "updated_at = datetime('now', 'localtime') WHERE id = ?",
+                    (int(doc_id),),
+                )
+                return True
         cur = conn.execute(
             "UPDATE documenti SET deleted_at = '', updated_at = datetime('now', 'localtime') "
             "WHERE id = ? AND COALESCE(deleted_at, '') <> ''",

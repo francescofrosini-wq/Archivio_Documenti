@@ -71,6 +71,23 @@ def _read_last_sync_epoch() -> float:
         return 0.0
 
 
+def _write_json_atomic(path: Path, payload: Dict[str, Any]) -> None:
+    tmp = path.parent / f".{path.name}.tmp"
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def _get_local_db_mtime(db_path: Path) -> float:
+    ts = db_path.stat().st_mtime if db_path.exists() else 0.0
+    wal_path = db_path.parent / f"{db_path.name}-wal"
+    if wal_path.exists():
+        try:
+            ts = max(ts, wal_path.stat().st_mtime)
+        except OSError:
+            pass
+    return ts
+
+
 def check_sync_status() -> Dict[str, Any]:
     """Analizza il manifest remoto verificando novità, compatibilità schema, checksum e potenziali conflitti."""
     folder = get_sync_folder()
@@ -81,20 +98,42 @@ def check_sync_status() -> Dict[str, Any]:
             "remote_schema_newer": False,
             "checksum_valid": True,
             "conflict_risk": False,
+            "manifest_present": False,
             "message": "Nessuna cartella Sync configurata.",
         }
 
     sync_dir = Path(folder)
     manifest_file = sync_dir / SYNC_MANIFEST_FILENAME
     db_remote = sync_dir / SYNC_DB_FILENAME
-    if not manifest_file.exists() or not db_remote.exists():
+    if not db_remote.exists() and not manifest_file.exists():
         return {
             "configured": True,
             "remote_newer": False,
             "remote_schema_newer": False,
             "checksum_valid": True,
             "conflict_risk": False,
+            "manifest_present": False,
             "message": "Nessuno snapshot remoto trovato nella cartella Sync.",
+        }
+    if db_remote.exists() and not manifest_file.exists():
+        return {
+            "configured": True,
+            "remote_newer": False,
+            "remote_schema_newer": False,
+            "checksum_valid": False,
+            "conflict_risk": False,
+            "manifest_present": False,
+            "message": "Manifest di sincronizzazione assente o ancora in trasferimento cloud. Attendi la fine della sincronizzazione.",
+        }
+    if not db_remote.exists():
+        return {
+            "configured": True,
+            "remote_newer": False,
+            "remote_schema_newer": False,
+            "checksum_valid": False,
+            "conflict_risk": False,
+            "manifest_present": True,
+            "message": "Archivio remoto mancante o ancora in trasferimento cloud.",
         }
 
     try:
@@ -105,10 +144,10 @@ def check_sync_status() -> Dict[str, Any]:
         remote_dev = str(manifest.get("device_id") or "")
         expected_sha = str(manifest.get("db_sha256") or "").strip().lower()
         actual_sha = compute_file_sha256(db_remote).lower()
-        checksum_valid = (not expected_sha) or (expected_sha == actual_sha)
+        checksum_valid = bool(expected_sha) and (expected_sha == actual_sha)
 
         paths = get_paths()
-        local_ts = paths.db_path.stat().st_mtime if paths.db_path.exists() else 0.0
+        local_ts = _get_local_db_mtime(paths.db_path)
         last_sync_ts = _read_last_sync_epoch()
         local_dev = get_device_id()
 
@@ -120,7 +159,7 @@ def check_sync_status() -> Dict[str, Any]:
         conflict_risk = bool(remote_newer and local_modified_since_sync and remote_dev and remote_dev != local_dev)
 
         if not checksum_valid:
-            msg = "Snapshot remoto incompleto o ancora in sincronizzazione cloud (checksum non corrispondente)."
+            msg = "Snapshot remoto incompleto o ancora in sincronizzazione cloud (verifica integrità non superata)."
         elif remote_schema_newer:
             msg = (
                 f"Il PC remoto usa una versione più recente (app {remote_app}, schema {remote_schema} > locale {SCHEMA_VERSION}). "
@@ -139,6 +178,7 @@ def check_sync_status() -> Dict[str, Any]:
             "remote_schema_newer": remote_schema_newer,
             "checksum_valid": checksum_valid,
             "conflict_risk": conflict_risk,
+            "manifest_present": True,
             "remote_app_version": remote_app,
             "remote_schema_version": remote_schema,
             "remote_host": manifest.get("host"),
@@ -153,6 +193,7 @@ def check_sync_status() -> Dict[str, Any]:
             "remote_schema_newer": False,
             "checksum_valid": False,
             "conflict_risk": False,
+            "manifest_present": False,
             "message": f"Errore lettura manifest Sync: {exc}",
         }
 
@@ -169,14 +210,18 @@ def _create_sanitized_export_db(src_db: Path, target_db: Path) -> str:
             dst.close()
             src.close()
 
-        clean_conn = sqlite3.connect(str(staged), timeout=10.0)
+        clean_conn = sqlite3.connect(str(staged), timeout=10.0, isolation_level=None)
         try:
+            clean_conn.execute("PRAGMA secure_delete = ON;")
+            clean_conn.execute("BEGIN IMMEDIATE;")
             placeholders = ",".join("?" for _ in LOCAL_ONLY_SETTING_KEYS)
             clean_conn.execute(
                 f"DELETE FROM impostazioni WHERE chiave IN ({placeholders})",
                 tuple(LOCAL_ONLY_SETTING_KEYS),
             )
-            clean_conn.commit()
+            clean_conn.execute("COMMIT;")
+            # VACUUM rimuove fisicamente eventuali byte residui nella freelist prima dell'export cloud
+            clean_conn.execute("VACUUM;")
             ic = clean_conn.execute("PRAGMA integrity_check;").fetchall()
             if ic != [("ok",)]:
                 raise RuntimeError(f"Snapshot export corrotto in staging: {ic}")
@@ -192,15 +237,15 @@ def _create_sanitized_export_db(src_db: Path, target_db: Path) -> str:
 def export_sync_snapshot(include_settings: bool = False) -> Dict[str, Any]:
     """Esporta snapshot DB sanificato (zero segreti DPAPI), file archiviati e manifest verificato nella cartella Sync."""
     paths = ensure_data_dirs()
-    backup = create_db_backup(keep=15, reason="pre_sync_export")
     folder = get_sync_folder()
     if not folder:
         return {
             "ok": False,
             "skipped": True,
-            "backup": backup.name if backup else None,
+            "backup": None,
             "message": "Nessuna cartella Sync configurata.",
         }
+    backup = create_db_backup(keep=15, reason="pre_sync_export")
 
     sync_dir = Path(folder)
     sync_dir.mkdir(parents=True, exist_ok=True)
@@ -218,7 +263,7 @@ def export_sync_snapshot(include_settings: bool = False) -> Dict[str, Any]:
                 tuple(SYNC_ALLOWED_COMPANY_SETTINGS),
             ).fetchall()
             cfg = {str(r["chiave"]): str(r["valore"] or "") for r in rows}
-        (sync_dir / SYNC_SETTINGS_FILENAME).write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_json_atomic(sync_dir / SYNC_SETTINGS_FILENAME, cfg)
         settings_exported = True
 
     remote_archive = sync_dir / "archivio_documenti"
@@ -231,11 +276,15 @@ def export_sync_snapshot(include_settings: bool = False) -> Dict[str, Any]:
                     dst_f = remote_archive / rel
                     if not dst_f.exists() or f.stat().st_size != dst_f.stat().st_size:
                         dst_f.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(str(f), str(dst_f))
+                        tmp_f = dst_f.parent / f".{dst_f.name}.tmp"
+                        shutil.copy2(str(f), str(tmp_f))
+                        os.replace(str(tmp_f), str(dst_f))
                         copied_files += 1
 
     with get_conn() as conn:
-        docs_count = int(conn.execute("SELECT COUNT(*) FROM documenti").fetchone()[0])
+        docs_count = int(
+            conn.execute("SELECT COUNT(*) FROM documenti WHERE COALESCE(deleted_at, '') = ''").fetchone()[0]
+        )
 
     now = datetime.now()
     manifest = {
@@ -250,11 +299,11 @@ def export_sync_snapshot(include_settings: bool = False) -> Dict[str, Any]:
         "copied_files": copied_files,
         "settings_exported": settings_exported,
     }
-    (sync_dir / SYNC_MANIFEST_FILENAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    set_setting("last_sync_epoch", str(now.timestamp()))
+    _write_json_atomic(sync_dir / SYNC_MANIFEST_FILENAME, manifest)
 
-    msg = f"Sync esportato ({copied_files} file aggiornati, {docs_count} documenti, SHA-256 verificato)."
+    msg = f"Sync esportato ({copied_files} file aggiornati, {docs_count} documenti, integrità verificata)."
     add_log("INFO", "SYNC", msg)
+    set_setting("last_sync_epoch", str(datetime.now().timestamp()))
     return {
         "ok": True,
         "backup": backup.name if backup else None,
@@ -297,13 +346,24 @@ def _apply_sync_db_with_staging(
             dst.close()
             src.close()
 
-        chk = sqlite3.connect(str(staged_db), timeout=10.0)
+        # Esegue migrazioni e ripristina i segreti locali direttamente in staging prima di toccare il DB live
+        from backend.storage.migrations.runner import run_migrations
+        run_migrations(staged_db)
+
+        stage_conn = sqlite3.connect(str(staged_db), timeout=10.0)
         try:
-            ic = chk.execute("PRAGMA integrity_check;").fetchall()
+            for key, val in local_settings.items():
+                stage_conn.execute(
+                    "INSERT INTO impostazioni (chiave, valore) VALUES (?, ?) "
+                    "ON CONFLICT(chiave) DO UPDATE SET valore = excluded.valore",
+                    (key, str(val)),
+                )
+            stage_conn.commit()
+            ic = stage_conn.execute("PRAGMA integrity_check;").fetchall()
             if ic != [("ok",)]:
-                raise RuntimeError(f"Snapshot remoto non integro: {ic}")
+                raise RuntimeError(f"Snapshot remoto non integro dopo migrazione in staging: {ic}")
         finally:
-            chk.close()
+            stage_conn.close()
 
         src_staged = sqlite3.connect(str(staged_db), timeout=10.0)
         dst_live = sqlite3.connect(str(paths.db_path), timeout=10.0)
@@ -313,20 +373,28 @@ def _apply_sync_db_with_staging(
             dst_live.close()
             src_staged.close()
 
-    # Assicura che eventuali migrazioni locali siano allineate e ripristina i segreti locali del PC
     init_db()
     _restore_local_only_settings(local_settings)
     rules_merge = import_rules_merge(local_rules, motivo="Merge regole locali post-sync")
 
     preserved_templates = 0
     existing_tpl_keys = {
-        (str(t.get("fornitore_key") or "").upper(), str(t.get("tipo_documento") or "").upper())
+        (
+            str(t.get("fornitore_key") or "").upper(),
+            str(t.get("tipo_documento") or "").upper(),
+            str(t.get("variante") or "DEFAULT").upper(),
+        )
         for t in list_templates(only_approved=False)
     }
     for tpl in local_templates:
-        k = (str(tpl.get("fornitore_key") or "").upper(), str(tpl.get("tipo_documento") or "").upper())
+        k = (
+            str(tpl.get("fornitore_key") or "").upper(),
+            str(tpl.get("tipo_documento") or "").upper(),
+            str(tpl.get("variante") or "DEFAULT").upper(),
+        )
         if k not in existing_tpl_keys:
             upsert_template(tpl)
+            existing_tpl_keys.add(k)
             preserved_templates += 1
 
     return {
@@ -344,8 +412,11 @@ def import_sync_snapshot(include_settings: bool = False, force_on_conflict: bool
 
     sync_dir = Path(get_sync_folder())
     db_remote = sync_dir / SYNC_DB_FILENAME
+    manifest_file = sync_dir / SYNC_MANIFEST_FILENAME
     if not db_remote.exists():
         return {"ok": False, "message": "File snapshot remoto non trovato nella cartella Sync."}
+    if not manifest_file.exists() or not status.get("manifest_present"):
+        return {"ok": False, "checksum_error": True, "message": status["message"]}
     if not status["checksum_valid"]:
         return {"ok": False, "checksum_error": True, "message": status["message"]}
     if status["remote_schema_newer"]:
@@ -382,25 +453,30 @@ def import_sync_snapshot(include_settings: bool = False, force_on_conflict: bool
             pass
 
     remote_archive = sync_dir / "archivio_documenti"
+    archive_root = paths.archive_dir.resolve()
     copied_files = 0
     if remote_archive.exists():
         for pattern in SYNC_ARCHIVE_EXTENSIONS:
             for f in remote_archive.rglob(pattern):
-                if f.is_file():
+                if f.is_file() and not f.is_symlink():
                     rel = f.relative_to(remote_archive)
-                    dst_f = paths.archive_dir / rel
+                    dst_f = (paths.archive_dir / rel).resolve()
+                    if not dst_f.is_relative_to(archive_root):
+                        continue
                     if not dst_f.exists() or f.stat().st_size != dst_f.stat().st_size:
                         dst_f.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(str(f), str(dst_f))
+                        tmp_f = dst_f.parent / f".{dst_f.name}.tmp"
+                        shutil.copy2(str(f), str(tmp_f))
+                        os.replace(str(tmp_f), str(dst_f))
                         copied_files += 1
 
-    set_setting("last_sync_epoch", str(datetime.now().timestamp()))
     msg = (
         f"Sync importato ({copied_files} file aggiornati, {merge_res['rules_preserved']} regole e "
         f"{merge_res['templates_preserved']} template locali preservati, segreti PC intatti). "
         f"Backup: {backup.name if backup else 'N/D'}."
     )
     add_log("INFO", "SYNC", msg)
+    set_setting("last_sync_epoch", str(datetime.now().timestamp()))
     return {
         "ok": True,
         "backup": backup.name if backup else None,

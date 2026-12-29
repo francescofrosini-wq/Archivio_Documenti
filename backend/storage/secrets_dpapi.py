@@ -53,7 +53,7 @@ def _get_win_dpapi_funcs():
 
 
 def protect_secret(plain: str) -> str:
-    """Cifra una stringa sensibile usando Windows DPAPI (legata all'utente locale del singolo PC)."""
+    """Cifra una stringa sensibile usando Windows DPAPI (su Windows rifiuta downgrade silenzioso a b64)."""
     data = (plain or "").encode("utf-8")
     if not data:
         return ""
@@ -78,9 +78,11 @@ def protect_secret(plain: str) -> str:
                     return "dpapi:" + base64.b64encode(raw_out).decode("ascii")
                 finally:
                     kernel32.LocalFree(blob_out.pbData)
+            raise RuntimeError("Windows DPAPI ha restituito esito negativo durante la cifratura.")
         except Exception as exc:
-            add_log("WARN", "DPAPI", f"CryptProtectData fallita, uso fallback b64: {exc}")
-    add_log("WARN", "DPAPI", "Segreto salvato in fallback b64 (ambiente non Windows o DPAPI non disponibile).")
+            add_log("ERROR", "DPAPI", f"Cifratura DPAPI fallita: {exc}")
+            raise RuntimeError("Impossibile proteggere il segreto con la protezione locale di Windows.") from exc
+    add_log("WARN", "DPAPI", "Segreto salvato in fallback b64 (ambiente non Windows).")
     return "b64:" + base64.b64encode(data).decode("ascii")
 
 

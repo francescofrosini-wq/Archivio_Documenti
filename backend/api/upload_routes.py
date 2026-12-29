@@ -344,6 +344,8 @@ def _process_single_job(
                     righe_in=[r.model_dump() for r in doc_ext.righe],
                     motivo_extra=" | ".join(extra_notes),
                     extracted_text=grp.extracted_text,
+                    evidenza_trasporto=doc_ext.evidenza_trasporto,
+                    is_scan=(grp.pdf_kind == "SCANSIONE"),
                     source_channel=str(job.get("source_channel") or "UPLOAD"),
                     valuta=doc_ext.valuta,
                     area_fiscale=doc_ext.area_fiscale,

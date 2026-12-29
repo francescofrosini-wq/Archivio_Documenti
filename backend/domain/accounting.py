@@ -101,12 +101,30 @@ def _sanitize_discounts(
     imp_dich: Optional[float],
     iva_val: Optional[float],
     note_str: str,
-) -> Tuple[str, str]:
-    """Applica le guardie della Regola 1 contro sconti fantasma (divisori Prezzo/molt o aliquota IVA)."""
+) -> Tuple[str, str, bool]:
+    """Applica le guardie della Regola 1 contro sconti fantasma (divisori Prezzo/molt o aliquota IVA, anche composti)."""
     raw = str(sconti_raw if sconti_raw is not None else "").strip()
     sconti = "0" if (not raw or raw in ("-", "--")) else raw
     if sconti == "0":
-        return sconti, note_str
+        return sconti, note_str, False
+
+    raw_tokens = [t.strip() for t in re.split(r"[+;]+", sconti.replace("%", "")) if t.strip()]
+    if len(raw_tokens) > 1:
+        kept_tokens: List[str] = []
+        any_removed = False
+        for i, tok in enumerate(raw_tokens):
+            others = [t for j, t in enumerate(raw_tokens) if j != i]
+            other_factor = parse_sconti_cascata("+".join(others)) if others else 1.0
+            eff_p_unit = p_unit * other_factor
+            san_tok, note_str, tok_san = _sanitize_discounts(
+                tok, qty, molt, eff_p_unit, p_netto, imp_dich, iva_val, note_str
+            )
+            if tok_san:
+                any_removed = True
+            elif san_tok != "0":
+                kept_tokens.append(san_tok)
+        final_sc = "+".join(kept_tokens) if kept_tokens else "0"
+        return final_sc, note_str, any_removed
 
     sc_clean = sconti.replace("%", "").replace(",", ".").strip()
     try:
@@ -121,26 +139,35 @@ def _sanitize_discounts(
         and abs(sc_num - (1.0 / molt)) < 1e-4
         and (imp_dich is None or imp_dich > 0)
     )
+    is_ghost_100 = (
+        sc_num is not None
+        and abs(sc_num - 100.0) < 1e-6
+        and (
+            molt < 1.0
+            or (imp_dich is not None and imp_dich > 0)
+            or (imp_dich is None and p_netto > 0)
+        )
+    )
     if (
         is_mult_denom
         or (sc_num is not None and sc_num in (1000.0, 10000.0))
-        or (sc_num is not None and abs(sc_num - 100.0) < 1e-6 and (imp_dich is None or imp_dich > 0))
+        or is_ghost_100
     ):
         note_str = _append_note(
             note_str,
             f"Sconto fantasma '{sconti}' azzerato -> '0' (divisore Prezzo/molt, Regola 1).",
         )
-        return "0", note_str
+        return "0", note_str, True
 
     if sc_num is not None and abs(sc_num - 10.0) < 1e-6 and imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
-        imp_no_sc = round(qty * molt * p_unit, 2)
-        imp_with_sc = round(qty * molt * p_unit * parse_sconti_cascata(sconti), 2)
+        imp_no_sc = round_half_up(qty * molt * p_unit, 2)
+        imp_with_sc = round_half_up(qty * molt * p_unit * parse_sconti_cascata(sconti), 2)
         if abs(imp_dich - imp_no_sc) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_sc) > SQUARING_TOLERANCE_EUR:
             note_str = _append_note(
                 note_str,
                 f"Sconto fantasma '{sconti}' azzerato -> '0' (probabile divisore /10, Regola 1).",
             )
-            return "0", note_str
+            return "0", note_str, True
 
     # 2) Aliquota IVA (es. 22, 22,00, 10, 5, 4) finita per errore nella colonna sconti (anche se aliquota_iva e' null)
     common_iva_rates = (4.0, 5.0, 10.0, 22.0)
@@ -153,8 +180,8 @@ def _sanitize_discounts(
         if imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
             sc_factor = parse_sconti_cascata(sconti)
             for m_cand in (molt,) + tuple(m for m in VALID_MULTIPLIERS if abs(m - molt) > 1e-9):
-                imp_no_sc = round(qty * m_cand * p_unit, 2)
-                imp_with_sc = round(qty * m_cand * p_unit * sc_factor, 2)
+                imp_no_sc = round_half_up(qty * m_cand * p_unit, 2)
+                imp_with_sc = round_half_up(qty * m_cand * p_unit * sc_factor, 2)
                 if abs(imp_dich - imp_no_sc) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_sc) > SQUARING_TOLERANCE_EUR:
                     no_discount_evidence = True
                     break
@@ -168,9 +195,9 @@ def _sanitize_discounts(
                 note_str,
                 f"Sconto '{sconti}' azzerato -> '0' (coincide con aliquota IVA senza evidenza di sconto reale, Regola 1).",
             )
-            return "0", note_str
+            return "0", note_str, True
 
-    return sconti, note_str
+    return sconti, note_str, False
 
 
 def recalc_lines_and_total(
@@ -197,7 +224,7 @@ def recalc_lines_and_total(
 
         # Regola 1: sconti puliti e guardie anti-divisore / anti-IVA
         note_before = note_str
-        sconti, note_str = _sanitize_discounts(
+        sconti, note_str, discount_sanitized = _sanitize_discounts(
             r.get("sconti"), qty, molt, p_unit, p_netto, imp_dich, iva_val, note_str
         )
         if collect_corrections is not None and note_str != note_before:
@@ -245,18 +272,23 @@ def recalc_lines_and_total(
         use_list_calc = (
             p_netto <= 0
             or p_netto_prescaled
+            or (discount_sanitized and p_unit > 0)
             or (
                 p_unit > 0
                 and sc_factor < 0.999999
                 and abs(p_netto - p_unit) <= 1e-4
                 and (
                     imp_dich is None
-                    or abs(imp_dich - round(qty * molt * unit_from_list, 2))
-                    < abs(imp_dich - round(qty * molt * p_netto, 2))
+                    or abs(imp_dich - round_half_up(qty * molt * unit_from_list, 2))
+                    < abs(imp_dich - round_half_up(qty * molt * p_netto, 2))
                 )
             )
         )
-        unit_eff = unit_from_list if use_list_calc else p_netto
+        # Se era un vero sconto 100% (omaggio), preserva unit_eff = 0.0
+        if not discount_sanitized and sc_factor <= 1e-9 and p_unit > 0:
+            unit_eff = 0.0
+        else:
+            unit_eff = unit_from_list if use_list_calc else p_netto
 
         # Applicazione regola utente SET_DIVISORE se la riga non ha un moltiplicatore esplicito (< 1.0)
         if rule_mult is not None and abs(rule_mult - 1.0) > 1e-9 and abs(molt - 1.0) <= 1e-9:
@@ -321,11 +353,13 @@ def compute_squaring(
     totale_dichiarato: Optional[float],
     totale_calcolato: float,
 ) -> Tuple[Optional[float], Optional[float]]:
-    """Applica Regola 3: precedenza rigorosa di imponibile su totale_dichiarato e calcolo squadratura."""
+    """Applica Regola 3: precedenza rigorosa di imponibile su totale_dichiarato e calcolo squadratura in Decimal."""
     tot_confronto = imponibile if imponibile is not None else totale_dichiarato
     if tot_confronto is None:
         return None, None
-    squad = round(abs(float(tot_confronto) - float(totale_calcolato)), 2)
+    d_rif = Decimal(str(tot_confronto))
+    d_calc = Decimal(str(totale_calcolato))
+    squad = float(abs(d_rif - d_calc).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
     return float(tot_confronto), squad
 
 

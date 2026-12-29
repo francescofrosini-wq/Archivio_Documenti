@@ -169,13 +169,15 @@ export async function mountPdfViewer(container, url, { onClose, onExtractPages }
   }
 
   try {
-    currentPdfDoc = await lib.getDocument({ url }).promise;
+    const loadedDoc = await lib.getDocument({ url }).promise;
     if (signal.aborted) {
-      unmountPdfViewer();
+      if (loadedDoc && typeof loadedDoc.destroy === "function") loadedDoc.destroy();
       return;
     }
+    currentPdfDoc = loadedDoc;
     await renderAllPages(viewport, container);
   } catch (err) {
+    if (signal.aborted) return;
     viewport.innerHTML = `<div class="alert-note critical" style="margin:10px;">Impossibile aprire l'anteprima PDF: ${esc(err?.message || err)}</div>`;
     return;
   }
@@ -236,14 +238,21 @@ export async function reloadPdfViewer(container, url) {
   }
   const viewport = container.querySelector("[data-pdf-viewport]");
   if (!viewport) return;
+  const myToken = ++renderToken;
   try {
+    const nextDoc = await lib.getDocument({ url: freshUrl }).promise;
+    if (myToken !== renderToken) {
+      if (nextDoc && typeof nextDoc.destroy === "function") nextDoc.destroy();
+      return;
+    }
     if (currentPdfDoc && typeof currentPdfDoc.destroy === "function") {
       currentPdfDoc.destroy();
     }
-    currentPdfDoc = await lib.getDocument({ url: freshUrl }).promise;
+    currentPdfDoc = nextDoc;
     await renderAllPages(viewport, container);
-  } catch {
-    // Ignora errori transitori di reload
+  } catch (err) {
+    if (myToken !== renderToken) return;
+    viewport.innerHTML = `<div class="alert-note critical" style="margin:10px;">Impossibile aggiornare l'anteprima PDF: ${esc(err?.message || err)}</div>`;
   }
 }
 

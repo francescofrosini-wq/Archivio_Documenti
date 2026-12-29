@@ -421,7 +421,11 @@ def screen_and_sort_batch(
             continue
 
         pdf_kind = integrity["pdf_kind"]
-        is_scanned = pdf_kind == "SCANSIONE"
+        # Protezione Regola 5: un PDF MISTO con pagine prive di testo (es. timbro scanner su 1 pagina)
+        # NON deve mai essere scartato dal filtro di pertinenza locale come "testo non pertinente".
+        is_scanned = (pdf_kind == "SCANSIONE") or (
+            pdf_kind == "MISTO" and int(integrity["text_pages"]) < int(integrity["total_pages"])
+        )
 
         if file_sha in seen_batch_hashes:
             duplicates.append(

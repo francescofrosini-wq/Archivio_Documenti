@@ -238,13 +238,19 @@ def _generate_text_json(prompt: str, force_pro: bool = False) -> Tuple[Dict[str,
     cfg_models = get_configured_ai_models()
     candidates = cfg_models["pro"] if force_pro else cfg_models["flash"]
     skip_models = _get_session_dead_models()
-    ordered_models = [m for m in candidates if m not in skip_models] or list(candidates)
+    ordered_models = [m for m in candidates if m not in skip_models]
+    if not ordered_models:
+        raise RuntimeError(
+            "Tutti i modelli Gemini configurati risultano temporaneamente esauriti o non disponibili in questa sessione."
+        )
     client = genai.Client(api_key=api_key, http_options={"timeout": 45000})
     last_err: Optional[Exception] = None
+    any_cooldown = False
 
     for model_name in ordered_models:
         rem = _get_model_cooldown_remaining(model_name)
         if rem > 0 and len(ordered_models) > 1:
+            any_cooldown = True
             continue
         if rem > 0:
             time.sleep(min(rem + 1.0, 65.0))
@@ -262,6 +268,8 @@ def _generate_text_json(prompt: str, force_pro: bool = False) -> Tuple[Dict[str,
                 _mark_quota_dead_model(model_name)
             elif _is_rate_limit_per_minute_error(err_s):
                 _set_model_cooldown(model_name, _parse_retry_delay_seconds(err_s, 20.0) + 1.0)
+    if last_err is None and any_cooldown:
+        raise RuntimeError("Tutti i modelli Gemini sono in pausa temporanea per limite al minuto. Riprova tra poco.")
     raise RuntimeError(f"Chiamata Gemini JSON fallita: {last_err}")
 
 
@@ -285,7 +293,11 @@ def extract_pdf_with_gemini(
     cfg_models = get_configured_ai_models()
     candidates = list(cfg_models["pro"] if force_pro else cfg_models["flash"])
     skip_models = _get_session_dead_models()
-    ordered_models = [m for m in candidates if m not in skip_models] or list(candidates)
+    ordered_models = [m for m in candidates if m not in skip_models]
+    if not ordered_models:
+        raise RuntimeError(
+            "Quota esaurita o modelli Gemini non disponibili in questa sessione. Riprova più tardi o verifica Impostazioni AI."
+        )
     prompt = build_extraction_prompt(templates_block=templates_block, free_reading=free_reading)
     client = genai.Client(api_key=api_key, http_options={"timeout": 45000})
 
@@ -416,6 +428,9 @@ def propose_template_from_pdf(pdf_bytes: bytes, fornitore_hint: str = "", tipo_h
     client = genai.Client(api_key=api_key, http_options={"timeout": 45000})
     last_err: Optional[Exception] = None
     for model_name in ordered_models or FLASH_MODEL_CANDIDATES:
+        rem = _get_model_cooldown_remaining(model_name)
+        if rem > 0 and len(ordered_models) > 1:
+            continue
         try:
             cfg = types.GenerateContentConfig(temperature=0.1, response_mime_type="application/json")
             resp = client.models.generate_content(
@@ -432,6 +447,14 @@ def propose_template_from_pdf(pdf_bytes: bytes, fornitore_hint: str = "", tipo_h
             return parsed, model_name
         except Exception as exc:
             last_err = exc
+            err_s = str(exc)
+            if "404" in err_s or "NOT_FOUND" in err_s:
+                _mark_dead_model(model_name)
+                _prune_and_persist_dead_model(model_name, "404 NOT_FOUND")
+            elif _is_daily_quota_error(err_s):
+                _mark_quota_dead_model(model_name)
+            elif _is_rate_limit_per_minute_error(err_s):
+                _set_model_cooldown(model_name, _parse_retry_delay_seconds(err_s, 20.0) + 1.0)
     raise RuntimeError(f"Proposta template AI fallita: {last_err}")
 
 

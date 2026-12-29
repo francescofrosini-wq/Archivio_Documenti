@@ -1,5 +1,10 @@
 """Entry-point FastAPI modulare: ciclo di vita DB/coda, router API e rotte web multi-finestra."""
 
+import os
+import socket
+import threading
+import time
+import webbrowser
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -8,12 +13,24 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.api import documents_routes, rules_routes, settings_routes, upload_routes
+from backend.api.security import LOCAL_SESSION_TOKEN
 from backend.config import FRONTEND_DIR
-from backend.pipeline.job_queue import reset_interrupted_jobs
+from backend.pipeline.job_queue import get_queue_counts, reset_interrupted_jobs
 from backend.storage import database as db
 from backend.version import APP_NAME, APP_VERSION
 
 INDEX_HTML_PATH = FRONTEND_DIR / "index.html"
+
+
+def _open_browser_when_ready(url: str = "http://127.0.0.1:8765/documenti") -> None:
+    """Apre il browser predefinito quando il server locale risponde (sostituisce PowerShell nascosto in avvia.bat)."""
+    for _ in range(50):
+        try:
+            with socket.create_connection(("127.0.0.1", 8765), timeout=0.5):
+                webbrowser.open(url)
+                return
+        except OSError:
+            time.sleep(0.25)
 
 MULTIWINDOW_WEB_PATHS = (
     "/",
@@ -44,6 +61,14 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     recovered = reset_interrupted_jobs()
     if recovered > 0:
         db.add_log("INFO", "STARTUP", f"Ripristinati {recovered} lavori interrotti in coda.")
+    try:
+        counts = get_queue_counts()
+        if recovered > 0 or int(counts.get("in_coda") or 0) > 0:
+            upload_routes.start_queue_worker_if_needed()
+    except Exception as exc:
+        db.add_log("WARN", "STARTUP", f"Riavvio automatico worker coda saltato: {exc}")
+    if os.environ.get("ARCHIVIO_OPEN_BROWSER", "").strip() == "1":
+        threading.Thread(target=_open_browser_when_ready, daemon=True).start()
     db.add_log("INFO", "SERVER", f"Avvio server {APP_NAME} v{APP_VERSION}.")
     yield
 
@@ -62,7 +87,11 @@ if FRONTEND_DIR.exists():
 def _serve_frontend_shell() -> HTMLResponse:
     if not INDEX_HTML_PATH.exists():
         raise HTTPException(status_code=404, detail="Interfaccia web (frontend/index.html) non trovata.")
-    return HTMLResponse(content=INDEX_HTML_PATH.read_text(encoding="utf-8"))
+    html_text = INDEX_HTML_PATH.read_text(encoding="utf-8")
+    meta_tag = f'<meta name="archivio-local-token" content="{LOCAL_SESSION_TOKEN}" />'
+    if "</head>" in html_text:
+        html_text = html_text.replace("</head>", f"  {meta_tag}\n</head>", 1)
+    return HTMLResponse(content=html_text)
 
 
 for _web_path in MULTIWINDOW_WEB_PATHS:

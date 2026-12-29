@@ -285,10 +285,10 @@ export async function renderDocumentDetailView(root, docId, ctx) {
                     .map((s) => `<option value="${s}" ${d.stato === s ? "selected" : ""}>${s}</option>`).join("")}
                 </select>
               </div>
-              <div class="field"><label for="dFornitore">Fornitore</label><input id="dFornitore" ${roInputAttr} value="${esc(applyTextCase(d.fornitore))}" /></div>
+              <div class="field"><label for="dFornitore">Fornitore</label><input id="dFornitore" ${roInputAttr} style="${applyTextCase("x") === "X" ? "text-transform:uppercase;" : ""}" value="${esc(d.fornitore || "")}" /></div>
               <div class="field"><label for="dNumero">Numero Documento</label><input id="dNumero" ${roInputAttr} value="${esc(d.numero_ddt)}" /></div>
               <div class="field"><label for="dData">Data (ISO in archivio)</label><input id="dData" ${roInputAttr} value="${esc(d.data_ddt)}" /></div>
-              <div class="field"><label for="dDestNome">Destinatario</label><input id="dDestNome" ${roInputAttr} value="${esc(applyTextCase(d.destinatario_nome))}" /></div>
+              <div class="field"><label for="dDestNome">Destinatario</label><input id="dDestNome" ${roInputAttr} style="${applyTextCase("x") === "X" ? "text-transform:uppercase;" : ""}" value="${esc(d.destinatario_nome || "")}" /></div>
               <div class="field"><label for="dDestPiva">P.IVA Destinatario</label><input id="dDestPiva" ${roInputAttr} value="${esc(d.destinatario_piva)}" /></div>
               <div class="field"><label for="dImponibile">Imponibile (${esc(d.valuta || "EUR")})</label><input id="dImponibile" ${roInputAttr} type="text" inputmode="decimal" value="${d.imponibile ?? ""}" /></div>
               <div class="field"><label for="dTotDich">Tot. Dichiarato (${esc(d.valuta || "EUR")})</label><input id="dTotDich" ${roInputAttr} type="text" inputmode="decimal" value="${d.totale_dichiarato ?? ""}" /></div>
@@ -417,14 +417,15 @@ function rowTemplate(r, idx) {
     : (r.note || "");
   const ro = isReadOnlyMode() ? "readonly" : "";
   const dis = isReadOnlyMode() ? "disabled" : "";
+  const ucStyle = applyTextCase("x") === "X" ? 'style="text-transform:uppercase;"' : "";
   return `
-    <tr class="${mismatch ? "row-mismatch" : ""}" data-imp-dich="${impDich ?? ""}" data-iva="${ivaVal ?? ""}" title="${esc(mismatchTip)}">
+    <tr class="${mismatch ? "row-mismatch" : ""}" data-imp-dich="${impDich ?? ""}" data-iva="${ivaVal ?? ""}" data-note="${esc(r.note || "")}" title="${esc(mismatchTip)}">
       <td class="col-idx">${idx}</td>
-      <td class="col-cod"><input class="row-inp r-cod" ${ro} value="${esc(applyTextCase(r.codice_articolo || ""))}" /></td>
-      <td class="col-cf"><input class="row-inp r-cf" ${ro} value="${esc(applyTextCase(r.codice_fornitore || ""))}" /></td>
+      <td class="col-cod"><input class="row-inp r-cod" ${ro} ${ucStyle} value="${esc(r.codice_articolo || "")}" /></td>
+      <td class="col-cf"><input class="row-inp r-cf" ${ro} ${ucStyle} value="${esc(r.codice_fornitore || "")}" /></td>
       <td class="col-bob"><input class="row-inp r-bob" ${ro} value="${esc(r.codice_bobina || "")}" /></td>
-      <td class="col-desc"><input class="row-inp r-desc" ${ro} value="${esc(applyTextCase(r.descrizione || ""))}" title="${esc(r.note || "")}" /></td>
-      <td class="col-um"><input class="row-inp r-um" ${ro} value="${esc(applyTextCase(r.unita_misura || ""))}" /></td>
+      <td class="col-desc"><input class="row-inp r-desc" ${ro} ${ucStyle} value="${esc(r.descrizione || "")}" title="${esc(r.note || "")}" /></td>
+      <td class="col-um"><input class="row-inp r-um" ${ro} ${ucStyle} value="${esc(r.unita_misura || "")}" /></td>
       <td class="col-qty"><input class="row-inp num r-qty" ${ro} type="text" inputmode="decimal" value="${r.quantita ?? 0}" /></td>
       <td class="col-molt"><input class="row-inp num r-molt" ${ro} type="text" inputmode="decimal" value="${r.moltiplicatore ?? 1}" /></td>
       <td class="col-pu"><input class="row-inp num r-pu" ${ro} type="text" inputmode="decimal" value="${r.prezzo_unitario ?? 0}" /></td>
@@ -509,6 +510,7 @@ function collectRows() {
       sconti: tr.querySelector(".r-sc")?.value || "0",
       importo_dichiarato: impDich,
       aliquota_iva: ivaVal,
+      note: tr.dataset.note || "",
     };
   });
 }
@@ -681,6 +683,10 @@ function bindDetailEvents(ctx) {
   document.getElementById("btnSaveAndNextReview")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const saved = await saveCurrentDoc(ctx, { reload: false, forceOkIfReview: true });
     if (!saved) return;
+    if (String(activeDoc?.stato || "").toUpperCase() !== "OK") {
+      toast(`Salvato ma ancora ${activeDoc?.stato || "DA_REVISIONARE"}: verifica i dati prima di passare oltre.`);
+      return;
+    }
     if (activeNeighbors.next_review_id) ctx.navigate(`/documenti/${activeNeighbors.next_review_id}`, { force: true });
     else ctx.navigate("/documenti", { force: true });
   }));

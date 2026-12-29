@@ -3,7 +3,7 @@
 ; senza mai toccare i dati aziendali ({localappdata}\ArchivioDocumentiPro) ne' la cartella Sync.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.2"
+  #define MyAppVersion "0.1.3"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\dist\_stage"
@@ -49,5 +49,24 @@ Name: "{group}\Disinstalla Archivio Documenti Pro"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Archivio Documenti Pro"; Filename: "{app}\avvia.bat"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\setup_venv.bat"; WorkingDir: "{app}"; StatusMsg: "Configurazione ambiente Python e dipendenze..."
+Filename: "{app}\setup_venv.bat"; Parameters: "{code:SetupVenvParams}"; WorkingDir: "{app}"; StatusMsg: "Configurazione ambiente Python e dipendenze..."; Flags: waituntilterminated; AfterInstall: VerifySetupResult
 Filename: "{app}\avvia.bat"; WorkingDir: "{app}"; Description: "Avvia Archivio Documenti Pro"; Flags: nowait postinstall skipifsilent shellexec
+
+[Code]
+function SetupVenvParams(Param: String): String;
+begin
+  if WizardSilent then
+    Result := '/SILENT'
+  else
+    Result := '';
+end;
+
+procedure VerifySetupResult;
+begin
+  if not FileExists(ExpandConstant('{app}\.venv\Scripts\python.exe')) then
+  begin
+    MsgBox('Attenzione: ambiente Python (.venv) non configurato correttamente.' + #13#10 +
+           'Verifica che Python 3.10+ sia installato e rilancia setup_venv.bat dalla cartella del programma.',
+           mbError, MB_OK);
+  end;
+end;

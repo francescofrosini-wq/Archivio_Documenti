@@ -192,8 +192,16 @@ def list_jobs(
 
 
 def claim_next_pending_job(batch_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Prende in carico il prossimo file in coda rispettando l'ordine cronologico (priority_order ASC)."""
-    with get_conn() as conn:
+    """Prende in carico atomicamente il prossimo file in coda rispettando l'ordine cronologico (Regola 5)."""
+    from backend.config import ensure_data_dirs
+    import sqlite3
+
+    paths = ensure_data_dirs()
+    conn = sqlite3.connect(str(paths.db_path), timeout=15.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA busy_timeout = 10000;")
+        conn.execute("BEGIN IMMEDIATE;")
         if batch_id:
             row = conn.execute(
                 "SELECT * FROM job_queue WHERE status = ? AND batch_id = ? "
@@ -202,22 +210,35 @@ def claim_next_pending_job(batch_id: Optional[str] = None) -> Optional[Dict[str,
             ).fetchone()
         else:
             row = conn.execute(
-                "SELECT * FROM job_queue WHERE status = ? ORDER BY id ASC, priority_order ASC LIMIT 1",
+                "SELECT * FROM job_queue WHERE status = ? "
+                "ORDER BY CASE WHEN COALESCE(doc_date_local, '') = '' THEN 1 ELSE 0 END ASC, "
+                "doc_date_local ASC, priority_order ASC, id ASC LIMIT 1",
                 (JOB_STATUS_PENDING,),
             ).fetchone()
         if not row:
+            conn.execute("COMMIT;")
             return None
         jid = int(row["id"])
-        conn.execute(
+        cur = conn.execute(
             """
             UPDATE job_queue
             SET status = ?, attempts = attempts + 1, updated_at = datetime('now', 'localtime')
-            WHERE id = ?
+            WHERE id = ? AND status = ?
             """,
-            (JOB_STATUS_RUNNING, jid),
+            (JOB_STATUS_RUNNING, jid, JOB_STATUS_PENDING),
         )
+        if cur.rowcount != 1:
+            conn.execute("ROLLBACK;")
+            return None
         updated = conn.execute("SELECT * FROM job_queue WHERE id = ?", (jid,)).fetchone()
-    return dict(updated) if updated else None
+        conn.execute("COMMIT;")
+        return dict(updated) if updated else None
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK;")
+        raise
+    finally:
+        conn.close()
 
 
 def force_send_filtered_job(job_id: int) -> Optional[Dict[str, Any]]:
@@ -246,20 +267,26 @@ def force_send_filtered_job(job_id: int) -> Optional[Dict[str, Any]]:
 
 
 def discard_job_from_queue(job_id: int, reason: str = "Scartato manualmente dall'utente") -> bool:
-    """Scarta un job dalla coda rimuovendolo dai lavori attivi e dal conteggio utile."""
+    """Scarta un job dalla coda solo se non è già completato o in elaborazione attiva."""
     with get_conn() as conn:
-        row = conn.execute("SELECT id, stored_path FROM job_queue WHERE id = ?", (int(job_id),)).fetchone()
-        if not row:
-            return False
-        conn.execute(
+        cur = conn.execute(
             """
             UPDATE job_queue
             SET status = ?, needs_ai = 0, local_reason = ?, error_message = '',
                 updated_at = datetime('now', 'localtime')
-            WHERE id = ?
+            WHERE id = ? AND status IN (?, ?, ?)
             """,
-            (JOB_STATUS_FILTERED, str(reason or "Scartato manualmente")[:500], int(job_id)),
+            (
+                JOB_STATUS_FILTERED,
+                str(reason or "Scartato manualmente")[:500],
+                int(job_id),
+                JOB_STATUS_PENDING,
+                JOB_STATUS_ERROR,
+                JOB_STATUS_FILTERED,
+            ),
         )
+        if cur.rowcount == 0:
+            return False
     add_log("INFO", "JOB_QUEUE", f"Job #{job_id}: scartato manualmente ({reason}).")
     return True
 
@@ -316,12 +343,20 @@ def retry_failed_jobs(batch_id: Optional[str] = None) -> int:
         return cur.rowcount
 
 
-def reset_interrupted_jobs() -> int:
-    """Al riavvio del server, rimette in coda eventuali job interrotti mentre erano IN_ELABORAZIONE."""
+def reset_interrupted_jobs(max_attempts: int = 3) -> int:
+    """Al riavvio rimette in coda i job interrotti; oltre max_attempts li ferma in ERRORE (anti-loop)."""
     with get_conn() as conn:
+        conn.execute(
+            "UPDATE job_queue SET status = ?, "
+            "error_message = 'Interrotto più volte durante l''elaborazione: riprova manualmente.', "
+            "updated_at = datetime('now', 'localtime') "
+            "WHERE status = ? AND attempts >= ?",
+            (JOB_STATUS_ERROR, JOB_STATUS_RUNNING, max(1, int(max_attempts))),
+        )
         cur = conn.execute(
-            "UPDATE job_queue SET status = ?, updated_at = datetime('now', 'localtime') WHERE status = ?",
-            (JOB_STATUS_PENDING, JOB_STATUS_RUNNING),
+            "UPDATE job_queue SET status = ?, updated_at = datetime('now', 'localtime') "
+            "WHERE status = ? AND attempts < ?",
+            (JOB_STATUS_PENDING, JOB_STATUS_RUNNING, max(1, int(max_attempts))),
         )
         return cur.rowcount
 

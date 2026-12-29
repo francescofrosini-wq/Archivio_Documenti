@@ -178,8 +178,11 @@ class TestV011Level4MergeAndReview(unittest.TestCase):
         self.assertAlmostEqual(mdata["totale_calcolato"], 150.0, places=2)
         self.assertEqual(mdata["stato"], "OK")
 
-        # Verifica che l'orfano sia stato eliminato definitivamente
-        self.assertEqual(self.client.get(f"/api/documents/{orphan_id}").status_code, 404)
+        # Verifica che l'orfano sia stato spostato nel Cestino (soft-delete Undo Livello 3)
+        orphan_detail = self.client.get(f"/api/documents/{orphan_id}").json()["document"]
+        self.assertTrue(orphan_detail["is_deleted"])
+        active_ids = {d["id"] for d in self.client.get("/api/documents").json()["documents"]}
+        self.assertNotIn(orphan_id, active_ids)
 
         # Verifica il documento madre aggiornato e il PDF unito da 2 pagine
         updated = mdata["document"]

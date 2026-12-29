@@ -1,17 +1,29 @@
 /* Client HTTP centralizzato verso il backend FastAPI locale */
 
+function getLocalSessionToken() {
+  return document.querySelector('meta[name="archivio-local-token"]')?.getAttribute("content") || "";
+}
+
 export async function apiJson(url, options = {}) {
-  const resp = await fetch(url, options);
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = { ...(options.headers || {}) };
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    const tok = getLocalSessionToken();
+    if (tok && !headers["X-Local-Token"]) {
+      headers["X-Local-Token"] = tok;
+    }
+  }
+  const resp = await fetch(url, { ...options, headers });
   const text = await resp.text();
   let data = {};
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    data = { detail: text || `HTTP ${resp.status}` };
+    data = { detail: text || "Risposta non valida dal programma locale." };
   }
   if (!resp.ok) {
-    const msg = data.detail || data.error || data.message || `Errore HTTP ${resp.status}`;
-    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    const msg = data.detail || data.error || data.message || "Operazione non riuscita. Riprova tra poco.";
+    throw new Error(typeof msg === "string" ? msg : "Dati non validi inviati al programma locale.");
   }
   return data;
 }

@@ -14,7 +14,11 @@ from pypdf import PdfReader, PdfWriter
 
 from backend.api.security import set_activity, verify_local_mutation
 from backend.config import SQUARING_TOLERANCE_EUR
-from backend.domain.accounting import compute_squaring, recalc_lines_and_total
+from backend.domain.accounting import (
+    _to_optional_float,
+    compute_squaring,
+    recalc_lines_and_total,
+)
 from backend.domain.reconciliation import reconcile_month
 from backend.domain.rules_engine import analyze_document_for_review
 from backend.domain.smart_merge import merge_orphan_into_document, save_extracted_document
@@ -58,13 +62,12 @@ class RestoreSnapshotPayload(BaseModel):
     snapshot_id: Optional[int] = None
 
 
-def _to_optional_float(val: Any) -> Optional[float]:
-    if val is None or val == "":
-        return None
-    try:
-        return float(str(val).replace(",", "."))
-    except (TypeError, ValueError):
-        return None
+def _excel_safe_text(val: Any) -> str:
+    """Neutralizza potenziale Formula Injection in Excel prefissando con apostrofo i valori che iniziano con =+-@."""
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
 
 
 @router.get("/documents")
@@ -296,9 +299,13 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
     motivo_rev = str(payload.get("motivo_revisione", existing.get("motivo_revisione") or "")).strip()
 
     if stato_req == "OK":
-        if squad is not None and squad > SQUARING_TOLERANCE_EUR and tipo_doc not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
+        if tipo_doc == "DA_REVISIONARE":
+            stato_final = "DA_REVISIONARE"
+            if not motivo_rev:
+                motivo_rev = "Assegna prima un tipo documento valido per approvare il documento."
+        elif squad is not None and squad > SQUARING_TOLERANCE_EUR and tipo_doc not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
             stato_final = "SQUADRATURA"
-            motivo_rev = f"Squadratura di {squad:.2f} € (calc={tot_calc:.2f}, rif={float(tot_ref or 0.0):.2f})."
+            motivo_rev = f"Squadratura di {squad:.2f} € (calcolato {tot_calc:.2f}, riferimento {float(tot_ref or 0.0):.2f})."
         else:
             stato_final = "OK"
             if "motivo_revisione" not in payload:
@@ -326,10 +333,11 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
 
     with db.get_conn() as conn:
         conflict = conn.execute(
-            "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ?", (new_ddt_key, doc_id)
+            "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ? AND COALESCE(deleted_at, '') = ''",
+            (new_ddt_key, doc_id),
         ).fetchone()
         key_to_store = str(existing.get("ddt_key") or new_ddt_key) if conflict else new_ddt_key
-        conn.execute(
+        cur = conn.execute(
             """
             UPDATE documenti
             SET ddt_key=?, fornitore=?, destinatario_nome=?, destinatario_piva=?, tipo_documento=?,
@@ -339,7 +347,7 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
                 valuta=?, area_fiscale=?, tasso_cambio=?, controvalore_eur=?, nota_a_mano=?,
                 pagato_al_ritiro=?,
                 updated_by_device=?, updated_at=datetime('now', 'localtime')
-            WHERE id=?
+            WHERE id=? AND COALESCE(locked_at, '') = '' AND COALESCE(deleted_at, '') = ''
             """,
             (
                 key_to_store, fornitore, dest_nome, dest_piva, tipo_doc,
@@ -351,6 +359,11 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
                 db.get_setting("device_id"), doc_id,
             ),
         )
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=423,
+                detail="Documento chiuso con lucchetto o spostato nel Cestino in un'altra finestra.",
+            )
         if "righe" in payload and isinstance(payload.get("righe"), list):
             conn.execute("DELETE FROM righe WHERE documento_id = ?", (doc_id,))
             for r in righe_calc:
@@ -495,8 +508,11 @@ def api_document_extract_pdf_pages(doc_id: int, payload: ExtractPagesPayload) ->
         raise HTTPException(status_code=404, detail="PDF archiviato non disponibile.")
     db.create_document_snapshot(doc_id, azione="PRE_EXTRACT_PAGES")
 
-    reader = PdfReader(str(src_pdf))
-    total_pages = len(reader.pages)
+    try:
+        reader = PdfReader(str(src_pdf))
+        total_pages = len(reader.pages)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Impossibile leggere il PDF archiviato: {exc}") from exc
     valid_pages: List[int] = []
     seen = set()
     for p in payload.pages or []:
@@ -533,10 +549,16 @@ def api_document_extract_pdf_pages(doc_id: int, payload: ExtractPagesPayload) ->
         )
         new_sha = hashlib.sha256(archived.read_bytes()).hexdigest()
         with db.get_conn() as conn:
-            conn.execute(
-                "UPDATE documenti SET pdf_path = ?, pdf_sha256 = ? WHERE id = ?",
+            cur = conn.execute(
+                "UPDATE documenti SET pdf_path = ?, pdf_sha256 = ? "
+                "WHERE id = ? AND COALESCE(locked_at, '') = '' AND COALESCE(deleted_at, '') = ''",
                 (str(archived), new_sha, doc_id),
             )
+            if cur.rowcount == 0:
+                raise HTTPException(
+                    status_code=423,
+                    detail="Documento chiuso con lucchetto o spostato nel Cestino in un'altra finestra.",
+                )
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -793,6 +815,8 @@ def api_export_excel() -> StreamingResponse:
         ]
     )
     for d in db.list_documents():
+        if str(d.get("stato") or "").upper() == "SCARTATO":
+            continue
         forn = str(d.get("fornitore") or "")
         dest = str(d.get("destinatario_nome") or "")
         if text_case == "upper":
@@ -800,13 +824,13 @@ def api_export_excel() -> StreamingResponse:
             dest = dest.upper()
         ws.append(
             [
-                d.get("id"), d.get("tipo_documento"), forn, d.get("numero_ddt"),
-                _format_export_date(d.get("data_ddt"), date_fmt), dest, d.get("destinatario_piva"),
+                d.get("id"), d.get("tipo_documento"), _excel_safe_text(forn), _excel_safe_text(d.get("numero_ddt")),
+                _format_export_date(d.get("data_ddt"), date_fmt), _excel_safe_text(dest), _excel_safe_text(d.get("destinatario_piva")),
                 d.get("totale_calcolato"), d.get("imponibile"), d.get("iva_importo"),
                 d.get("totale_dichiarato"), d.get("squadratura"), d.get("stato"),
                 _format_export_date(d.get("locked_at"), date_fmt),
                 "SÌ" if int(d.get("pagato_al_ritiro") or 0) == 1 else "NO",
-                d.get("modello_ai"),
+                _excel_safe_text(d.get("modello_ai")),
             ]
         )
     buf = io.BytesIO()

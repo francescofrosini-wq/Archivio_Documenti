@@ -120,12 +120,10 @@ def enforce_no_blind_ddt_classification(
     if is_scan:
         if ev_ok or txt_ok:
             return "DDT", None
-        if extracted_text.strip() or evidenza_trasporto.strip():
-            return (
-                "DA_REVISIONARE",
-                "Classificato DA_REVISIONARE: assenza di chiari riferimenti di trasporto/DDT (Regola 4).",
-            )
-        return "DDT", None
+        return (
+            "DA_REVISIONARE",
+            "Classificato DA_REVISIONARE: scansione priva di chiari riferimenti di trasporto/DDT (Regola 4).",
+        )
 
     if extracted_text.strip() and not txt_ok and not ev_ok:
         return (
@@ -290,10 +288,18 @@ def check_recipient_matches_company(
             return False, f"Destinatario mancante{label_suffix}."
         return True, ""
 
+    _generic_tokens = {"SRL", "SRLS", "SPA", "SNC", "SAS", "SOC", "DITTA", "IMPRESA", "ELETTRICA", "TECNICA"}
+    d_upper = (dest_nome or "").upper()
     for cand in [comp_nome] + aliases:
         c_cmp = _norm_text_cmp(cand)
-        if c_cmp and (c_cmp in d_cmp or d_cmp in c_cmp):
-            return True, ""
+        if not c_cmp or c_cmp in _generic_tokens:
+            continue
+        if len(c_cmp) >= 4:
+            if c_cmp in d_cmp or (len(d_cmp) >= 4 and d_cmp not in _generic_tokens and d_cmp in c_cmp):
+                return True, ""
+        elif len(c_cmp) >= 2:
+            if re.search(rf"\b{re.escape(c_cmp)}\b", d_upper):
+                return True, ""
 
     if company_labels or comp_nome or comp_piva:
         return False, f"Intestatario '{dest_nome}' non corrisponde a '{comp_nome or 'azienda'}'{label_suffix}."

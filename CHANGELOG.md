@@ -4,6 +4,33 @@ Tutte le modifiche rilevanti del progetto vengono annotate qui in italiano chiar
 
 ---
 
+## [0.1.3] — 2026-12-29 (Blindatura Audit Indipendente: Sync, Regole 1–5, Coda, API & UI)
+### Corretto e blindato
+- **Dati, Sync 2 PC & Cestino (`m006`, `SCHEMA_VERSION = 6`):**
+  - Snapshot Sync ripulito fisicamente con `PRAGMA secure_delete = ON` e `VACUUM` (zero residui di chiavi/segreti locali nella freelist SQLite esportata in cloud).
+  - Merge Template in Sync Import aggiornato per includere la `variante` (nessuna perdita silenziosa di varianti locali).
+  - `sync_manager.py`: rifiuto import senza `sync_manifest.json` o `db_sha256`; rilevamento conflitti esteso al file `-wal`; scritture JSON/file atomiche (`.tmp` + `os.replace`); migrazioni e ripristino segreti eseguiti in staging prima di toccare il DB live; verifica anti-traversal sui file importati; esclusi documenti nel Cestino da `documents_count`.
+  - Migrazione `m006`: sostituito vincolo globale `UNIQUE` su `documenti.ddt_key` con indice `UNIQUE` parziale sui soli documenti attivi (`deleted_at` vuoto), eliminando il crash ricaricando un PDF cestinato; `merge_orphan_into_document` ora usa soft-delete recuperabile dal Cestino.
+  - `file_archive.py`: `move_archived_file` protetto da controllo collisioni SHA-256 + suffisso; `safe_slug` filtra i nomi riservati Windows (`CON`, `NUL`, `COM1..9`, `LPT1..9`).
+  - `database.py` & `runner.py`: backup atomici con `PRAGMA integrity_check`; migrazioni rebuild eseguite in transazione esplicita `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK` con `PRAGMA foreign_key_check`.
+  - `secrets_dpapi.py`: su Windows rimosso il downgrade silenzioso a Base64 (`b64:`) in caso di errore DPAPI.
+- **Regole Inviolabili 1–5, Dominio Contabile & Coda Lavori:**
+  - **Regola 4:** `upload_routes.py` ora passa `evidenza_trasporto` e `is_scan`; rimosso ogni fallback cieco residuo su `DDT` per scansioni prive di riferimenti di trasporto.
+  - **Regola 1:** se uno sconto fantasma viene azzerato, `prezzo_netto` sporco viene ignorato; preservato lo sconto reale `100%` (omaggio) quando `prezzo_netto == 0`; guardie anti-IVA/anti-divisore estese agli sconti composti (es. `5+22`).
+  - **Regola 2:** Smart Merge deduplica `codice_bobina` tra pagine fuse dello stesso documento.
+  - **Regola 3:** `compute_squaring` e somma Smart Merge convertiti a `Decimal` / `ROUND_HALF_UP`.
+  - **Regola 5:** plichi `MISTO` con pagine prive di testo protetti dallo scarto locale; split `AUTO` esteso a plichi prevalentemente scansionati; ordine cronologico `doc_date_local` nel claim globale.
+  - **Coda & Gemini:** riavvio automatico worker all'avvio server se ci sono job recuperati `IN_CODA`; claim atomico `BEGIN IMMEDIATE`; limite `max_attempts=3` anti-loop; guardia di stato su `discard_job_from_queue`; gestione 404/429/quota anche in `propose_template_from_pdf`; applicazione automatica regola **Comoli/METEL** ai nuovi documenti quando attiva sul template; `DDT` senza righe marcato `DA_REVISIONARE`.
+  - **Normalizzazione `Destinatario`:** alias brevi (2–3 caratteri) controllati solo su parola intera (mai substring su ragioni sociali di terzi).
+- **API, Sicurezza Locale, UI & Installer Antivirus-Safe:**
+  - `security.py` + `api.js` + `server.py`: validazione esatta `Origin` (`127.0.0.1` / `localhost`), verifica `Sec-Fetch-Site` e token sessione `X-Local-Token` obbligatorio su mutazioni dal browser.
+  - `documents_routes.py`: `locked_at` verificato atomicamente nella `WHERE` (`HTTP 423` su race condition); blocco `stato="OK"` se `tipo_documento="DA_REVISIONARE"`; riuso `_to_optional_float` (`1.234,56`); protezione `try/except` su `PdfReader`; Export Excel con protezione Formula Injection ed esclusione `SCARTATO`.
+  - `document_detail_view.js`: preservato `righe.note` ad ogni `Salva`; modalità "TUTTO MAIUSCOLO" solo visuale (CSS) senza alterare il DB; `Salva e prossimo` controlla che lo stato sia effettivamente `OK`.
+  - `pdf_viewer.js`, `app.js`, `settings_view.js`, `formatters.js`: fix race condition in `mountPdfViewer` e reload errori espliciti; `navigate()` ritorna booleano su guardie modifiche non salvate; conferma prima di rimuovere API Key vuota; `roundHalfUp` corretto su notazione scientifica.
+  - `avvia.bat` & `installer/`: rimosso polling `PowerShell -WindowStyle Hidden` + `TcpClient` (apertura browser gestita in Python); supporto `/SILENT` senza `pause` e verifica esito `setup_venv.bat` in Inno Setup.
+
+---
+
 ## [0.1.2] — 2026-12-28 (Collaudo Edge Dark, Lucchetto 🔒, Undo 3 Livelli, PDF.js Offline, Comoli METEL & Localizzazione)
 ### Aggiunto
 - **Dominio, Estrazione & Contabilità (`m005`, `SCHEMA_VERSION = 5`):**

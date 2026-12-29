@@ -389,10 +389,15 @@ function bindSettingsEvents(ctx, root) {
   });
 
   document.getElementById("btnSaveApiKey")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    const res = await apiPostJson("/api/settings/api-key", { api_key: document.getElementById("sApiKey").value });
+    const val = document.getElementById("sApiKey").value.trim();
+    if (!val) {
+      const ok = await showConfirm("Rimozione chiave AI", "Il campo è vuoto: vuoi davvero rimuovere la chiave API Gemini salvata su questo PC?");
+      if (!ok) return;
+    }
+    const res = await apiPostJson("/api/settings/api-key", { api_key: val });
     document.getElementById("sApiKey").value = "";
     document.getElementById("sApiKeySrc").textContent = `Sorgente: ${res.source || "NONE"}`;
-    toast("API Key salvata con cifratura DPAPI");
+    toast(val ? "API Key salvata con protezione locale" : "API Key rimossa dall'archivio locale");
     if (ctx.refreshStatus) await ctx.refreshStatus();
   }));
   document.getElementById("btnDiscoverModels")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {

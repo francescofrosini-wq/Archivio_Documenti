@@ -1,8 +1,10 @@
 """Archiviazione sicura su disco di PDF/XML, normalizzazione date, hash SHA-256 e merge PDF."""
 
 import hashlib
+import os
 import re
 import shutil
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
@@ -45,10 +47,20 @@ def parse_doc_date(data_str: Optional[str]) -> Tuple[int, int, str]:
     return now.year, now.month, raw
 
 
+_WIN_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+}
+
+
 def safe_slug(val: str, fallback: str = "DOC") -> str:
     """Produce un nome file/cartella sicuro composto solo da caratteri alfanumerici, _ e -."""
     cleaned = re.sub(r"[^A-Za-z0-9_\-]+", "_", str(val or "").strip()).strip("_")
-    return (cleaned[:48] or fallback).upper()
+    slug = (cleaned[:48] or fallback).upper()
+    if slug in _WIN_RESERVED_NAMES:
+        slug = f"_{slug}"
+    return slug
 
 
 def _normalize_extension(extension: str) -> str:
@@ -78,7 +90,9 @@ def archive_document_file(
     dest_path = dest_dir / f"{tipo_dir}_{num_slug}{ext}"
 
     if not dest_path.exists():
-        shutil.copy2(str(src_path), str(dest_path))
+        tmp_path = dest_dir / f".{dest_path.name}.{uuid.uuid4().hex[:6]}.tmp"
+        shutil.copy2(str(src_path), str(tmp_path))
+        os.replace(str(tmp_path), str(dest_path))
         return dest_path
 
     try:
@@ -88,10 +102,14 @@ def archive_document_file(
             return dest_path
         alt_path = dest_dir / f"{tipo_dir}_{num_slug}_{src_hash[:8]}{ext}"
         if not alt_path.exists():
-            shutil.copy2(str(src_path), str(alt_path))
+            tmp_alt = dest_dir / f".{alt_path.name}.{uuid.uuid4().hex[:6]}.tmp"
+            shutil.copy2(str(src_path), str(tmp_alt))
+            os.replace(str(tmp_alt), str(alt_path))
         return alt_path
     except Exception:
-        return dest_path
+        alt_fallback = dest_dir / f"{tipo_dir}_{num_slug}_{uuid.uuid4().hex[:8]}{ext}"
+        shutil.copy2(str(src_path), str(alt_fallback))
+        return alt_fallback
 
 
 def resolve_archived_path(file_path: Optional[str]) -> Optional[Path]:
@@ -134,9 +152,23 @@ def move_archived_file(
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_path = dest_dir / f"{tipo_dir}_{num_slug}{ext}"
     try:
-        if src.resolve() != dest_path.resolve():
-            shutil.copy2(str(src), str(dest_path))
-        return str(dest_path)
+        if src.resolve() == dest_path.resolve():
+            return str(dest_path)
+        if not dest_path.exists():
+            tmp_path = dest_dir / f".{dest_path.name}.{uuid.uuid4().hex[:6]}.tmp"
+            shutil.copy2(str(src), str(tmp_path))
+            os.replace(str(tmp_path), str(dest_path))
+            return str(dest_path)
+        src_hash = compute_file_sha256(src)
+        dst_hash = compute_file_sha256(dest_path)
+        if src_hash == dst_hash:
+            return str(dest_path)
+        alt_path = dest_dir / f"{tipo_dir}_{num_slug}_{src_hash[:8]}{ext}"
+        if not alt_path.exists():
+            tmp_alt = dest_dir / f".{alt_path.name}.{uuid.uuid4().hex[:6]}.tmp"
+            shutil.copy2(str(src), str(tmp_alt))
+            os.replace(str(tmp_alt), str(alt_path))
+        return str(alt_path)
     except Exception:
         return str(src)
 

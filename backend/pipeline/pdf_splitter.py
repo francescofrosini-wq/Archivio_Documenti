@@ -104,12 +104,13 @@ def prepare_pdf_groups(
         ]
 
     mode_norm = (intake_mode or "AUTO").strip().upper()
-    has_text = any(len(t) >= 30 for t in kept_texts)
+    text_page_count = sum(1 for t in kept_texts if len(t) >= 30)
+    mostly_scanned = text_page_count == 0 or (len(kept_texts) > 1 and text_page_count < (len(kept_texts) / 2))
     should_split_pages = (
         len(kept_indices) > 1
         and (
             mode_norm == "PLICO"
-            or (mode_norm == "AUTO" and not has_text and split_scanned_per_page)
+            or (mode_norm == "AUTO" and mostly_scanned and split_scanned_per_page)
         )
     )
 

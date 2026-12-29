@@ -173,6 +173,7 @@ class TestV011Level2TemplatesAndSchema(unittest.TestCase):
                     valuta="EUR",
                     area_fiscale="IT",
                     nota_a_mano="Cantiere Rossi",
+                    evidenza_trasporto="DDT n. DDT-55 - Causale vendita - Vettore corriere",
                     righe=[RigaEstratta(descrizione="Cavo", quantita=2, prezzo_unitario=100.0, importo_dichiarato=200.0)],
                 )
             ]

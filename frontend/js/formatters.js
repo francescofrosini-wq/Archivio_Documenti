@@ -121,8 +121,9 @@ export function roundHalfUp(val, decimals = 2) {
   if (!Number.isFinite(num)) return 0;
   const dec = Math.max(0, Math.floor(decimals));
   const sign = num < 0 ? -1 : 1;
-  const shifted = Number(`${Math.abs(num)}e${dec}`);
-  const rounded = Number.isFinite(shifted) ? Math.floor(shifted + 0.5) : Math.abs(num);
-  const res = Number(`${rounded}e-${dec}`);
+  const absNum = Math.abs(num);
+  if (absNum < 1e-12) return 0;
+  const factor = 10 ** dec;
+  const res = Math.floor(absNum * factor + 0.5 + Number.EPSILON * absNum * factor) / factor;
   return res === 0 ? 0 : sign * res;
 }

@@ -10,6 +10,7 @@ from backend.storage.migrations import (
     m003_v011_schema,
     m004_fix_regole_versioni_fk,
     m005_v012_schema,
+    m006_v013_ddt_key_partial_unique,
 )
 from backend.version import APP_VERSION, SCHEMA_VERSION
 
@@ -21,7 +22,10 @@ MIGRATIONS: List[MigrationSpec] = [
     (3, "003_v011_schema", m003_v011_schema.upgrade),
     (4, "004_fix_regole_versioni_fk", m004_fix_regole_versioni_fk.upgrade),
     (5, "005_v012_schema", m005_v012_schema.upgrade),
+    (6, "006_v013_ddt_key_partial_unique", m006_v013_ddt_key_partial_unique.upgrade),
 ]
+
+REBUILD_MIGRATION_VERSIONS = {3, 4, 6}
 
 
 def _ensure_migrations_table(conn: sqlite3.Connection) -> None:
@@ -64,25 +68,37 @@ def run_migrations(
         backup_callback()
 
     executed_names: List[str] = []
-    conn = sqlite3.connect(str(db_path), timeout=15.0)
+    conn = sqlite3.connect(str(db_path), timeout=15.0, isolation_level=None)
     try:
-        conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("PRAGMA busy_timeout = 10000;")
         conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA foreign_keys = ON;")
         _ensure_migrations_table(conn)
 
         for version, name, upgrade_fn in pending:
+            is_rebuild = version in REBUILD_MIGRATION_VERSIONS
+            if is_rebuild:
+                conn.execute("PRAGMA foreign_keys = OFF;")
+            conn.execute("BEGIN IMMEDIATE;")
             try:
                 upgrade_fn(conn)
+                if is_rebuild:
+                    fk_errors = conn.execute("PRAGMA foreign_key_check;").fetchall()
+                    if fk_errors:
+                        raise RuntimeError(f"Violazione integrità chiavi esterne in {name}: {fk_errors}")
                 conn.execute(
                     "INSERT INTO schema_migrations (version, name) VALUES (?, ?)",
                     (version, name),
                 )
-                conn.commit()
+                conn.execute("COMMIT;")
                 executed_names.append(name)
             except Exception:
-                conn.rollback()
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
                 raise
+            finally:
+                if is_rebuild:
+                    conn.execute("PRAGMA foreign_keys = ON;")
 
         conn.execute(
             "INSERT INTO impostazioni (chiave, valore) VALUES ('schema_version', ?) "
@@ -94,7 +110,6 @@ def run_migrations(
             "ON CONFLICT(chiave) DO UPDATE SET valore = excluded.valore",
             (APP_VERSION,),
         )
-        conn.commit()
     finally:
         conn.close()
 

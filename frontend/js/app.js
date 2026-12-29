@@ -104,12 +104,13 @@ export async function navigate(path, { force = false } = {}) {
   const target = path.startsWith("/") ? path : `/${path}`;
   if (!force && beforeLeaveGuard) {
     const canLeave = await beforeLeaveGuard();
-    if (!canLeave) return;
+    if (!canLeave) return false;
   }
   if (window.location.pathname !== target) {
     window.history.pushState({}, "", target);
   }
   await renderCurrentRoute();
+  return true;
 }
 
 export function bindNavLinks(scope = document) {
@@ -294,6 +295,10 @@ function initSidebarAndGlobals() {
   });
 
   document.getElementById("btnShutdown")?.addEventListener("click", async () => {
+    if (beforeLeaveGuard) {
+      const canLeave = await beforeLeaveGuard();
+      if (!canLeave) return;
+    }
     const ok = await showConfirm("Arresto server", "Arrestare il server locale di Archivio Documenti Pro?");
     if (!ok) return;
     await apiPostJson("/api/shutdown");
@@ -329,7 +334,10 @@ function initSidebarAndGlobals() {
     e.preventDefault();
     const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
     if (!files.length) return;
-    if (currentRoute?.name !== "inbox") await navigate("/ingresso");
+    if (currentRoute?.name !== "inbox") {
+      const moved = await navigate("/ingresso");
+      if (!moved) return;
+    }
     await handleBatchUpload(files, ctx);
   });
 
@@ -345,7 +353,13 @@ function initSidebarAndGlobals() {
       setLocalizationPrefs(msg.payload || {});
       updateSidebarClock();
       if (currentRoute?.name === "documents") await loadDocumentsTable(ctx);
-      if (currentRoute?.name === "document_detail") await renderCurrentRoute();
+      if (currentRoute?.name === "document_detail") {
+        if (beforeLeaveGuard) {
+          toast("Preferenze formato aggiornate in un'altra finestra (salva per applicarle qui).");
+        } else {
+          await renderCurrentRoute();
+        }
+      }
     }
     if (msg.type === "DOC_UPDATED" || msg.type === "DOC_DELETED" || msg.type === "SYNC_COMPLETED") {
       await refreshStatus();
