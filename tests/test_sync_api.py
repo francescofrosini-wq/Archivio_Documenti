@@ -1,0 +1,400 @@
+"""Test automatici API Sync cifrato Zero-Knowledge, DPAPI strict, lock concorrenza e history restore."""
+
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+from pypdf import PdfWriter
+
+from backend.api import sync_routes
+from backend.api.security import LOCAL_SESSION_TOKEN
+from backend.config import DataPaths, get_paths, set_paths
+from backend.domain.smart_merge import save_extracted_document
+from backend.server import app
+from backend.storage.database import get_document_detail, get_setting, init_db, set_setting
+from backend.storage.file_archive import archive_document_file, resolve_archived_path
+from backend.storage.secrets_dpapi import get_sync_vault_secret, set_sync_vault_secret
+from backend.storage.sync.bundle import create_sanitized_db_and_hash
+from backend.storage.sync.manager import SYNC_OP_LOCK
+from backend.storage.sync.state import STATE_ALIGNED, STATE_CONFLICT
+from backend.storage.sync.transport import FolderTransport
+
+
+def _blank_pdf(label: str = "API") -> bytes:
+    w = PdfWriter()
+    w.add_blank_page(width=595, height=842)
+    w.add_metadata({"/Title": label})
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+class TestSyncEncryptedApi(unittest.TestCase):
+    def setUp(self) -> None:
+        self._orig_paths = get_paths()
+        self._tmp = tempfile.TemporaryDirectory(prefix="archivio_sync_api_")
+        root = Path(self._tmp.name)
+        self.pc1_paths = DataPaths.from_root(root / "pc1_DEV")
+        self.pc2_paths = DataPaths.from_root(root / "pc2_DEV")
+        self.sync_dir = root / "cloud_enc_DEV"
+        self.legacy_dir = root / "cloud_legacy_DEV"
+        self.headers = {"X-Local-Token": LOCAL_SESSION_TOKEN, "Origin": "http://127.0.0.1:8766"}
+        sync_routes._clear_vault_cache()
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        sync_routes._clear_vault_cache()
+        set_paths(self._orig_paths)
+        self._tmp.cleanup()
+
+    def _add_doc(self, paths: DataPaths, numero: str) -> int:
+        src = paths.data_root / f"api_{numero}.pdf"
+        src.write_bytes(_blank_pdf(numero))
+        arch = archive_document_file(src, "COMOLI", numero, 2026, 12, "DDT")
+        doc_id, _, _ = save_extracted_document(
+            fornitore="COMOLI FERRARI",
+            destinatario_nome="CLIENTE SRL",
+            destinatario_piva="01234567890",
+            tipo_documento="DDT",
+            numero_ddt=numero,
+            data_ddt="2026-12-20",
+            pdf_path=str(arch),
+            pdf_sha256=f"api_sha_{numero}",
+            totale_dichiarato=100.0,
+            imponibile=100.0,
+            iva_importo=22.0,
+            totale_ivato=122.0,
+            data_scadenza=None,
+            riferimenti_ddt=None,
+            ddt_cieco=False,
+            modello_ai="test",
+            righe_in=[{"codice_articolo": "A1", "descrizione": "CAVO", "quantita": 1, "prezzo_unitario": 100.0, "importo_calcolato": 100.0}],
+            extracted_text=f"DDT {numero}",
+        )
+        return doc_id
+
+    def test_dpapi_strict_and_missing_db_guard(self) -> None:
+        set_paths(self.pc1_paths)
+        missing_db = self.pc1_paths.data_root / "nope.db"
+        with self.assertRaises(RuntimeError):
+            create_sanitized_db_and_hash(missing_db)
+
+        init_db()
+        set_sync_vault_secret("segreto-prova-lungo-123456")
+        raw_enc = get_setting("sync_vault_secret_enc")
+        expected_prefix = "dpapi:" if os.name == "nt" else "b64:"
+        self.assertTrue(raw_enc.startswith(expected_prefix))
+        self.assertEqual(get_sync_vault_secret(), "segreto-prova-lungo-123456")
+
+        # Downgrade plaintext o prefisso errato deve essere rifiutato (ritorna "")
+        set_setting("sync_vault_secret_enc", "segreto-in-chiaro")
+        self.assertEqual(get_sync_vault_secret(), "")
+        if os.name == "nt":
+            set_setting("sync_vault_secret_enc", "b64:c2VncmV0bw==")
+            self.assertEqual(get_sync_vault_secret(), "")
+
+    def test_coexistence_init_link_export_import_rotate_gc_history_and_lock(self) -> None:
+        # --- PC 1: setup e coesistenza col Sync legacy ---
+        set_paths(self.pc1_paths)
+        init_db()
+        set_setting("sync_folder", str(self.legacy_dir))
+
+        r_coll = self.client.post(
+            "/api/sync-enc/folder",
+            json={"sync_enc_folder": str(self.legacy_dir)},
+            headers=self.headers,
+        )
+        self.assertEqual(r_coll.status_code, 400)
+
+        r_fold = self.client.post(
+            "/api/sync-enc/folder",
+            json={"sync_enc_folder": str(self.sync_dir)},
+            headers=self.headers,
+        )
+        self.assertEqual(r_fold.status_code, 200)
+
+        # Poka-Yoke: init senza spunta acknowledge_loss bloccato
+        r_no_ack = self.client.post(
+            "/api/sync-enc/init",
+            json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": False},
+            headers=self.headers,
+        )
+        self.assertEqual(r_no_ack.status_code, 400)
+
+        r_init = self.client.post(
+            "/api/sync-enc/init",
+            json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_init.status_code, 200)
+        rk = r_init.json()["recovery_key"]
+        self.assertTrue(rk and "-" in rk)
+
+        # /api/status espone stato sintetico senza mai esporre la Recovery Key o la DEK
+        st_global = self.client.get("/api/status").json()
+        self.assertIn("sync_enc_status", st_global)
+        self.assertNotIn(rk, str(st_global))
+        self.assertNotIn("vault_key", str(st_global))
+
+        # Export rev #1 con un PDF e verifica ordine write_manifest -> prune_history
+        doc1 = self._add_doc(self.pc1_paths, "8001")
+        call_order = []
+        orig_write_manifest = FolderTransport.write_manifest
+        orig_prune_history = FolderTransport.prune_history
+
+        def tracked_manifest(self_tr, m):
+            call_order.append("manifest")
+            return orig_write_manifest(self_tr, m)
+
+        def tracked_prune(self_tr, keep=10):
+            call_order.append("prune")
+            return orig_prune_history(self_tr, keep=keep)
+
+        with (
+            mock.patch.object(FolderTransport, "write_manifest", tracked_manifest),
+            mock.patch.object(FolderTransport, "prune_history", tracked_prune),
+        ):
+            r_exp1 = self.client.post("/api/sync-enc/export", json={}, headers=self.headers)
+        self.assertEqual(r_exp1.status_code, 200)
+        self.assertTrue(r_exp1.json()["ok"], r_exp1.json())
+        self.assertEqual(call_order, ["manifest", "prune"])
+
+        # Lock RAM + forget_local=True -> stato BLOCCATO; poi unlock
+        self.client.post("/api/sync-enc/lock", json={"forget_local": True}, headers=self.headers)
+        st_locked = self.client.get("/api/sync-enc/status").json()
+        self.assertFalse(st_locked["unlocked"])
+        self.assertEqual(st_locked["state"], "BLOCCATO")
+        r_unl = self.client.post("/api/sync-enc/unlock", json={"secret_value": rk, "remember_local": True}, headers=self.headers)
+        self.assertEqual(r_unl.status_code, 200)
+        self.assertEqual(r_unl.json()["status"]["state"], STATE_ALIGNED)
+
+        # --- PC 2: collegamento con chiave errata bloccato, poi chiave corretta + import ---
+        sync_routes._clear_vault_cache()
+        set_paths(self.pc2_paths)
+        init_db()
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(self.sync_dir)}, headers=self.headers)
+        r_bad_link = self.client.post(
+            "/api/sync-enc/link",
+            json={"secret_value": "AAAA-BBBB-CCCC", "acknowledge_loss": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_bad_link.status_code, 400)
+        r_link = self.client.post(
+            "/api/sync-enc/link",
+            json={"secret_value": rk, "acknowledge_loss": True, "remember_local": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_link.status_code, 200)
+        r_imp1 = self.client.post("/api/sync-enc/import", json={}, headers=self.headers)
+        self.assertTrue(r_imp1.json()["ok"], r_imp1.json())
+        self.assertTrue(resolve_archived_path(get_document_detail(doc1)["pdf_path"]).exists())
+
+        # Esporta rev #2 da PC2 per avere storico (rev #1 e rev #2)
+        self._add_doc(self.pc2_paths, "8002")
+        r_exp2 = self.client.post("/api/sync-enc/export", json={}, headers=self.headers)
+        self.assertTrue(r_exp2.json()["ok"])
+        self.assertEqual(r_exp2.json()["revision"], 2)
+
+        # GC default dry_run=True
+        r_gc = self.client.post("/api/sync-enc/gc", json={}, headers=self.headers)
+        self.assertEqual(r_gc.status_code, 200)
+        self.assertTrue(r_gc.json()["dry_run"])
+
+        # Rotazione chiave da Recovery Key -> Argon2id passphrase
+        new_pass = "nuova-passphrase-molto-sicura-2026"
+        r_rot_bad = self.client.post(
+            "/api/sync-enc/rotate",
+            json={"new_kdf_mode": "ARGON2ID_V1", "new_secret_value": new_pass, "confirm_secret": "diversa", "acknowledge_loss": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_rot_bad.status_code, 400)
+        r_rot = self.client.post(
+            "/api/sync-enc/rotate",
+            json={"new_kdf_mode": "ARGON2ID_V1", "new_secret_value": new_pass, "confirm_secret": new_pass, "acknowledge_loss": True, "remember_local": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_rot.status_code, 200)
+        self.assertEqual(r_rot.json()["kdf_mode"], "ARGON2ID_V1")
+
+        # Dopo lock della sola cache RAM, lo sblocco automatico DPAPI usa la nuova passphrase
+        sync_routes._clear_vault_cache()
+        st_after_rot = self.client.get("/api/sync-enc/status").json()
+        self.assertTrue(st_after_rot["unlocked"])
+        self.assertEqual(st_after_rot["state"], STATE_ALIGNED)
+
+        # History + restore richiede confirm_rollback=True
+        hist = self.client.get("/api/sync-enc/history").json()["items"]
+        self.assertGreaterEqual(len(hist), 2)
+        rev1_entry = [h for h in hist if h["revision"] == 1][0]
+        r_hist_no = self.client.post(
+            "/api/sync-enc/history/restore",
+            json={"history_id": rev1_entry["history_id"], "confirm_rollback": False},
+            headers=self.headers,
+        )
+        self.assertEqual(r_hist_no.status_code, 400)
+        r_hist_ok = self.client.post(
+            "/api/sync-enc/history/restore",
+            json={"history_id": rev1_entry["history_id"], "confirm_rollback": True},
+            headers=self.headers,
+        )
+        self.assertTrue(r_hist_ok.json()["ok"], r_hist_ok.json())
+        self.assertEqual(r_hist_ok.json()["revision"], 1)
+        self.assertEqual(r_hist_ok.json()["state"], "AGGIORNAMENTO_DISPONIBILE")
+
+        # Conflitto reale via API
+        self._add_doc(self.pc2_paths, "8003")
+        st_conf = self.client.get("/api/sync-enc/status").json()
+        self.assertEqual(st_conf["state"], STATE_CONFLICT)
+
+        # Lock concorrenza: mentre SYNC_OP_LOCK è occupato, export/import tornano busy, gc torna 409
+        self.assertTrue(SYNC_OP_LOCK.acquire(blocking=False))
+        try:
+            r_busy_exp = self.client.post("/api/sync-enc/export", json={}, headers=self.headers).json()
+            self.assertFalse(r_busy_exp["ok"])
+            self.assertTrue(r_busy_exp.get("busy"))
+            r_busy_imp = self.client.post("/api/sync-enc/import", json={}, headers=self.headers).json()
+            self.assertFalse(r_busy_imp["ok"])
+            self.assertTrue(r_busy_imp.get("busy"))
+            r_busy_gc = self.client.post("/api/sync-enc/gc", json={}, headers=self.headers)
+            self.assertEqual(r_busy_gc.status_code, 409)
+        finally:
+            SYNC_OP_LOCK.release()
+
+    def test_audit_b1_fixes_cache_confirm_vault_switch_folder_and_dpapi(self) -> None:
+        from backend.config import PROJECT_ROOT
+        from backend.storage.sync.crypto import generate_recovery_key
+
+        set_paths(self.pc1_paths)
+        init_db()
+        set_setting("sync_folder", str(self.legacy_dir))
+
+        # 1) /folder blocca sottocartelle del legacy, data_root e PROJECT_ROOT
+        for bad_folder in (
+            self.legacy_dir / "sottocartella",
+            self.pc1_paths.data_root,
+            self.pc1_paths.data_root / "sync_inside",
+            PROJECT_ROOT,
+            PROJECT_ROOT / "backend",
+        ):
+            res = self.client.post(
+                "/api/sync-enc/folder",
+                json={"sync_enc_folder": str(bad_folder)},
+                headers=self.headers,
+            )
+            self.assertEqual(res.status_code, 400, f"Cartella vietata accettata: {bad_folder}")
+
+        r_fold = self.client.post(
+            "/api/sync-enc/folder",
+            json={"sync_enc_folder": str(self.sync_dir)},
+            headers=self.headers,
+        )
+        self.assertEqual(r_fold.status_code, 200)
+
+        # 2) /init con Recovery Key manuale e confirm_secret vuoto deve fallire (400)
+        manual_rk = generate_recovery_key()
+        r_no_conf = self.client.post(
+            "/api/sync-enc/init",
+            json={
+                "kdf_mode": "RECOVERY_KEY_256",
+                "secret_value": manual_rk,
+                "confirm_secret": "",
+                "acknowledge_loss": True,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(r_no_conf.status_code, 400)
+
+        # Init riuscito con conferma esatta
+        r_init = self.client.post(
+            "/api/sync-enc/init",
+            json={
+                "kdf_mode": "RECOVERY_KEY_256",
+                "secret_value": manual_rk,
+                "confirm_secret": manual_rk,
+                "acknowledge_loss": True,
+                "remember_local": True,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(r_init.status_code, 200)
+        vault_id_a = r_init.json()["vault_id"]
+        set_setting("sync_vault_id", vault_id_a)
+        set_setting("sync_last_revision", "5")
+
+        # 3) /rotate con remember_local=False deve cancellare il vecchio segreto DPAPI
+        new_rk = generate_recovery_key()
+        r_rot_forget = self.client.post(
+            "/api/sync-enc/rotate",
+            json={
+                "new_kdf_mode": "RECOVERY_KEY_256",
+                "new_secret_value": new_rk,
+                "confirm_secret": new_rk,
+                "acknowledge_loss": True,
+                "remember_local": False,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(r_rot_forget.status_code, 200)
+        self.assertTrue(r_rot_forget.json()["dpapi_saved"])
+        self.assertEqual(get_setting("sync_vault_secret_enc"), "")
+
+        # Errore DPAPI post-rotazione -> dpapi_saved=False + warning chiaro
+        with mock.patch("backend.api.sync_routes.set_sync_vault_secret", side_effect=RuntimeError("dpapi fail")):
+            r_rot_warn = self.client.post(
+                "/api/sync-enc/rotate",
+                json={
+                    "new_kdf_mode": "RECOVERY_KEY_256",
+                    "new_secret_value": manual_rk,
+                    "confirm_secret": manual_rk,
+                    "acknowledge_loss": True,
+                    "remember_local": True,
+                },
+                headers=self.headers,
+            )
+        self.assertEqual(r_rot_warn.status_code, 200)
+        self.assertFalse(r_rot_warn.json()["dpapi_saved"])
+        self.assertIn("DPAPI", r_rot_warn.json()["warning"])
+
+        # 4) Cache anti-DoS su /api/status quando auto-unlock fallisce (zero Argon2id ripetuti)
+        sync_routes._clear_vault_cache()
+        set_sync_vault_secret(generate_recovery_key())  # chiave errata
+        with mock.patch("backend.api.sync_routes.unlock_vault", side_effect=sync_routes.WrongKeyError("bad")) as m_unl:
+            st1 = self.client.get("/api/status").json()["sync_enc_status"]
+            st2 = self.client.get("/api/status").json()["sync_enc_status"]
+            # Anche forzando cache bypass, _AUTO_UNLOCK_FAILED impedisce rilanci ripetuti finché la chiave non cambia
+            sync_routes.get_sync_enc_summary(deep=False, use_cache=False)
+        self.assertEqual(st1["state"], "BLOCCATO")
+        self.assertEqual(st2["state"], "BLOCCATO")
+        self.assertEqual(m_unl.call_count, 1)
+
+        # 5) Lock anti doppio clic su /unlock
+        self.assertTrue(sync_routes._UNLOCK_LOCK.acquire(blocking=False))
+        try:
+            r_busy_unl = self.client.post("/api/sync-enc/unlock", json={"secret_value": manual_rk}, headers=self.headers)
+            self.assertEqual(r_busy_unl.status_code, 409)
+        finally:
+            sync_routes._UNLOCK_LOCK.release()
+
+        # 6) Cambio vault su PC già collegato: bloccato con 409 finché reset_local_link=False
+        alt_dir = Path(self._tmp.name) / "cloud_enc_alt_DEV"
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(alt_dir)}, headers=self.headers)
+        r_switch_blocked = self.client.post(
+            "/api/sync-enc/init",
+            json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_switch_blocked.status_code, 409)
+        r_switch_ok = self.client.post(
+            "/api/sync-enc/init",
+            json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "reset_local_link": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_switch_ok.status_code, 200)
+        new_vault_id = r_switch_ok.json()["vault_id"]
+        self.assertNotEqual(new_vault_id, vault_id_a)
+        self.assertEqual(get_setting("sync_vault_id"), new_vault_id)
+        self.assertEqual(get_setting("sync_last_revision"), "0")

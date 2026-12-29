@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.config import ensure_data_dirs, get_paths
 from backend.domain.rules_engine import import_rules_merge
@@ -49,6 +49,8 @@ def restore_local_only_settings(saved: Dict[str, str]) -> None:
 
 def create_sanitized_db_and_hash(src_db: Path) -> Tuple[bytes, str]:
     """Crea copia SQLite sanificata (secure_delete + VACUUM) e calcola db_content_hash sullo stesso file."""
+    if not src_db.exists() or src_db.stat().st_size == 0:
+        raise RuntimeError("Database locale non ancora inizializzato.")
     with tempfile.TemporaryDirectory(prefix="enc_sync_db_", dir=str(get_paths().backup_dir)) as tmp_dir:
         staged = Path(tmp_dir) / BUNDLE_DB_NAME
         src = sqlite3.connect(str(src_db), timeout=10.0)
@@ -117,12 +119,20 @@ def unpack_snapshot_bundle(bundle_bytes: bytes) -> Tuple[Dict[str, Any], bytes]:
         raise IntegrityError(f"Bundle snapshot cifrato corrotto: {exc}") from exc
 
 
-def collect_referenced_files() -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Elenca tutti i file referenziati da documenti.pdf_path (qualsiasi estensione sicura)."""
+def collect_referenced_files(db_path: Optional[Path] = None) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Elenca tutti i file referenziati da documenti.pdf_path (preferibilmente da uno snapshot DB point-in-time)."""
     found: Dict[str, Dict[str, Any]] = {}
     missing: List[str] = []
-    with get_conn() as conn:
-        rows = conn.execute("SELECT id, pdf_path FROM documenti WHERE COALESCE(pdf_path, '') != ''").fetchall()
+    if db_path is not None:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute("SELECT id, pdf_path FROM documenti WHERE COALESCE(pdf_path, '') != ''").fetchall()
+        finally:
+            conn.close()
+    else:
+        with get_conn() as conn:
+            rows = conn.execute("SELECT id, pdf_path FROM documenti WHERE COALESCE(pdf_path, '') != ''").fetchall()
     for r in rows:
         raw = str(r["pdf_path"] or "").strip()
         resolved = resolve_archived_path(raw)

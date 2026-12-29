@@ -7,40 +7,40 @@
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** 2026-12-29 21:45 (PC Casa — **Step A Sync cifrato blindato col 4° passaggio *Avvocato del Diavolo***)
-- **Stato operativo:** **Step A Sync cifrato pronto sul branch `feat/sync-cifrato` (NON ancora committato/pushato)** · `fix/v0.1.4` (`7b314fe`) e `sync_manager.py` legacy intatti
-- **Branch attivo:** `feat/sync-cifrato` *(creato da `fix/v0.1.4`)*
+- **Aggiornato:** 2026-12-29 22:07 (PC Casa — **Step B1 blindato con *Avvocato del Diavolo***)
+- **Stato operativo:** **Step A su `origin/feat/sync-cifrato` (`23dc7fb`) · Step B1 pronto e blindato in locale (NON ancora committato/pushato)** · `fix/v0.1.4` (`7b314fe`) e `sync_manager.py` legacy intatti
+- **Branch attivo:** `feat/sync-cifrato` *(creato da `fix/v0.1.4`, tracking `origin/feat/sync-cifrato`)*
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
-- **Stato test & qualità:** **`110 passed in 16.22s`** *(84 precedenti + 26 nuovi; 1 `UserWarning` intenzionale del test ZIP duplicato)* · **`Ruff: All checks passed!`** · **⚠️ `pip-audit`:** non eseguibile senza rete in sandbox (`pillow 13.0.0` → `CVE-2026-137940` resta nota e aperta)
+- **Stato test & qualità:** **`113 passed in 25.04s`** *(84 precedenti + 29 nuovi; 1 `UserWarning` intenzionale del test ZIP duplicato)* · **`Ruff: All checks passed!`** · **⚠️ `pip-audit`:** non eseguibile senza rete in sandbox (`pillow 13.0.0` → `CVE-2026-137940` resta nota e aperta)
 - **Server DEV (`8766`):** **spento**. DB `%LOCALAPPDATA%\ArchivioDocumentiPro_DEV` e reale `ArchivioDocumentiPro` restano allineati agli export legacy su Dropbox (`DB_CONDIVISO_ARCHIVIO_DOCUMENTI\{PRODUZIONE, TEST_DEV}`).
 - **Modello consigliato per la prossima chat:**
-  - **`Gemini Helium (High)`** per commit/push Step A (su `AUTORIZZO`) + progettazione e implementazione **Step B** (rotte `settings_routes.py`, wizard `1→2→3`, mini-cruscotto UI 5 stati e migrazione `--dry-run`).
+  - **`Gemini Helium (High)`** per commit/push Step B1 (su `AUTORIZZO`) + implementazione **Step B2** (UI wizard `1→2→3`, badge 5 stati in sidebar, script migrazione `--dry-run`, collaudo reale su `DEV 8766`).
   - **`Gemini Helium (Medium)`** se vuoi prima aprire `fix/v0.1.5` (`MIG-14` + rifiniture plichi).
 
 ---
 
 ## ✅ Chiuso / Diagnosi fatta (2026-12-29)
-- **Step A Sync Cifrato Zero-Knowledge (`docs/specifica_sync_cifrato.md` v2) su `feat/sync-cifrato` (non ancora committato):**
-  - **File modificati:** `requirements.txt` (`cryptography>=44.0.0`), `backend/config.py` (`get_port()` + `get_env()` con guardia `PROD`/`DEV`), `backend/storage/secrets_dpapi.py` (`sync_vault_secret_enc` DPAPI + chiavi `sync_last_*` escluse dall'export).
-  - **Nuovo package `backend/storage/sync/`:**
-    - `crypto.py` (`600` righe): `KEK → DEK`, `Argon2id` con cap anti-DoS + `kdf_params` in `AAD`, passphrase senza spazi esterni e con entropia minima (`>=6` char distinti), rifiuto `kdf_params` non vuoti in `RECOVERY_KEY_256`, limiti max campi Base64/`app_id`, `encrypt_file`/`decrypt_file` con `write_bytes_atomic`, `AES-256-GCM` (`ADPS` v1 + `AAD`), `blob_id`/`manifest_mac` HMAC, rotazione chiave senza ricifrare blob, Recovery Key Base32 da **56 char esatti con checksum 24-bit** (zero bit di padding silenziosi).
-    - `transport.py` (`376` righe): `SyncTransport` + `FolderTransport` atomico (`fsync` + retry `PermissionError`/`WinError 5,32,33`, tetti max JSON `256 KiB` vault / `1 MiB` manifest, anti-path-traversal, pulizia `.tmp` orfani, `history/` ordinata per prefisso revisione `r######_`, `\d{6,10}`, immune da `mtime` Dropbox).
-    - `state.py` (`531` righe): `db_content_hash` canonico su allowlist esplicita (URI SQLite `.as_uri()` per path `#`/`?`/`%`, JSON canonizzato per `extra_json`/`snapshot_json`, `pdf_path` relativo, `template_usato_key` stabile, `allow_nan=False`, float non finiti normalizzati) + confronto deterministico nei 5 stati incluso blocco cambio `vault_id`, validazione stretta `schema_version`/`revision` interi positivi e aggancio iniziale obbligatorio su PC mai collegato (anche se DB vuoto coincide).
-    - `bundle.py` (`216` righe): `create_sanitized_db_and_hash()` (`secure_delete + DELETE + VACUUM` + hash sullo stesso file), ZIP anti-slip (`len(names) == 2`, tetto `snapshot.db` `1 GiB`), `prepare_staged_db()` (solo staging, zero scritture live) + `commit_staged_db_and_merge()`.
-    - `manager.py` (`631` righe): `sync_meta` dentro `sync_snapshot.enc` con match completo (`schema_version`, `app_version`, `blobs_count`, `size_bytes`), rifiuto `rel_path` `..`/assoluti/nomi riservati Windows/punti finali e collisione directory, validazione `schema_version`/`revision` interi positivi, gestione pulita `TransportError`/`VaultValidationError`/`IntegrityError` in import/export, ordine sicuro import (*`prepare_staged_db` prima → backup e allegati poi → commit DB*), stato post-migrazione (`< SCHEMA_VERSION`) e post-import fedele (`DA_INVIARE` se regole/template locali preservati), GC sicura con check `snapshot_sha256` e `snapshot_id` (`dry_run=True` + finestra grazia `24h`).
-    - `__init__.py` (`83` righe): export puliti del package.
-  - **Nuovi test:** `tests/test_sync_crypto.py` e `tests/test_sync_transport_state.py` (`26` nuovi test totali; **`110 passed`**).
-  - **4 passaggi *Avvocato del Diavolo* eseguiti e chiusi** (inclusi ordine sicuro import, `vault_id`, PC nuovo DB vuoto, eccezioni trasporto/blob mancanti, nomi riservati Windows, URI `#`/`%`, JSON canonico, `sync_meta` completo, `CONFLITTO_REALE` E2E, `allow_rollback=True` valido e GC `history/`-only).
-  - **Debito tecnico / fuori scope noto:** `crypto.py` (`600`), `manager.py` (`631`) e `state.py` (`531`) superano la soglia indicativa di `~350–400` righe; in Python i `bytes` delle chiavi in RAM restano fino al GC; *tombstone* regole/template "zombie" rinviati a dopo Step B (zero migrazioni DB ora); `unprotect_secret` legacy in `secrets_dpapi.py` da blindare su `sync_vault_secret_enc` in Step B.
+- **Step B1 Backend/API Sync Cifrato su `feat/sync-cifrato` (non ancora committato):**
+  - `backend/storage/secrets_dpapi.py`: aggiunta chiave `sync_enc_folder` separata da `sync_folder` legacy + `set_sync_vault_secret()` / `get_sync_vault_secret()` strict (zero fallback plaintext su Windows/Linux; `vault_key` DEK resta **solo in RAM**).
+  - `backend/storage/sync/bundle.py` (`226` righe): `create_sanitized_db_and_hash()` blocca DB mancante/vuoto; `collect_referenced_files(db_path=...)` legge da snapshot *point-in-time*.
+  - `backend/storage/sync/manager.py` (`829` righe): `SYNC_OP_LOCK` anti-scrittura concorrente (`busy: True`), `check_encrypted_sync_status(deep=...)`, export *point-in-time* (DB staging prima → riferimenti file → blob → snapshot → history → manifest → `prune_history` per ultimo), gestione pulita `TransportError`/`VaultValidationError` in export, `restore_history_snapshot()` con `size_bytes`, backup regole e stato post-rollback reale (`evaluate_alignment`).
+  - `backend/api/sync_routes.py` (`689` righe), `backend/server.py`, `backend/api/settings_routes.py`: rotte `/api/sync-enc/{status,folder,init,link,unlock,lock,export,import,rotate,gc,history,history/restore}` protette da `verify_local_mutation`; polling `/api/status` leggero (`deep=False`, cache TTL `45s`, stop auto-unlock falliti anti-DoS `Argon2id`); lock `_UNLOCK_LOCK` su unlock/link; guardia sovrapposizione cartelle (`legacy`, `data_root`, `PROJECT_ROOT`); conferma obbligatoria Recovery Key manuale; pulizia DPAPI su `remember_local=False` e avviso `dpapi_saved=False`; blocco cambio vault `409` finché `reset_local_link=False`.
+  - `tests/test_sync_api.py`: test completi su DPAPI strict, coesistenza legacy, wizard `/init` & `/link`, cache anti-DoS `/api/status`, lock RAM/unlock/operazioni, rotazione `Recovery Key → Argon2id` + errori DPAPI, cambio vault con `reset_local_link`, `GC` dry-run, rollback `history/` (`AGGIORNAMENTO_DISPONIBILE`), `CONFLITTO_REALE`, ordine `write_manifest → prune_history` (**`113 passed`**, **`Ruff` pulito**).
+  - **Debito tecnico noto B1:** `manager.py` (`829` righe) e `sync_routes.py` (`689` righe) superano il target `~350–400` righe (candidati a split prima del merge finale).
+- **Step A Sync Cifrato Zero-Knowledge (`docs/specifica_sync_cifrato.md` v2) committato e pushato su `origin/feat/sync-cifrato` (`23dc7fb`):**
+  - **File inclusi nel commit `23dc7fb`:** `requirements.txt` (`cryptography>=44.0.0`), `backend/config.py` (`get_port()` + `get_env()` con guardia `PROD`/`DEV`), `backend/storage/secrets_dpapi.py`, `backend/storage/sync/*`, `tests/test_sync_crypto.py`, `tests/test_sync_transport_state.py`.
+  - **5 passaggi *Avvocato del Diavolo* eseguiti e chiusi** (110 test verdi al commit `23dc7fb`).
+  - **Debito tecnico noto A:** `crypto.py` (`600` righe) e `state.py` (`531` righe) superano `~350–400` righe; in Python i `bytes` delle chiavi in RAM restano fino al GC; *tombstone* regole/template "zombie" rinviati a dopo Step B (zero migrazioni DB ora).
 - **Sessione precedente già chiusa su `fix/v0.1.4` (`7b314fe`):** spacchettamento `GEMINI.md`, `docs/governance/`, specifica Sync v2, patch `v0.1.4` collaudata su `DEV 8766` (`PLICO_9_9_test_5.pdf`, `PLICO_21_27_test_4.pdf`) e export legacy separati su Dropbox (`PRODUZIONE`, `TEST_DEV`).
 
 ---
 
 ## ⏳ Da fare ora (alla ripresa con `ripartiamo`)
-1. **Commit + push Step A su `feat/sync-cifrato`** (richiede `AUTORIZZO` esplicito sull'elenco file modificati/nuovi sopra).
-2. **Step B Sync Cifrato (solo dopo anteprima + `AUTORIZZO`):**
-   - collegare `settings_routes.py`, wizard `1→2→3` (Recovery Key vs Passphrase + verifica `key_check` + spunta disattivata di default), mini-cruscotto UI 5 stati e avviso chiaro su `force_on_conflict` (*sovrascrive documenti locali col remoto, backup automatico*);
-   - script di migrazione una-tantum con **`--dry-run` di default** verso `SyncApps\ArchivioDocumentiPro\{DEV, PROD}`;
+1. **Commit + push Step B1 su `feat/sync-cifrato`** (richiede `AUTORIZZO` esplicito sull'elenco file sopra).
+2. **Step B2 Sync Cifrato (solo dopo anteprima + `AUTORIZZO`):**
+   - pannello UI `frontend/js/views/sync_encrypted_panel.js` + wizard `1→2→3` (Recovery Key vs Passphrase, scheda stampabile locale `.html`, verifica `key_check`, spunta disattivata di default) + badge 5 stati in sidebar (`app.js`);
+   - script migrazione una-tantum `dev/migrate_legacy_sync.py` con **`--dry-run` di default** verso `SyncApps\ArchivioDocumentiPro\{DEV, PROD}`;
+   - rifiniture B1 (`restore_history_snapshot` state, eventuale split `manager.py`/`sync_routes.py`);
    - collaudo reale su `DEV` (`8766`) tra **2 PC** (`PC Casa` ↔ `PC Ufficio`).
 3. **Allineamento PC Ufficio:** copiare una sola volta `docs\governance\GLOBAL_GEMINI.md` → `C:\Users\franc\.gemini\GEMINI.md` e verificare percorsi Dropbox `PRODUZIONE`/`TEST_DEV` finché il nuovo Sync non sarà attivo.
 4. **Aprire `v0.1.5` (branch dedicato):** `MIG-14` (`Ferma coda`, `Togli`, chiarezza Precontrollo, barra % reale + cronometro secondi) + 2 rifiniture reali emerse da `PLICO_21_27_test_4.pdf` (pagine continuazione a `0` righe `#34/#35`, `#50/#51` e coerenza `#48`).
@@ -49,5 +49,5 @@
 ---
 
 ## ❓ Decisioni aperte
-1. Alla ripresa: vuoi fare subito **commit + push** di Step A su `feat/sync-cifrato` (con `AUTORIZZO`) e passare all'anteprima di **Step B**?
-2. Vuoi anche spezzare `crypto.py` / `manager.py` sotto `~400` righe prima del merge, oppure tenerli così finché Step B non è collaudato?
+1. Vuoi fare subito **commit + push** di **Step B1** su `feat/sync-cifrato` (con `AUTORIZZO`) e poi vedere l'anteprima di **Step B2** (UI wizard `1→2→3` + migrazione `--dry-run`)?
+2. Vuoi spezzare `manager.py` (`802` righe) e `sync_routes.py` (`539` righe) prima del merge finale o subito dopo il collaudo UI in B2?

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from backend.api import sync_routes
 from backend.api.security import get_activity, verify_local_mutation
 from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, SQUARING_TOLERANCE_EUR, get_network_mode, get_paths
 from backend.domain.rules_engine import list_rules
@@ -142,6 +143,7 @@ def api_status() -> Dict[str, Any]:
         "company_profile": db.get_company_profile(),
         "sync_folder": get_sync_folder(),
         "sync_status": check_sync_status(),
+        "sync_enc_status": sync_routes.get_sync_enc_summary(deep=False, use_cache=True),
         "data_root": str(get_paths().data_root),
         "last_backup_at": bak["at"],
         "last_backup_name": bak["name"],

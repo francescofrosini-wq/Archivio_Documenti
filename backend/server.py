@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from backend.api import documents_routes, rules_routes, settings_routes, upload_routes
+from backend.api import documents_routes, rules_routes, settings_routes, sync_routes, upload_routes
 from backend.api.security import LOCAL_SESSION_TOKEN
 from backend.config import FRONTEND_DIR
 from backend.pipeline.job_queue import get_queue_counts, reset_interrupted_jobs
@@ -79,6 +79,7 @@ app.include_router(upload_routes.router)
 app.include_router(documents_routes.router)
 app.include_router(rules_routes.router)
 app.include_router(settings_routes.router)
+app.include_router(sync_routes.router)
 
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")

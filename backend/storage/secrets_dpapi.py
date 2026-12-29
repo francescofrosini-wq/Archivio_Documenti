@@ -16,6 +16,7 @@ SECRET_SETTING_KEYS = (
 
 LOCAL_ONLY_SETTING_KEYS = SECRET_SETTING_KEYS + (
     "sync_folder",
+    "sync_enc_folder",
     "device_id",
     "last_sync_epoch",
     "sync_vault_id",
@@ -147,3 +148,27 @@ def get_effective_api_key() -> Tuple[str, str]:
         if val:
             return val, f"ENV:{env_name}"
     return "", "NONE"
+
+
+def set_sync_vault_secret(secret: str) -> None:
+    """Salva Recovery Key o Passphrase del vault cifrato protetta localmente (DPAPI su Windows)."""
+    if not secret:
+        set_setting("sync_vault_secret_enc", "")
+        return
+    set_setting("sync_vault_secret_enc", protect_secret(secret))
+
+
+def get_sync_vault_secret() -> str:
+    """Legge il segreto Sync cifrato rifiutando rigorosamente qualsiasi valore non cifrato/downgradato."""
+    enc = get_setting("sync_vault_secret_enc")
+    if not enc:
+        return ""
+    expected_prefix = "dpapi:" if os.name == "nt" else "b64:"
+    if not enc.startswith(expected_prefix):
+        add_log(
+            "WARN",
+            "DPAPI",
+            "sync_vault_secret_enc ignorato: formato di protezione locale non valido o non cifrato.",
+        )
+        return ""
+    return unprotect_secret(enc)
