@@ -13,6 +13,12 @@
         "descrizione": "Crediti AI",
         "importo_eur": 55.0,
         "progetto": "Archivio Documenti Pro"
+      },
+      {
+        "data": "2026-12-29",
+        "descrizione": "Licenza software Hu_Mic Client (spesa privata)",
+        "importo_eur": 22.0,
+        "progetto": "Archivio Documenti Pro"
       }
     ],
     "roadmap_futura": [
@@ -547,10 +553,157 @@
       "manual_exclude_min": 0.0,
       "note": "",
       "active_min": 17.7
+    },
+    "063d3bc0-ccc7-45a2-9d72-ff6ce343047a": {
+      "session_id": "063d3bc0-ccc7-45a2-9d72-ff6ce343047a",
+      "short_id": "063d3bc0",
+      "date": "2026-12-26",
+      "start_local": "2026-12-26 11:07",
+      "end_local": "2026-12-28 13:05",
+      "pc": "UFFICIO",
+      "model": "Gemini Neon (High)",
+      "user_messages": 107,
+      "user_min": 230.4,
+      "ai_min": 63.8,
+      "pause_min": 2705.1,
+      "ai_calls_main": 307,
+      "ai_calls_subagents": 3,
+      "input_tokens": 2567287,
+      "cache_read_tokens": 65660073,
+      "output_tokens": 428526,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 294.2
+    },
+    "0ec14537-310f-45b4-8e04-eff6269fb6ad": {
+      "session_id": "0ec14537-310f-45b4-8e04-eff6269fb6ad",
+      "short_id": "0ec14537",
+      "date": "2026-12-26",
+      "start_local": "2026-12-26 10:29",
+      "end_local": "2026-12-26 11:06",
+      "pc": "UFFICIO",
+      "model": "Gemini Neon (High)",
+      "user_messages": 12,
+      "user_min": 26.1,
+      "ai_min": 10.7,
+      "pause_min": 0.0,
+      "ai_calls_main": 44,
+      "ai_calls_subagents": 0,
+      "input_tokens": 227525,
+      "cache_read_tokens": 2273595,
+      "output_tokens": 39383,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 36.8
+    },
+    "1edc0b76-0c6f-4ee7-81a0-68711084529d": {
+      "session_id": "1edc0b76-0c6f-4ee7-81a0-68711084529d",
+      "short_id": "1edc0b76",
+      "date": "2026-12-29",
+      "start_local": "2026-12-29 08:51",
+      "end_local": "2026-12-29 08:53",
+      "pc": "UFFICIO",
+      "model": "Gemini Helium (Low)",
+      "user_messages": 3,
+      "user_min": 2.1,
+      "ai_min": 0.5,
+      "pause_min": 0.0,
+      "ai_calls_main": 9,
+      "ai_calls_subagents": 0,
+      "input_tokens": 43369,
+      "cache_read_tokens": 217020,
+      "output_tokens": 3079,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 2.6
+    },
+    "5735ecd3-673a-4966-a193-a14888a7127e": {
+      "session_id": "5735ecd3-673a-4966-a193-a14888a7127e",
+      "short_id": "5735ecd3",
+      "date": "2026-12-28",
+      "start_local": "2026-12-28 15:59",
+      "end_local": "2026-12-28 16:13",
+      "pc": "UFFICIO",
+      "model": "Gemini Helium (Low)",
+      "user_messages": 7,
+      "user_min": 12.0,
+      "ai_min": 2.0,
+      "pause_min": 0.0,
+      "ai_calls_main": 24,
+      "ai_calls_subagents": 0,
+      "input_tokens": 91652,
+      "cache_read_tokens": 921998,
+      "output_tokens": 10581,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 14.0
+    },
+    "8f678566-9b6d-4ff2-985a-fb35fbed2c1c": {
+      "session_id": "8f678566-9b6d-4ff2-985a-fb35fbed2c1c",
+      "short_id": "8f678566",
+      "date": "2026-12-28",
+      "start_local": "2026-12-28 13:21",
+      "end_local": "2026-12-28 14:41",
+      "pc": "UFFICIO",
+      "model": "Gemini Helium (Low)",
+      "user_messages": 18,
+      "user_min": 44.0,
+      "ai_min": 0.2,
+      "pause_min": 35.6,
+      "ai_calls_main": 21,
+      "ai_calls_subagents": 0,
+      "input_tokens": 80374,
+      "cache_read_tokens": 685180,
+      "output_tokens": 14565,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 44.2
+    },
+    "da8f6674-4005-4053-929c-e7b74d77b1d0": {
+      "session_id": "da8f6674-4005-4053-929c-e7b74d77b1d0",
+      "short_id": "da8f6674",
+      "date": "2026-12-26",
+      "start_local": "2026-12-26 17:33",
+      "end_local": "2026-12-26 17:53",
+      "pc": "UFFICIO",
+      "model": "Gemini Neon (High)",
+      "user_messages": 9,
+      "user_min": 14.4,
+      "ai_min": 4.9,
+      "pause_min": 0.0,
+      "ai_calls_main": 36,
+      "ai_calls_subagents": 0,
+      "input_tokens": 115462,
+      "cache_read_tokens": 2287894,
+      "output_tokens": 27734,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 19.3
+    },
+    "fa9814aa-c934-4f35-978c-949121f14669": {
+      "session_id": "fa9814aa-c934-4f35-978c-949121f14669",
+      "short_id": "fa9814aa",
+      "date": "2026-12-28",
+      "start_local": "2026-12-28 13:08",
+      "end_local": "2026-12-28 13:20",
+      "pc": "UFFICIO",
+      "model": "Gemini Helium (Low)",
+      "user_messages": 5,
+      "user_min": 11.1,
+      "ai_min": 1.3,
+      "pause_min": 0.0,
+      "ai_calls_main": 15,
+      "ai_calls_subagents": 0,
+      "input_tokens": 119574,
+      "cache_read_tokens": 405228,
+      "output_tokens": 7308,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 12.4
     }
   },
   "git_summary": {
-    "total_commits": 65,
+    "total_commits": 66,
     "by_category": {
       "FUNZIONI": {
         "commits": 11,
@@ -565,8 +718,8 @@
         "lines_added": 8384
       },
       "INFRA": {
-        "commits": 10,
-        "lines_added": 4868
+        "commits": 11,
+        "lines_added": 6197
       },
       "ANALISI_DOCS": {
         "commits": 24,
@@ -600,7 +753,7 @@
       },
       {
         "date": "2026-12-29",
-        "commits": 2,
+        "commits": 3,
         "code_added": 692,
         "cum_code_est": 16852
       }
@@ -615,5 +768,5 @@
       "total_code_lines": 17069
     }
   },
-  "updated_at": "2026-12-29T07:21:00"
+  "updated_at": "2026-12-29T08:56:20"
 }

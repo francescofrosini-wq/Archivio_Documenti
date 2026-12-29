@@ -99,9 +99,14 @@ echo   [OK] PC ALLINEATO E PRONTO PER LAVORARE!
 echo   Ultima modifica:
 "%GIT_EXE%" log -n 1 --oneline
 echo.
-echo   Prompt pronto da incollare in Antigravity:
-echo   Leggi @GEMINI.md, @CODA_LAVORI.md, @docs/specifica_v0.1.1.md e @docs/idee_e_promemoria.md.
-echo   Dimmi a che punto siamo rimasti e riprendiamo esattamente da li'.
+echo   Apri una chat nuova in Antigravity su questa cartella e scrivi solo:
+echo   ripartiamo
+echo   ^(legge in automatico GEMINI.md e STATO_CORRENTE.md^)
+if exist "%CD%\STATO_CORRENTE.md" (
+    echo   [OK] Lavagna STATO_CORRENTE.md pronta per la ripresa automatica.
+) else (
+    echo   [AVVISO] STATO_CORRENTE.md non trovato.
+)
 echo ====================================================================
 
 :END_OK_PAUSE

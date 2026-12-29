@@ -25,6 +25,7 @@ SUB_SCRIPTS = [
 ]
 
 DOC_LINKS = [
+    ("Stato Corrente", "STATO_CORRENTE.md", "../STATO_CORRENTE.md", "Lavagna unica della sessione attiva e ripresa automatica"),
     ("Coda Lavori", "CODA_LAVORI.md", "../CODA_LAVORI.md", "Stato di tutti i task per versione"),
     ("Changelog", "CHANGELOG.md", "../CHANGELOG.md", "Cronologia rilasci in italiano"),
     ("Piano Collaudo Reale", "docs/piano_collaudo_reale.md", "../docs/piano_collaudo_reale.md", "Checklist TC-01..TC-55 e verbali"),
