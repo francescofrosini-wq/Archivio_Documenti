@@ -14,11 +14,13 @@ import {
   DENSITY_KEY,
   FONT_FAMILY_KEY,
   FONT_KEY,
+  PANEL_CONTRAST_KEY,
   SHOW_TECH_KEY,
   SIDEBAR_CLOCK_KEY,
   THEME_KEY,
   applyFontFamily,
   applyFontSize,
+  applyPanelContrast,
   applyShortcutProfile,
   applyShowTechnical,
   applySidebarClockVisibility,
@@ -55,6 +57,7 @@ export async function renderSettingsView(root, ctx) {
   const p = s.company_profile || {};
   const syncSt = s.sync_status || {};
   const curTheme = localStorage.getItem(THEME_KEY) || "dark";
+  const curContrast = localStorage.getItem(PANEL_CONTRAST_KEY) || "standard";
   const curFont = localStorage.getItem(FONT_KEY) || "normal";
   const curFontFamily = localStorage.getItem(FONT_FAMILY_KEY) || s.ui_preferences?.font_family || "modern";
   const curDensity = localStorage.getItem(DENSITY_KEY) || "normal";
@@ -81,10 +84,17 @@ export async function renderSettingsView(root, ctx) {
       <h3 style="margin-top:0;">1. 🎨 Aspetto, Font, Scorciatoie &amp; Localizzazione</h3>
       <div class="form-grid">
         <div class="field"><label for="sTheme">Tema</label>
-          <select id="sTheme">
+          <select id="sTheme" name="sTheme">
             <option value="dark" ${curTheme === "dark" ? "selected" : ""}>Scuro</option>
             <option value="light" ${curTheme === "light" ? "selected" : ""}>Chiaro</option>
             <option value="auto" ${curTheme === "auto" ? "selected" : ""}>Automatico (sistema)</option>
+          </select>
+        </div>
+        <div class="field"><label for="sPanelContrast" title="Regola la separazione visiva tra sfondo, pannelli e bordi nel tema scuro">Contrasto pannelli (Scuro)</label>
+          <select id="sPanelContrast" name="sPanelContrast">
+            <option value="soft" ${curContrast === "soft" ? "selected" : ""}>Morbido</option>
+            <option value="standard" ${curContrast === "standard" ? "selected" : ""}>Standard</option>
+            <option value="high" ${curContrast === "high" ? "selected" : ""}>Alto contrasto</option>
           </select>
         </div>
         <div class="field"><label for="sFontFamily" title="Caratteri installati localmente, funzionano anche senza internet">Tipo di carattere</label>
@@ -162,7 +172,7 @@ export async function renderSettingsView(root, ctx) {
               <tr>
                 <td><strong>${esc(label)}</strong> <span class="hint tech-only">(${code})</span></td>
                 <td style="width:260px;">
-                  <select class="sec-type-sel" data-type-code="${code}">
+                  <select id="secType_${code}" name="secType_${code}" class="sec-type-sel" data-type-code="${code}" aria-label="${esc(label)}">
                     <option value="DA_REVISIONARE" ${(policies[code] || "ARCHIVIA") === "DA_REVISIONARE" ? "selected" : ""}>⛔ Da revisionare</option>
                     <option value="ARCHIVIA" ${(policies[code] || "ARCHIVIA") === "ARCHIVIA" ? "selected" : ""}>📁 Archivia (senza allarme)</option>
                     <option value="SCARTA" ${(policies[code] || "ARCHIVIA") === "SCARTA" ? "selected" : ""}>🗑️ Scarta automaticamente</option>
@@ -184,11 +194,12 @@ export async function renderSettingsView(root, ctx) {
           <strong>Privacy Google Gemini (Pay-As-You-Go):</strong> usa una chiave a consumo (non il piano gratuito). La chiave viene cifrata localmente con Windows DPAPI e <strong>mai</strong> esportata nella cartella Sync.
         </span>
       </div>
-      <div class="inline-row" style="margin-bottom:10px;">
-        <input id="sApiKey" type="password" placeholder="Inserisci nuova API Key Gemini (cifrata Windows DPAPI)" />
-        <button type="button" id="btnSaveApiKey" class="primary sm">Salva API Key</button>
+      <form id="apiKeyForm" class="inline-row" style="margin-bottom:10px;" autocomplete="off">
+        <input id="sApiKeyUser" name="username" type="text" autocomplete="username" value="gemini-api-key" hidden />
+        <input id="sApiKey" name="gemini_api_key" type="password" autocomplete="new-password" placeholder="Inserisci nuova API Key Gemini (cifrata Windows DPAPI)" />
+        <button type="submit" id="btnSaveApiKey" class="primary sm">Salva API Key</button>
         <span id="sApiKeySrc" class="badge info">Sorgente: ${esc(s.api_key_source || "NONE")}</span>
-      </div>
+      </form>
       <div class="form-grid tech-only">
         <div class="field"><label for="sModelsFlash">Modelli Flash (priorità)</label><input id="sModelsFlash" value="${esc((s.models_flash || []).join(", "))}" /></div>
         <div class="field"><label for="sModelsPro">Modelli PRO (rielaborazione)</label><input id="sModelsPro" value="${esc((s.models_pro || []).join(", "))}" /></div>
@@ -250,6 +261,9 @@ export async function renderSettingsView(root, ctx) {
         <button type="button" id="btnDbReset" class="err sm" ${critDis}>💥 Reset Archivio</button>
         <span id="sLastBackup" class="hint">Ultimo backup: ${esc(s.last_backup_at ? formatLocalDate(s.last_backup_at) : "N/D")}</span>
       </div>
+      <div class="hint" style="margin-bottom:6px;">
+        ℹ️ <strong>Reset Archivio:</strong> crea sempre prima un backup automatico; i file PDF archiviati su disco e la cartella Sync condivisa restano intatti.
+      </div>
       <div id="sSyncMsg" class="hint">${esc(syncSt.message || "")}</div>
     </div>
 
@@ -269,8 +283,8 @@ export async function renderSettingsView(root, ctx) {
           <button type="button" class="sm ${currentLogLevel === "WARN" ? "warn" : ""}" data-log-lvl="WARN">WARN</button>
           <button type="button" class="sm ${currentLogLevel === "INFO" ? "primary" : ""}" data-log-lvl="INFO">INFO</button>
         </div>
-        <input id="logFilterModulo" placeholder="Modulo" value="${esc(currentLogModulo)}" style="width:180px;" />
-        <input id="logFilterQuery" class="grow" placeholder="Cerca nei messaggi..." value="${esc(currentLogQuery)}" />
+        <input id="logFilterModulo" name="logFilterModulo" placeholder="Modulo" value="${esc(currentLogModulo)}" style="width:180px;" />
+        <input id="logFilterQuery" name="logFilterQuery" class="grow" placeholder="Cerca nei messaggi..." value="${esc(currentLogQuery)}" />
         <button type="button" id="btnRefreshLogs" class="sm">🔄 Filtra</button>
       </div>
       <div class="table-wrap" style="max-height:280px;">
@@ -325,7 +339,15 @@ function bindSettingsEvents(ctx, root) {
     }
   };
 
+  let otherSettingsDirty = false;
+  root.querySelectorAll("#secAiBehavior input, #secCompanySync input, #secSecondaryTypes select").forEach((el) => {
+    if (el.id === "sApiKey") return;
+    el.addEventListener("input", () => { otherSettingsDirty = true; });
+    el.addEventListener("change", () => { otherSettingsDirty = true; });
+  });
+
   document.getElementById("sTheme")?.addEventListener("change", (e) => applyTheme(e.target.value, true));
+  document.getElementById("sPanelContrast")?.addEventListener("change", (e) => applyPanelContrast(e.target.value, true));
   document.getElementById("sFont")?.addEventListener("change", (e) => applyFontSize(e.target.value, true));
   document.getElementById("sFontFamily")?.addEventListener("change", (e) => {
     applyFontFamily(e.target.value, true);
@@ -388,18 +410,59 @@ function bindSettingsEvents(ctx, root) {
     await renderSettingsView(root, ctx);
   });
 
-  document.getElementById("btnSaveApiKey")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    const val = document.getElementById("sApiKey").value.trim();
-    if (!val) {
-      const ok = await showConfirm("Rimozione chiave AI", "Il campo è vuoto: vuoi davvero rimuovere la chiave API Gemini salvata su questo PC?");
-      if (!ok) return;
-    }
-    const res = await apiPostJson("/api/settings/api-key", { api_key: val });
-    document.getElementById("sApiKey").value = "";
-    document.getElementById("sApiKeySrc").textContent = `Sorgente: ${res.source || "NONE"}`;
-    toast(val ? "API Key salvata con protezione locale" : "API Key rimossa dall'archivio locale");
-    if (ctx.refreshStatus) await ctx.refreshStatus();
-  }));
+  document.getElementById("apiKeyForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("btnSaveApiKey");
+    await withBusy(btn, async () => {
+      const val = document.getElementById("sApiKey").value.trim();
+      if (!val) {
+        const ok = await showConfirm("Rimozione chiave AI", "Il campo è vuoto: vuoi davvero rimuovere la chiave API Gemini salvata su questo PC?");
+        if (!ok) return;
+      }
+      const res = await apiPostJson("/api/settings/api-key", { api_key: val });
+      document.getElementById("sApiKey").value = "";
+      document.getElementById("sApiKeySrc").textContent = `Sorgente: ${res.source || "NONE"}`;
+      toast(val ? "API Key salvata con protezione locale" : "API Key rimossa dall'archivio locale");
+      if (ctx.refreshStatus) await ctx.refreshStatus();
+      if (val) {
+        try {
+          const q = await apiJson("/api/queue?limit=200");
+          const pendingCnt = Number(q.counts?.in_coda || 0);
+          const missingKeyCnt = (q.jobs || []).filter((j) => j.is_missing_key_error).length;
+          const totalReady = pendingCnt + missingKeyCnt;
+          if (totalReady > 0) {
+            const detailParts = [];
+            if (pendingCnt > 0) detailParts.push(`${pendingCnt} in coda`);
+            if (missingKeyCnt > 0) detailParts.push(`${missingKeyCnt} fermati per chiave mancante`);
+            const detailSuffix = detailParts.length ? ` (${detailParts.join(", ")})` : "";
+            const go = await showConfirm(
+              "Chiave AI salvata",
+              `Ci sono ${totalReady} file pronti da elaborare${detailSuffix}.\nVuoi avviare ora la lettura e aprire la coda Ingresso?`
+            );
+            if (go) {
+              const startRes = await apiPostJson("/api/queue/start-ready");
+              toast(startRes.message || "Elaborazione avviata");
+              broadcastEvent("QUEUE_UPDATED");
+              if (ctx.refreshStatus) await ctx.refreshStatus();
+              if (ctx.navigate) {
+                if (otherSettingsDirty) {
+                  const leave = await showConfirm(
+                    "Modifiche non salvate",
+                    "Hai altre modifiche non salvate nelle Impostazioni. Vuoi comunque aprire subito la pagina Ingresso?"
+                  );
+                  if (leave) await ctx.navigate("/ingresso", { force: true });
+                } else {
+                  await ctx.navigate("/ingresso");
+                }
+              }
+            }
+          }
+        } catch {
+          /* non bloccare il salvataggio chiave se la lettura coda fallisce */
+        }
+      }
+    });
+  });
   document.getElementById("btnDiscoverModels")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const d = await apiJson("/api/settings/models/discover");
     document.getElementById("sModelsOut").textContent = d.ok ? `Disponibili: ${(d.all || []).join(", ")}` : (d.error || "Errore");
@@ -470,14 +533,22 @@ function bindSettingsEvents(ctx, root) {
     toast("Manutenzione completata");
     await loadLogsTable();
   }));
-  document.getElementById("btnDbReset")?.addEventListener("click", async () => {
-    const ok = await showConfirm("Reset Archivio", "Azzerare documenti, coda e log? Verrà creato prima un backup automatico.");
+  document.getElementById("btnDbReset")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const ok = await showConfirm(
+      "Reset Archivio",
+      "Azzerare documenti, cronologia versioni, coda e log? Verrà creato prima un backup automatico.\n\nAttenzione: i file PDF già archiviati su disco e la cartella Sync condivisa NON vengono cancellati."
+    );
     if (!ok) return;
-    const d = await apiPostJson("/api/db/reset", { include_rules: false, include_settings: false });
-    toast(d.message || "Reset completato");
-    broadcastEvent("SYNC_COMPLETED");
-    if (ctx.refreshStatus) await ctx.refreshStatus();
-  });
+    try {
+      const d = await apiPostJson("/api/db/reset", { include_rules: false, include_settings: false });
+      toast(d.message || "Reset completato");
+      broadcastEvent("SYNC_COMPLETED");
+      await loadLogsTable();
+      if (ctx.refreshStatus) await ctx.refreshStatus();
+    } catch (err) {
+      toast(`Errore reset archivio: ${err.message || err}`);
+    }
+  }));
 
   document.querySelectorAll("[data-log-lvl]").forEach((btn) => {
     btn.addEventListener("click", async () => {

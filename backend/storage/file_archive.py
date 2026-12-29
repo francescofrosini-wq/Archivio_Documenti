@@ -113,12 +113,28 @@ def archive_document_file(
 
 
 def resolve_archived_path(file_path: Optional[str]) -> Optional[Path]:
-    """Risolve un percorso archiviato garantendo che sia sempre interno ad archive_dir (anti path-traversal)."""
+    """Risolve un percorso archiviato garantendo contenimento in archive_dir e compatibilità multi-PC (Casa <-> Ufficio)."""
     if not file_path:
         return None
     archive_root = get_paths().archive_dir.resolve()
-    p = Path(str(file_path))
+    raw = str(file_path).strip()
+    p = Path(raw)
     candidates = [p] if p.is_absolute() else [archive_root / p, archive_root / p.name]
+
+    # Riconversione percorsi provenienti da un altro PC Windows/utente dopo l'ultimo segmento archivio_documenti[/\]
+    norm_raw = raw.replace("\\", "/")
+    marker = "/archivio_documenti/"
+    lower_norm = norm_raw.lower()
+    idx = lower_norm.rfind(marker)
+    if idx != -1:
+        rel_part = norm_raw[idx + len(marker):].strip("/")
+    elif lower_norm.startswith("archivio_documenti/"):
+        rel_part = norm_raw[len("archivio_documenti/"):].strip("/")
+    else:
+        rel_part = ""
+    if rel_part:
+        candidates.append(archive_root / Path(*[seg for seg in rel_part.split("/") if seg]))
+
     for cand in candidates:
         try:
             resolved = cand.resolve()

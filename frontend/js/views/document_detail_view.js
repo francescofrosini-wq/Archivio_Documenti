@@ -356,7 +356,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
             <div class="panel tech-only">
               <strong>Dettagli tecnici</strong>
               <div class="hint" style="margin-top:4px;">
-                Modello AI: <code>${esc(d.modello_ai || "N/D")}</code> · UUID: <code>${esc(d.record_uuid || "N/D")}</code> · Device: <code>${esc(d.updated_by_device || "N/D")}</code>
+                Plico: <code>${esc(d.batch_id || "N/D")}</code> · Modello AI: <code>${esc(d.modello_ai || "N/D")}</code> · UUID: <code>${esc(d.record_uuid || "N/D")}</code> · Device: <code>${esc(d.updated_by_device || "N/D")}</code>
               </div>
             </div>
           </div>
@@ -421,15 +421,15 @@ function rowTemplate(r, idx) {
   return `
     <tr class="${mismatch ? "row-mismatch" : ""}" data-imp-dich="${impDich ?? ""}" data-iva="${ivaVal ?? ""}" data-note="${esc(r.note || "")}" title="${esc(mismatchTip)}">
       <td class="col-idx">${idx}</td>
-      <td class="col-cod"><input class="row-inp r-cod" ${ro} ${ucStyle} value="${esc(r.codice_articolo || "")}" /></td>
-      <td class="col-cf"><input class="row-inp r-cf" ${ro} ${ucStyle} value="${esc(r.codice_fornitore || "")}" /></td>
-      <td class="col-bob"><input class="row-inp r-bob" ${ro} value="${esc(r.codice_bobina || "")}" /></td>
-      <td class="col-desc"><input class="row-inp r-desc" ${ro} ${ucStyle} value="${esc(r.descrizione || "")}" title="${esc(r.note || "")}" /></td>
-      <td class="col-um"><input class="row-inp r-um" ${ro} ${ucStyle} value="${esc(r.unita_misura || "")}" /></td>
-      <td class="col-qty"><input class="row-inp num r-qty" ${ro} type="text" inputmode="decimal" value="${r.quantita ?? 0}" /></td>
-      <td class="col-molt"><input class="row-inp num r-molt" ${ro} type="text" inputmode="decimal" value="${r.moltiplicatore ?? 1}" /></td>
-      <td class="col-pu"><input class="row-inp num r-pu" ${ro} type="text" inputmode="decimal" value="${r.prezzo_unitario ?? 0}" /></td>
-      <td class="col-sc"><input class="row-inp r-sc" ${ro} value="${esc(r.sconti ?? "0")}" /></td>
+      <td class="col-cod"><input name="riga_${idx}_codice_articolo" aria-label="Codice articolo riga ${idx}" class="row-inp r-cod" ${ro} ${ucStyle} value="${esc(r.codice_articolo || "")}" /></td>
+      <td class="col-cf"><input name="riga_${idx}_codice_fornitore" aria-label="Codice fornitore riga ${idx}" class="row-inp r-cf" ${ro} ${ucStyle} value="${esc(r.codice_fornitore || "")}" /></td>
+      <td class="col-bob"><input name="riga_${idx}_codice_bobina" aria-label="Codice bobina riga ${idx}" class="row-inp r-bob" ${ro} value="${esc(r.codice_bobina || "")}" /></td>
+      <td class="col-desc"><input name="riga_${idx}_descrizione" aria-label="Descrizione riga ${idx}" class="row-inp r-desc" ${ro} ${ucStyle} value="${esc(r.descrizione || "")}" title="${esc(r.note || "")}" /></td>
+      <td class="col-um"><input name="riga_${idx}_unita_misura" aria-label="Unità di misura riga ${idx}" class="row-inp r-um" ${ro} ${ucStyle} value="${esc(r.unita_misura || "")}" /></td>
+      <td class="col-qty"><input name="riga_${idx}_quantita" aria-label="Quantità riga ${idx}" class="row-inp num r-qty" ${ro} type="text" inputmode="decimal" value="${r.quantita ?? 0}" /></td>
+      <td class="col-molt"><input name="riga_${idx}_moltiplicatore" aria-label="Moltiplicatore riga ${idx}" class="row-inp num r-molt" ${ro} type="text" inputmode="decimal" value="${r.moltiplicatore ?? 1}" /></td>
+      <td class="col-pu"><input name="riga_${idx}_prezzo_unitario" aria-label="Prezzo unitario riga ${idx}" class="row-inp num r-pu" ${ro} type="text" inputmode="decimal" value="${r.prezzo_unitario ?? 0}" /></td>
+      <td class="col-sc"><input name="riga_${idx}_sconti" aria-label="Sconti riga ${idx}" class="row-inp r-sc" ${ro} value="${esc(r.sconti ?? "0")}" /></td>
       <td class="num col-net r-net">${formatLocalNumber(r.prezzo_netto || 0, 2)}</td>
       <td class="num col-imp r-imp">${formatLocalNumber(impCalc, 2)}</td>
       <td class="col-act"><button type="button" class="sm err icon-btn btn-del-row" ${dis} title="Rimuovi riga" aria-label="Rimuovi riga">✕</button></td>

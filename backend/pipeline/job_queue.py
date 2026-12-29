@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -19,8 +20,21 @@ JOB_STATUS_ERROR = "ERRORE"
 
 
 def create_batch_id() -> str:
-    """Genera un identificativo univoco leggibile per un lotto di caricamento."""
-    return uuid.uuid4().hex[:12]
+    """Genera un codice univoco leggibile per il plico: PL-YYYYMMDD-HHMM-XXXX."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    return f"PL-{stamp}-{uuid.uuid4().hex[:4].upper()}"
+
+
+def is_missing_api_key_error(error_message: Optional[str]) -> bool:
+    """Riconosce in modo rigoroso gli errori dovuti a chiave Gemini API mancante/non configurata."""
+    low = str(error_message or "").strip().lower()
+    if not low:
+        return False
+    if "api key gemini non configurata" in low:
+        return True
+    has_key_ref = "api key" in low or "api_key" in low or "chiave gemini" in low or "chiave api" in low
+    has_missing = "non configurat" in low or "mancant" in low
+    return has_key_ref and has_missing
 
 
 def _get_staging_dir() -> Path:
@@ -155,6 +169,49 @@ def enqueue_screened_batch(batch_result: Dict[str, Any], batch_id: Optional[str]
     return {"batch_id": bid, "queued_job_ids": created_job_ids, "summary": summary}
 
 
+def retry_missing_key_and_pending_jobs(batch_id: Optional[str] = None) -> Dict[str, int]:
+    """Rimette in coda solo i job falliti per chiave Gemini mancante (lascia fermi gli altri errori) e conta i job IN_CODA."""
+    with get_conn() as conn:
+        if batch_id:
+            rows = conn.execute(
+                "SELECT id, error_message FROM job_queue WHERE status = ? AND batch_id = ?",
+                (JOB_STATUS_ERROR, batch_id.strip()),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, error_message FROM job_queue WHERE status = ?",
+                (JOB_STATUS_ERROR,),
+            ).fetchall()
+        to_retry = [int(r["id"]) for r in rows if is_missing_api_key_error(r["error_message"])]
+        for jid in to_retry:
+            conn.execute(
+                "UPDATE job_queue SET status = ?, error_message = '', updated_at = datetime('now', 'localtime') "
+                "WHERE id = ? AND status = ?",
+                (JOB_STATUS_PENDING, jid, JOB_STATUS_ERROR),
+            )
+        if batch_id:
+            pending_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM job_queue WHERE status = ? AND batch_id = ?",
+                    (JOB_STATUS_PENDING, batch_id.strip()),
+                ).fetchone()[0]
+            )
+        else:
+            pending_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM job_queue WHERE status = ?",
+                    (JOB_STATUS_PENDING,),
+                ).fetchone()[0]
+            )
+    if to_retry:
+        add_log(
+            "INFO",
+            "JOB_QUEUE",
+            f"Rimessi in coda {len(to_retry)} job fermati per chiave Gemini mancante (totale pronti: {pending_cnt}).",
+        )
+    return {"retried_missing_key": len(to_retry), "pending_count": pending_cnt}
+
+
 def list_jobs(
     batch_id: Optional[str] = None,
     status: Optional[str] = None,
@@ -186,6 +243,9 @@ def list_jobs(
         spath = str(d.get("stored_path") or "").strip()
         d["can_force_send"] = bool(
             d.get("status") == JOB_STATUS_FILTERED and spath and Path(spath).exists()
+        )
+        d["is_missing_key_error"] = bool(
+            d.get("status") == JOB_STATUS_ERROR and is_missing_api_key_error(d.get("error_message"))
         )
         out.append(d)
     return out

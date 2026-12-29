@@ -1,7 +1,7 @@
 /* Vista Ingresso & Coda: precontrollo scansioni, modalità Singolo/Plico, fogli bianchi, blocchi grandi e Forza invio */
 
 import { apiJson, apiPostJson, apiPrecheckBatch, apiUploadBatch } from "../api.js";
-import { copyText, esc, statusBadgeClass, toast, updateActivityBanner, withBusy } from "../ui_helpers.js";
+import { copyText, esc, showConfirm, statusBadgeClass, toast, updateActivityBanner, withBusy } from "../ui_helpers.js";
 import { broadcastEvent, openInNewWindow } from "../window_sync.js";
 
 let lastBatchSummary = null;
@@ -9,6 +9,39 @@ let lastQueueSnapshot = null;
 let pendingFiles = [];
 let precheckData = null;
 let poorPageDecisions = {}; // { "filename::page": "DISCARD" | "SEND" }
+let beforeUnloadBound = false;
+
+function hasActivePrecheck() {
+  return Boolean(precheckData && pendingFiles.length > 0);
+}
+
+function isAiKeyMissing(ctx) {
+  const keySrc = String(ctx?.lastStatus?.api_key_source || "NONE").toUpperCase();
+  return !keySrc || keySrc === "NONE";
+}
+
+function syncPrecheckGuards(ctx) {
+  if (!beforeUnloadBound) {
+    beforeUnloadBound = true;
+    window.addEventListener("beforeunload", (e) => {
+      if (hasActivePrecheck()) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+  }
+  if (!ctx?.setBeforeLeaveGuard || !ctx?.clearBeforeLeaveGuard) return;
+  if (hasActivePrecheck()) {
+    ctx.setBeforeLeaveGuard(async () => {
+      return showConfirm(
+        "Precontrollo non inviato",
+        "Hai file controllati che non hai ancora messo in coda. Se esci o ricarichi dovrai selezionarli di nuovo. Vuoi uscire comunque?"
+      );
+    });
+  } else {
+    ctx.clearBeforeLeaveGuard();
+  }
+}
 
 function pdfKindLabel(raw) {
   const k = String(raw || "").toUpperCase();
@@ -29,6 +62,8 @@ export async function renderInboxView(root, ctx) {
         <button type="button" id="btnRefreshQueue" class="sm icon-btn" title="Aggiorna coda" aria-label="Aggiorna coda">🔄</button>
       </div>
     </div>
+
+    <div id="inboxApiBanner" class="hidden"></div>
 
     <div class="panel" style="margin-bottom:12px;">
       <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:12px;">
@@ -86,7 +121,7 @@ export async function renderInboxView(root, ctx) {
         <table>
           <thead>
             <tr>
-              <th>#</th><th>File</th><th>Data locale</th><th>Tipo PDF</th><th>Stato</th><th>Esito / Motivo locale</th><th>Azioni / Documenti</th>
+              <th>#</th><th>Plico</th><th>File</th><th>Data locale</th><th>Tipo PDF</th><th>Stato</th><th>Esito / Motivo locale</th><th>Azioni / Documenti</th>
             </tr>
           </thead>
           <tbody id="queueTbody"></tbody>
@@ -131,7 +166,7 @@ export async function renderInboxView(root, ctx) {
     );
     for (const j of (q.jobs || []).slice(0, 50)) {
       const reason = j.error_message ? `Errore: ${j.error_message}` : (j.local_reason || "");
-      lines.push(`- #${j.id} | ${j.filename} | ${j.doc_date_local || "--"} | ${j.status}${reason ? ` | ${reason}` : ""}`);
+      lines.push(`- #${j.id} | ${j.batch_id || "--"} | ${j.filename} | ${j.doc_date_local || "--"} | ${j.status}${reason ? ` | ${reason}` : ""}`);
     }
     copyText(lines.join("\n"), e.currentTarget, "Esito lotto/coda copiato negli appunti");
   });
@@ -203,8 +238,10 @@ function renderPrecheckPanel(ctx) {
   if (!precheckData || !pendingFiles.length) {
     box.classList.add("hidden");
     box.innerHTML = "";
+    syncPrecheckGuards(ctx);
     return;
   }
+  syncPrecheckGuards(ctx);
 
   const skipMap = buildSkipPagesMap();
   const discardedManualCount = Object.values(skipMap).reduce((acc, arr) => acc + arr.length, 0);
@@ -268,13 +305,18 @@ function renderPrecheckPanel(ctx) {
     `;
   }).join("");
 
+  const aiMissing = isAiKeyMissing(ctx);
+  const confirmLabel = aiMissing
+    ? `📥 Metti in coda in attesa (${usefulAfterManual} pag. utili)`
+    : `🚀 Avvia elaborazione (${usefulAfterManual} pag. utili)`;
+  const confirmBtnCls = aiMissing ? "warn sm" : "primary sm";
   box.classList.remove("hidden");
   box.innerHTML = `
     <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
       <strong>🔍 Precontrollo locale completato — ${t.files || 0} file · Pagine utili pronte: ${usefulAfterManual}</strong>
       <div class="inline-row">
         <button type="button" id="btnCancelPrecheck" class="sm">Annulla</button>
-        <button type="button" id="btnConfirmUpload" class="primary sm">🚀 Avvia elaborazione (${usefulAfterManual} pag. utili)</button>
+        <button type="button" id="btnConfirmUpload" class="${confirmBtnCls}">${confirmLabel}</button>
       </div>
     </div>
     ${filesHtml}
@@ -334,6 +376,7 @@ async function executeConfirmedUpload(files, ctx) {
     precheckData = null;
     poorPageDecisions = {};
     lastBatchSummary = res;
+    syncPrecheckGuards(ctx);
     if ((res.summary?.ready_for_ai ?? 0) === 0) {
       updateActivityBanner("PRONTO", "", 0, false);
     }
@@ -343,6 +386,9 @@ async function executeConfirmedUpload(files, ctx) {
     broadcastEvent("QUEUE_UPDATED", { batch_id: res.batch_id });
     if (ctx.refreshStatus) await ctx.refreshStatus();
     if (document.getElementById("queueTbody")) await refreshInboxQueue(ctx);
+    if (res && res.missing_api_key) {
+      updateActivityBanner("IN_ATTESA_API", res.message || "Manca la chiave Gemini AI.", 0, false);
+    }
   } catch (err) {
     updateActivityBanner("ERRORE", err.message, 0, true);
     toast(`Errore caricamento: ${err.message}`);
@@ -356,7 +402,8 @@ export async function handleBatchUpload(files, ctx) {
   if (!pre.has_warnings) {
     await executeConfirmedUpload(files, ctx);
   } else {
-    toast("Controlla gli avvisi del precontrollo locale e premi Avvia elaborazione.");
+    const actionTxt = isAiKeyMissing(ctx) ? "Metti in coda in attesa" : "Avvia elaborazione";
+    toast(`Controlla gli avvisi del precontrollo locale e premi ${actionTxt}.`);
   }
 }
 
@@ -382,6 +429,51 @@ export async function refreshInboxQueue(ctx) {
     }
 
     const jobs = d.jobs || [];
+    const apiBanner = document.getElementById("inboxApiBanner");
+    if (apiBanner) {
+      const keySrc = String(ctx.lastStatus?.api_key_source || "NONE").toUpperCase();
+      const missingKeyJobs = jobs.filter((j) => j.is_missing_key_error).length;
+      const pendingJobs = Number(c.in_coda || 0);
+      if (keySrc === "NONE" || !keySrc) {
+        apiBanner.className = "alert-note";
+        apiBanner.style.marginBottom = "12px";
+        apiBanner.innerHTML = `
+          <span class="alert-note-ico">⚠️</span>
+          <span class="alert-note-text">
+            <strong>Chiave Gemini AI non configurata.</strong> I PDF caricati verranno controllati e messi in attesa in coda (nessuna perdita di file). Inserisci la chiave in
+            <a href="/impostazioni" data-nav="/impostazioni"><strong>Impostazioni → Comportamento AI</strong></a> per avviare la lettura.
+          </span>
+        `;
+        if (ctx.bindNavLinks) ctx.bindNavLinks(apiBanner);
+      } else if (!d.worker_running && (pendingJobs > 0 || missingKeyJobs > 0)) {
+        const totReady = pendingJobs + missingKeyJobs;
+        apiBanner.className = "alert-note";
+        apiBanner.style.marginBottom = "12px";
+        apiBanner.style.justifyContent = "space-between";
+        apiBanner.style.flexWrap = "wrap";
+        apiBanner.innerHTML = `
+          <div class="alert-note-msg">
+            <span class="alert-note-ico">▶️</span>
+            <span class="alert-note-text">
+              Ci sono <strong>${totReady} file pronti</strong> da elaborare (${pendingJobs} in coda, ${missingKeyJobs} fermati per chiave mancante). Eventuali altri errori resteranno fermi.
+            </span>
+          </div>
+          <button type="button" id="btnStartReadyQueue" class="sm primary">▶ Avvia elaborazione ora</button>
+        `;
+        document.getElementById("btnStartReadyQueue")?.addEventListener("click", (e) =>
+          withBusy(e.currentTarget, async () => {
+            const startRes = await apiPostJson("/api/queue/start-ready");
+            toast(startRes.message || "Elaborazione avviata");
+            broadcastEvent("QUEUE_UPDATED");
+            await refreshInboxQueue(ctx);
+          })
+        );
+      } else {
+        apiBanner.className = "hidden";
+        apiBanner.innerHTML = "";
+      }
+    }
+
     tb.innerHTML = jobs.map((j) => {
       const docLinks = (j.result_doc_ids || []).map((id) =>
         `<a href="/documenti/${id}" data-nav="/documenti/${id}">#${id}</a> ` +
@@ -394,9 +486,11 @@ export async function refreshInboxQueue(ctx) {
       const kindTxt = j.source_type && j.source_type !== "PDF"
         ? pdfKindLabel(j.source_type)
         : (j.is_scanned ? "Scansione" : "PDF nativo");
+      const batchTxt = j.batch_id ? `<span class="badge info" title="Codice univoco plico">${esc(j.batch_id)}</span>` : "--";
       return `
         <tr>
           <td>#${j.id}</td>
+          <td>${batchTxt}</td>
           <td><strong>${esc(j.filename)}</strong></td>
           <td>${esc(j.doc_date_local || "--")}</td>
           <td>${esc(kindTxt)}</td>
@@ -405,7 +499,7 @@ export async function refreshInboxQueue(ctx) {
           <td>${forceBtn || docLinks || "--"}</td>
         </tr>
       `;
-    }).join("") || `<tr><td colspan="7" class="hint" style="text-align:center;padding:18px;">Nessun file in coda. Trascina uno o più PDF per iniziare.</td></tr>`;
+    }).join("") || `<tr><td colspan="8" class="hint" style="text-align:center;padding:18px;">Nessun file in coda. Trascina uno o più PDF per iniziare.</td></tr>`;
 
     tb.querySelectorAll("[data-open-doc]").forEach((btn) => {
       btn.addEventListener("click", (e) => {

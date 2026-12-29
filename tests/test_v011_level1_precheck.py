@@ -148,7 +148,7 @@ class TestV011Level1Precheck(unittest.TestCase):
         self.assertEqual(rep.blank_pages, [2])
         self.assertEqual(len(parts), 3)
         self.assertEqual([p.original_page_numbers for p in parts], [[1, 3], [4, 6], [7]])
-        self.assertIn("parte1di3", parts[0].filename)
+        self.assertIn("Parte 1 di 3", parts[0].filename)
 
     def test_singolo_mode_keeps_one_document_but_still_strips_blanks(self) -> None:
         pdf_bytes = _make_scan_pdf_from_images([_img_good_scan(), _img_blank_page(), _img_dark_scan()])

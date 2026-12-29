@@ -16,6 +16,7 @@ from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, SQ
 from backend.domain.rules_engine import list_rules
 from backend.domain.validators import check_recipient_matches_company, generate_company_aliases
 from backend.pipeline.gemini_client import (
+    clear_session_model_caches,
     discover_google_models,
     get_configured_ai_models,
     is_auto_pro_on_squaring_enabled,
@@ -152,6 +153,7 @@ def api_status() -> Dict[str, Any]:
 @router.post("/settings/api-key", dependencies=[Depends(verify_local_mutation)])
 def api_set_api_key(payload: ApiKeyPayload) -> Dict[str, Any]:
     set_api_key_in_db(payload.api_key)
+    clear_session_model_caches()
     _k, src = get_effective_api_key()
     return {"ok": True, "source": src}
 

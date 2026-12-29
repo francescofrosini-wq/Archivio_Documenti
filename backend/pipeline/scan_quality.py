@@ -493,7 +493,7 @@ def split_pdf_into_chunks(
         buf = io.BytesIO()
         writer.write(buf)
         part_label = f"parte {c_idx + 1}/{total_chunks}: pag. {sub_pages[0]}-{sub_pages[-1]}"
-        part_filename = f"{stem}_parte{c_idx + 1}di{total_chunks}_p{sub_pages[0]}-{sub_pages[-1]}{suffix}"
+        part_filename = f"{stem} - Parte {c_idx + 1} di {total_chunks} (pag. {sub_pages[0]}-{sub_pages[-1]}){suffix}"
         parts.append(
             ChunkPart(
                 chunk_index=c_idx + 1,

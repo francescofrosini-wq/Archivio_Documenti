@@ -7,12 +7,14 @@ import {
   DENSITY_KEY,
   FONT_FAMILY_KEY,
   FONT_KEY,
+  PANEL_CONTRAST_KEY,
   SHOW_TECH_KEY,
   SIDEBAR_CLOCK_KEY,
   SIDEBAR_PIN_KEY,
   THEME_KEY,
   applyFontFamily,
   applyFontSize,
+  applyPanelContrast,
   applyShortcutProfile,
   applyShowTechnical,
   applySidebarClockVisibility,
@@ -39,6 +41,11 @@ let lastQueueSignature = "";
 let lastServerUiPrefsSig = "";
 let wasActivityVisible = false;
 let beforeLeaveGuard = null;
+let statusPollTimer = null;
+let statusPollInFlight = false;
+
+const IDLE_POLL_MS = 15000;
+const ACTIVE_POLL_MS = 2500;
 
 const ctx = {
   lastStatus: null,
@@ -246,6 +253,7 @@ export async function refreshStatus() {
     if (currentRoute?.name === "inbox" && (qActive > 0 || d.activity?.active || queueChanged)) {
       await refreshInboxQueue(ctx);
     }
+    return qActive > 0 || Boolean(d.activity?.active) || Boolean(d.worker_running);
   } catch {
     const pill = document.getElementById("connStatusPill");
     if (pill) {
@@ -259,13 +267,42 @@ export async function refreshStatus() {
       dbPill.className = "conn-pill err";
       dbPill.title = "Connessione all'archivio locale assente";
     }
+    return false;
   }
 }
 
+function scheduleNextStatusPoll(delayMs = IDLE_POLL_MS) {
+  if (statusPollTimer) clearTimeout(statusPollTimer);
+  if (document.hidden) {
+    statusPollTimer = null;
+    return;
+  }
+  statusPollTimer = setTimeout(async () => {
+    if (document.hidden || statusPollInFlight) {
+      scheduleNextStatusPoll(IDLE_POLL_MS);
+      return;
+    }
+    statusPollInFlight = true;
+    let isBusy = false;
+    try {
+      isBusy = Boolean(await refreshStatus());
+    } finally {
+      statusPollInFlight = false;
+    }
+    scheduleNextStatusPoll(isBusy ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+  }, delayMs);
+}
+
 function isFileDrag(e) {
-  const types = e?.dataTransfer?.types;
-  if (!types) return false;
-  return Array.from(types).includes("Files");
+  const dt = e?.dataTransfer;
+  if (!dt) return false;
+  if (dt.types && Array.from(dt.types).some((t) => String(t).toLowerCase() === "files")) return true;
+  if (dt.items && Array.from(dt.items).some((it) => it && it.kind === "file")) return true;
+  return false;
+}
+
+function hideDragOverlay() {
+  document.getElementById("dragOverlay")?.classList.remove("active");
 }
 
 function initSidebarAndGlobals() {
@@ -316,20 +353,41 @@ function initSidebarAndGlobals() {
     await renderCurrentRoute();
   });
 
-  // Fix #1: dragOverlay solo su veri file trascinati dal sistema operativo, mai su link/bottoni/testo interni
-  window.addEventListener("dragover", (e) => {
+  // Drag & drop PDF globale sicuro: previene apertura nel browser e resetta l'overlay se si cambia scheda/finestra
+  window.addEventListener("dragenter", (e) => {
     if (!isFileDrag(e)) return;
     e.preventDefault();
     document.getElementById("dragOverlay")?.classList.add("active");
   });
-  window.addEventListener("dragleave", (e) => {
-    if (e.relatedTarget === null) document.getElementById("dragOverlay")?.classList.remove("active");
+  window.addEventListener("dragover", (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    document.getElementById("dragOverlay")?.classList.add("active");
   });
-  window.addEventListener("dragend", () => {
-    document.getElementById("dragOverlay")?.classList.remove("active");
+  window.addEventListener("dragleave", (e) => {
+    if (e.relatedTarget === null || e.clientX <= 0 || e.clientY <= 0) hideDragOverlay();
+  });
+  window.addEventListener("dragend", hideDragOverlay);
+  window.addEventListener("blur", hideDragOverlay);
+  window.addEventListener("focus", hideDragOverlay);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideDragOverlay();
+  });
+  document.addEventListener("visibilitychange", async () => {
+    hideDragOverlay();
+    if (document.hidden) {
+      if (statusPollTimer) {
+        clearTimeout(statusPollTimer);
+        statusPollTimer = null;
+      }
+      return;
+    }
+    const isBusy = Boolean(await refreshStatus());
+    scheduleNextStatusPoll(isBusy ? ACTIVE_POLL_MS : IDLE_POLL_MS);
   });
   window.addEventListener("drop", async (e) => {
-    document.getElementById("dragOverlay")?.classList.remove("active");
+    hideDragOverlay();
     if (!isFileDrag(e)) return;
     e.preventDefault();
     const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
@@ -339,10 +397,12 @@ function initSidebarAndGlobals() {
       if (!moved) return;
     }
     await handleBatchUpload(files, ctx);
+    scheduleNextStatusPoll(ACTIVE_POLL_MS);
   });
 
   onSyncEvent(async (msg) => {
     if (msg.type === "THEME_CHANGED") applyTheme(msg.payload?.mode || "dark", false);
+    if (msg.type === "CONTRAST_CHANGED") applyPanelContrast(msg.payload?.preset || "standard", false);
     if (msg.type === "FONT_CHANGED") applyFontSize(msg.payload?.preset || "normal", false);
     if (msg.type === "FONT_FAMILY_CHANGED") applyFontFamily(msg.payload?.family || "modern", false);
     if (msg.type === "DENSITY_CHANGED") applyTableDensity(msg.payload?.density || "normal", false);
@@ -365,6 +425,18 @@ function initSidebarAndGlobals() {
       await refreshStatus();
       if (currentRoute?.name === "documents") await loadDocumentsTable(ctx);
       if (currentRoute?.name === "reconcile") await loadReconcile(ctx);
+      if (msg.type === "SYNC_COMPLETED") {
+        if (currentRoute?.name === "inbox") await refreshInboxQueue(ctx);
+        if (currentRoute?.name === "rules") await loadRulesTable();
+        if (currentRoute?.name === "templates") await loadTemplatesTable();
+        if (currentRoute?.name === "trash" || currentRoute?.name === "document_detail") {
+          if (beforeLeaveGuard) {
+            toast("Archivio aggiornato (salva o chiudi prima di ricaricare questa scheda).");
+          } else {
+            await renderCurrentRoute();
+          }
+        }
+      }
     }
     if (msg.type === "QUEUE_UPDATED") {
       await refreshStatus();
@@ -376,6 +448,7 @@ function initSidebarAndGlobals() {
 }
 
 applyTheme(localStorage.getItem(THEME_KEY) || "dark", false);
+applyPanelContrast(localStorage.getItem(PANEL_CONTRAST_KEY) || "standard", false);
 applyFontSize(localStorage.getItem(FONT_KEY) || "normal", false);
 applyFontFamily(localStorage.getItem(FONT_FAMILY_KEY) || "modern", false);
 applyTableDensity(localStorage.getItem(DENSITY_KEY) || "normal", false);
@@ -384,5 +457,7 @@ applySidebarClockVisibility(localStorage.getItem(SIDEBAR_CLOCK_KEY) !== "0", fal
 initSidebarAndGlobals();
 updateSidebarClock();
 setInterval(updateSidebarClock, 30000);
-refreshStatus().then(() => renderCurrentRoute());
-setInterval(refreshStatus, 2500);
+refreshStatus().then(async (isBusy) => {
+  await renderCurrentRoute();
+  scheduleNextStatusPoll(isBusy ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+});

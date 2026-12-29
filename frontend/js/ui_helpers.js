@@ -4,6 +4,7 @@ import { formatLocalEuro } from "./formatters.js";
 import { broadcastEvent } from "./window_sync.js";
 
 export const THEME_KEY = "archivio_ui_theme";
+export const PANEL_CONTRAST_KEY = "archivio_ui_panel_contrast";
 export const FONT_KEY = "archivio_ui_font_size";
 export const FONT_FAMILY_KEY = "archivio_ui_font_family";
 export const DENSITY_KEY = "archivio_ui_table_density";
@@ -13,6 +14,7 @@ export const SIDEBAR_PIN_KEY = "archivio_ui_sidebar_pinned";
 export const SHORTCUT_PROFILE_KEY = "archivio_ui_shortcut_profile";
 export const FONT_PRESETS = { compact: "12px", normal: "13px", large: "14.5px", xlarge: "16px" };
 export const FONT_FAMILY_PRESETS = ["modern", "classic", "readable", "tech"];
+export const PANEL_CONTRAST_PRESETS = ["soft", "standard", "high"];
 
 let confirmResolver = null;
 
@@ -159,6 +161,15 @@ export function applyTheme(mode, shouldBroadcast = false) {
   if (btn) btn.textContent = isLight ? "☀️" : "🌙";
   localStorage.setItem(THEME_KEY, m);
   if (shouldBroadcast) broadcastEvent("THEME_CHANGED", { mode: m });
+}
+
+export function applyPanelContrast(preset, shouldBroadcast = false) {
+  const p = PANEL_CONTRAST_PRESETS.includes(preset) ? preset : "standard";
+  document.body.classList.remove("contrast-soft", "contrast-high");
+  if (p === "soft") document.body.classList.add("contrast-soft");
+  if (p === "high") document.body.classList.add("contrast-high");
+  localStorage.setItem(PANEL_CONTRAST_KEY, p);
+  if (shouldBroadcast) broadcastEvent("CONTRAST_CHANGED", { preset: p });
 }
 
 export function applyFontSize(preset, shouldBroadcast = false) {

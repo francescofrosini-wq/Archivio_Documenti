@@ -203,7 +203,9 @@ def build_extraction_prompt(templates_block: Optional[str] = None, free_reading:
         "In caso di dubbio usa 'DA_REVISIONARE' (o 'FATTURA', 'NOTA_CREDITO', 'BOLLA_RESO', 'CONTO_VISIONE', 'OFFERTA', 'PREVENTIVO', 'LISTINO'). "
         "8) VALUTA E AREA FISCALE: rileva la valuta (EUR, USD, GBP, CHF...) e l'area fiscale del fornitore (IT, UE, EXTRA_UE). "
         "9) QUALITÀ E NOTE A MANO: valuta qualita_scansione (BUONA, SCARSA, ILLEGGIBILE) con eventuale nota_scansione, "
-        "e se sul bordo del foglio ci sono scritte a matita/penna (es. nome cliente/cantiere) riportale in nota_a_mano."
+        "e se sul bordo del foglio ci sono scritte a matita/penna (es. nome cliente/cantiere) riportale in nota_a_mano. "
+        "10) COMPLETEZZA RIGHE (OBBLIGATORIO): estrai SEMPRE tutte le righe articolo di ogni documento dalla prima all'ultima "
+        "senza mai omettere, tagliare, raggruppare o riassumere righe, verificando che la somma torni con imponibile/totale."
     )
     if free_reading:
         return prompt + "\n\nLETTURA LIBERA: analizza il layout visivo da zero senza assumere uno schema colonne preesistente."

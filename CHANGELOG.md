@@ -4,6 +4,18 @@ Tutte le modifiche rilevanti del progetto vengono annotate qui in italiano chiar
 
 ---
 
+## [0.1.4] — 2026-12-29 (Reset, Sync Multi-PC, Chiave AI in Ingresso, Codice Plico & Fix Smart Merge Multi-Pagina)
+### Corretto e migliorato
+- **Reset Archivio più chiaro e completo:** pulisce anche `document_snapshots`, usa `withBusy` e `try/catch` con toast d'errore esplicito, ricarica la tabella log dopo il reset e avvisa che i PDF già archiviati su disco e la cartella Sync condivisa restano intatti.
+- **Sync 2 PC (Casa ↔ Ufficio):** `resolve_archived_path()` riconverte i percorsi provenienti dall'altro PC dopo l'ultimo segmento `archivio_documenti` (mantenendo intatta la protezione anti path-traversal); `SYNC_COMPLETED` aggiorna le viste aperte rispettando `beforeLeaveGuard` per non perdere modifiche non salvate.
+- **Chiave Gemini AI mancante & rilancio 1-clic:** banner evidente in *Ingresso* quando manca la chiave; i PDF caricati restano in coda (`IN_CODA`) senza fallire tutti i tentativi; al salvataggio della chiave viene pulita la cache di sessione dei modelli (`clear_session_model_caches()`) e proposta la conferma 1-clic **`▶ Avvia elaborazione ora`** (`POST /api/queue/start-ready`) che riprende solo job `IN_CODA` ed errori di chiave Gemini mancante (lasciando fermi eventuali altri errori).
+- **Codice univoco plico (`PL-YYYYMMDD-HHMM-XXXX`):** salvato in `job_queue.batch_id` e in `documenti.extra_json` (zero migrazioni DB) e mostrato in *Ingresso / Coda*, nella copia riepilogo e nei dettagli tecnici del documento.
+- **Fix critico Smart Merge multi-pagina intra-plico:** quando pagina 1 di un DDT nello stesso plico viene salvata con `stato = "OK"`, le pagine successive con lo stesso `batch_id` vengono ora fuse regolarmente senza perdita di righe; resta invariato il blocco di sicurezza per documenti chiusi con lucchetto (`locked_at`) o provenienti da altri plichi/giri.
+- **Fix critico template su plichi multi-fornitore & completezza righe:** abbinamento `template_usato_id` e statistiche `record_template_outcome` spostati **per singolo documento estratto** (azzerando la contaminazione cross-fornitore Comoli → Pancani/Utensilferramenta/QUA.D.R.A./Hilti); split pagina-per-pagina esteso ai PDF `MISTO` in modalità `AUTO`; aggiunta regola esplicita `10) COMPLETEZZA RIGHE` anti-troncamento nel prompt e nomi parti leggibili (` - Parte 1 di 2 (pag. 1-25).pdf`).
+- **UI/UX, drag & drop, polling e standard form automatici:** fix drag & drop (`dragenter`, `dropEffect`, reset `#dragOverlay` su `blur`/`focus`/`visibilitychange`/`Escape`); polling adattivo (`2,5s` attivo / `15s` inattivo / fermo a scheda nascosta); bottone precontrollo `Metti in coda in attesa` con `AI: OFF` + guardia uscita/refresh; popup chiave AI snello con redirect automatico su `/ingresso` (con controllo modifiche non salvate); nota inline *Reset Archivio*; selettore **`Contrasto pannelli (Scuro)`** (`Morbido · Standard · Alto contrasto`) con `BroadcastChannel`; normalizzati tutti i 10 campi senza `id`/`name`, aggiunto campo `username` nascosto su `#apiKeyForm` e introdotto il test guardiano permanente `tests/test_frontend_form_a11y.py` (`84/84` test verdi).
+
+---
+
 ## [0.1.3] — 2026-12-29 (Blindatura Audit Indipendente: Sync, Regole 1–5, Coda, API & UI)
 ### Corretto e blindato
 - **Dati, Sync 2 PC & Cestino (`m006`, `SCHEMA_VERSION = 6`):**

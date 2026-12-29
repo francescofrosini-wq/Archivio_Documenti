@@ -191,10 +191,11 @@ def run_db_maintenance(retention_days: int = 90) -> Dict[str, Any]:
 
 
 def reset_database(include_rules: bool = False, include_settings: bool = False) -> Dict[str, Any]:
-    """Azzera documenti e log in sicurezza dopo aver creato un backup completo."""
+    """Azzera documenti, snapshot, coda e log in sicurezza dopo un backup (PDF su disco e Sync restano intatti)."""
     backup = create_db_backup(keep=15, reason="pre_reset")
     with get_conn() as conn:
         conn.execute("DELETE FROM righe")
+        conn.execute("DELETE FROM document_snapshots")
         conn.execute("DELETE FROM documenti")
         conn.execute("DELETE FROM job_queue")
         conn.execute("DELETE FROM logs")
@@ -207,6 +208,7 @@ def reset_database(include_rules: bool = False, include_settings: bool = False) 
     msg = (
         f"Database azzerato (regole={'SÌ' if include_rules else 'NO'}, "
         f"impostazioni={'SÌ' if include_settings else 'NO'}). "
+        f"I PDF su disco e la cartella Sync restano intatti. "
         f"Backup: {backup.name if backup else 'N/D'}."
     )
     add_log("WARN", "DB", msg)
@@ -233,9 +235,10 @@ def find_document_by_sha256(sha256_hex: str) -> Optional[Dict[str, Any]]:
 
 
 def _enrich_doc_extra(doc: Dict[str, Any]) -> Dict[str, Any]:
-    """Espone in modo leggibile auto_corrections, destinatario_originale e flag lucchetto/cestino."""
+    """Espone in modo leggibile auto_corrections, destinatario_originale, batch_id e flag lucchetto/cestino."""
     corrs: List[str] = []
     dest_orig = ""
+    batch_id = ""
     raw_extra = doc.get("extra_json")
     if raw_extra:
         try:
@@ -244,12 +247,15 @@ def _enrich_doc_extra(doc: Dict[str, Any]) -> Dict[str, Any]:
                 if isinstance(obj.get("auto_corrections"), list):
                     corrs = [str(x) for x in obj["auto_corrections"] if str(x).strip()]
                 dest_orig = str(obj.get("destinatario_originale") or "")
+                batch_id = str(obj.get("batch_id") or "").strip()
         except Exception:
             corrs = []
     doc["auto_corrections"] = corrs
     doc["auto_corrections_count"] = len(corrs)
     if dest_orig:
         doc["destinatario_originale"] = dest_orig
+    if batch_id:
+        doc["batch_id"] = batch_id
     doc["is_locked"] = bool(str(doc.get("locked_at") or "").strip())
     doc["is_deleted"] = bool(str(doc.get("deleted_at") or "").strip())
     return doc

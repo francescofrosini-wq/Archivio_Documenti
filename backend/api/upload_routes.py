@@ -27,7 +27,9 @@ from backend.pipeline.job_queue import (
     mark_job_completed,
     mark_job_failed,
     retry_failed_jobs,
+    retry_missing_key_and_pending_jobs,
 )
+from backend.storage.secrets_dpapi import get_effective_api_key
 from backend.pipeline.local_screening import IncomingFile, screen_and_sort_batch, validate_pdf_integrity
 from backend.pipeline.pdf_splitter import prepare_pdf_groups
 from backend.pipeline.scan_quality import analyze_pdf_quality, split_pdf_into_chunks
@@ -105,11 +107,32 @@ def _invoke_extract_group(grp: Any, force_pro: bool = False, templates_block: Op
         return extract_prepared_group_with_flash(grp, force_pro=force_pro)
 
 
-def _extract_group_two_speed(grp: Any, force_pro: bool = False) -> tuple[Any, str, float, Optional[int], str]:
-    """Selezione Template a 2 velocità + 2° passaggio mirato Flash + fallback opzionale Gemini PRO su SQUADRATURA."""
+def _resolve_template_for_doc(
+    doc_ext: Any,
+    all_tpls: List[Dict[str, Any]],
+    applied_tpl_ids: Set[int],
+) -> tuple[Optional[int], str]:
+    """Abbina un template SOLO al singolo documento estratto se presente nel prompt effettivo."""
+    if not applied_tpl_ids or not all_tpls:
+        return None, ""
+    matched = find_targeted_templates_for_vendor(
+        doc_ext.fornitore,
+        doc_ext.tipo_documento,
+        templates=all_tpls,
+    )
+    for tpl in matched:
+        tid = tpl.get("id")
+        if tid is not None and int(tid) in applied_tpl_ids:
+            label = str(tpl.get("fornitore_label") or tpl.get("fornitore_key") or "").strip()
+            return int(tid), label
+    return None, ""
+
+
+def _extract_group_two_speed(grp: Any, force_pro: bool = False) -> tuple[Any, str, float, List[Dict[str, Any]], Set[int]]:
+    """Selezione Template a 2 velocità + 2° passaggio mirato Flash (mai cross-fornitore) + fallback opzionale PRO."""
     all_tpls = list_templates(only_approved=True, only_active=True)
     initial_tpls, strategy = select_initial_templates(grp.extracted_text, templates=all_tpls)
-    initial_ids = {int(t["id"]) for t in initial_tpls if t.get("id") is not None}
+    applied_tpl_ids: Set[int] = {int(t["id"]) for t in initial_tpls if t.get("id") is not None}
     tpl_block = format_templates_block(initial_tpls)
 
     extracted, model_name, elapsed = _invoke_extract_group(
@@ -117,14 +140,9 @@ def _extract_group_two_speed(grp: Any, force_pro: bool = False) -> tuple[Any, st
         force_pro=force_pro,
         templates_block=tpl_block,
     )
-    used_tpl_id: Optional[int] = None
-    used_tpl_label = ""
-    if strategy == "LOCAL_VENDOR_MATCH" and initial_tpls:
-        used_tpl_id = int(initial_tpls[0]["id"])
-        used_tpl_label = str(initial_tpls[0].get("fornitore_label") or initial_tpls[0].get("fornitore_key") or "")
 
-    # Velocità 2 (scansioni pure): se 1° giro dà SQUADRATURA/DA_REVISIONARE e il fornitore ha template non inclusi -> 2° giro mirato!
-    if strategy == "SCAN_TOP_USED" and extracted.documenti:
+    # Velocità 2 (scansioni pure / doc singolo): se 1° giro dà SQUADRATURA/DA_REVISIONARE e il fornitore ha template non inclusi -> 2° giro mirato!
+    if strategy == "SCAN_TOP_USED" and len(extracted.documenti) == 1:
         first_doc = extracted.documenti[0]
         is_sq, is_rev = _estimate_doc_needs_retry(first_doc)
         matched_vendor_tpls = find_targeted_templates_for_vendor(
@@ -133,9 +151,7 @@ def _extract_group_two_speed(grp: Any, force_pro: bool = False) -> tuple[Any, st
             templates=all_tpls,
         )
         if matched_vendor_tpls:
-            used_tpl_id = int(matched_vendor_tpls[0]["id"])
-            used_tpl_label = str(matched_vendor_tpls[0].get("fornitore_label") or matched_vendor_tpls[0].get("fornitore_key") or "")
-            missing_from_round1 = [t for t in matched_vendor_tpls if int(t["id"]) not in initial_ids]
+            missing_from_round1 = [t for t in matched_vendor_tpls if int(t["id"]) not in applied_tpl_ids]
             if (is_sq or is_rev) and missing_from_round1:
                 add_log(
                     "INFO",
@@ -150,6 +166,7 @@ def _extract_group_two_speed(grp: Any, force_pro: bool = False) -> tuple[Any, st
                 )
                 elapsed = round(elapsed + elapsed2, 2)
                 tpl_block = targeted_block
+                applied_tpl_ids = {int(t["id"]) for t in matched_vendor_tpls if t.get("id") is not None}
 
     # Fallback automatico a Gemini PRO sulle SQUADRATURE (solo se l'utente ha acceso la spunta in Impostazioni!)
     if not force_pro and is_auto_pro_on_squaring_enabled() and extracted.documenti:
@@ -166,7 +183,7 @@ def _extract_group_two_speed(grp: Any, force_pro: bool = False) -> tuple[Any, st
             except Exception as exc:
                 add_log("WARN", "AI_PRO", f"Fallback automatico Gemini PRO fallito (mantengo risultato Flash): {exc}")
 
-    return extracted, model_name, elapsed, used_tpl_id, used_tpl_label
+    return extracted, model_name, elapsed, all_tpls, applied_tpl_ids
 
 
 def _is_missing_header_val(val: str) -> bool:
@@ -264,15 +281,17 @@ def _process_single_job(
                     motivo_extra=grp.note,
                     extracted_text=grp.extracted_text,
                     source_channel=str(job.get("source_channel") or "UPLOAD"),
+                    batch_id=str(job.get("batch_id") or ""),
                 )
                 created_ids.append(doc_id)
                 prev_continuation = None
                 continue
 
-            extracted, model_name, _elapsed, used_tpl_id, used_tpl_label = _extract_group_two_speed(
+            extracted, model_name, _elapsed, all_tpls, applied_tpl_ids = _extract_group_two_speed(
                 grp, force_pro=force_pro
             )
             for doc_ext in extracted.documenti:
+                used_tpl_id, used_tpl_label = _resolve_template_for_doc(doc_ext, all_tpls, applied_tpl_ids)
                 fornitore_val = doc_ext.fornitore
                 numero_val = doc_ext.numero_documento
                 tipo_norm = normalize_tipo_doc(doc_ext.tipo_documento, fallback="DA_REVISIONARE")
@@ -354,6 +373,7 @@ def _process_single_job(
                     nota_a_mano=doc_ext.nota_a_mano,
                     template_usato_id=used_tpl_id,
                     template_layout_warning=layout_warn_msg,
+                    batch_id=str(job.get("batch_id") or ""),
                 )
                 if used_tpl_id:
                     record_template_outcome(used_tpl_id, success=(saved_stato == "OK"))
@@ -671,8 +691,18 @@ async def api_upload_batch(
         msg += " " + " ".join(chunked_notices)
 
     sync_exec: Optional[Dict[str, Any]] = None
+    _api_key, key_src = get_effective_api_key()
+    missing_api_key = key_src == "NONE" or not _api_key
     if summary["ready_for_processing"] > 0:
-        if sync_mode:
+        if missing_api_key and not sync_mode:
+            warn_msg = (
+                f"Plico {enq['batch_id']}: {summary['ready_for_processing']} file salvati in attesa. "
+                "Manca la chiave Gemini AI nelle Impostazioni: appena la inserisci potrai avviare subito l'elaborazione."
+            )
+            msg = warn_msg
+            add_log("WARN", "JOB_QUEUE", warn_msg)
+            set_activity(False, "IN_ATTESA_API", warn_msg, 0)
+        elif sync_mode:
             sync_exec = process_pending_queue_sync(
                 batch_id=enq["batch_id"],
                 force_pro=force_pro,
@@ -693,6 +723,7 @@ async def api_upload_batch(
     return {
         "ok": True,
         "batch_id": enq["batch_id"],
+        "missing_api_key": bool(missing_api_key),
         "summary": summary,
         "chunked_notices": chunked_notices,
         "ordered_queue": ordered_preview,
@@ -774,6 +805,37 @@ def api_queue_retry_failed(batch_id: Optional[str] = Query(default=None)) -> Dic
     if retried > 0:
         start_queue_worker_if_needed()
     return {"ok": True, "retried": retried, "message": f"Rimessi in coda {retried} file."}
+
+
+@router.post("/queue/start-ready", dependencies=[Depends(verify_local_mutation)])
+def api_queue_start_ready(batch_id: Optional[str] = Query(default=None)) -> Dict[str, Any]:
+    """Riprende solo job IN_CODA ed errori per chiave Gemini mancante (lascia fermi gli altri errori)."""
+    api_key, key_src = get_effective_api_key()
+    if not api_key or key_src == "NONE":
+        return {
+            "ok": False,
+            "missing_api_key": True,
+            "started": False,
+            "retried_missing_key": 0,
+            "pending_count": int(get_queue_counts(batch_id=batch_id).get("in_coda") or 0),
+            "message": "Inserisci prima la chiave Gemini AI in Impostazioni.",
+        }
+    res = retry_missing_key_and_pending_jobs(batch_id=batch_id)
+    started = False
+    if res["pending_count"] > 0:
+        started = start_queue_worker_if_needed()
+    return {
+        "ok": True,
+        "missing_api_key": False,
+        "started": started,
+        **res,
+        "message": (
+            f"Elaborazione avviata su {res['pending_count']} file in attesa"
+            + (f" ({res['retried_missing_key']} ripresi dopo inserimento chiave AI)." if res["retried_missing_key"] else ".")
+            if res["pending_count"] > 0
+            else "Nessun file in attesa o fermato per chiave AI mancante."
+        ),
+    }
 
 
 @router.post("/jobs/{job_id}/force-send", dependencies=[Depends(verify_local_mutation)])

@@ -50,6 +50,28 @@ body.theme-light {
   color-scheme: light;
 }
 
+/* Preset Contrasto Pannelli (Tema Scuro: Morbido / Standard / Alto contrasto) */
+body:not(.theme-light).contrast-soft {
+  --bg: #0c1220;
+  --sidebar-bg: #0f1626;
+  --panel: #101726;
+  --panel-alt: #182235;
+  --input-bg: #0d1424;
+  --border: #263246;
+}
+
+body:not(.theme-light).contrast-high {
+  --bg: #060a14;
+  --sidebar-bg: #0d1424;
+  --panel: #172133;
+  --panel-alt: #243249;
+  --input-bg: #0d1526;
+  --border: #5b6f8d;
+  --muted: #b6c3d4;
+  --scroll-thumb: #5b6f8d;
+  --scroll-thumb-hover: #7c93b5;
+}
+
 /* 4 Preset Font Family 100% offline */
 body.font-modern { --ui-font-family: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
 body.font-classic { --ui-font-family: Georgia, "Times New Roman", "Liberation Serif", serif; }

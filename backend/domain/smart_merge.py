@@ -70,6 +70,7 @@ def save_extracted_document(
     template_layout_warning: str = "",
     evidenza_trasporto: str = "",
     is_scan: bool = False,
+    batch_id: str = "",
     azienda_id: str = DEFAULT_AZIENDA_ID,
 ) -> Tuple[int, str, bool]:
     """Salva o unisce (Smart Merge) un documento applicando regole contabili, regole post-Gemini (anche su scansioni) e tracciamento correzioni."""
@@ -171,7 +172,7 @@ def save_extracted_document(
                     )
         if existing is None:
             existing = conn.execute(
-                "SELECT id, stato, pdf_path, locked_at FROM documenti WHERE ddt_key = ? AND COALESCE(deleted_at, '') = ''",
+                "SELECT id, stato, pdf_path, locked_at, extra_json FROM documenti WHERE ddt_key = ? AND COALESCE(deleted_at, '') = ''",
                 (ddt_key,),
             ).fetchone()
 
@@ -199,13 +200,30 @@ def save_extracted_document(
                 )
                 return doc_id, str(existing["stato"] or "OK"), False
             if str(existing["stato"] or "").upper() == "OK":
+                existing_batch_id = ""
+                if "extra_json" in existing.keys() and existing["extra_json"]:
+                    try:
+                        ex_obj = json.loads(existing["extra_json"])
+                        if isinstance(ex_obj, dict):
+                            existing_batch_id = str(ex_obj.get("batch_id") or "").strip()
+                    except Exception:
+                        existing_batch_id = ""
+                incoming_batch_id = str(batch_id or "").strip()
+                same_active_batch = bool(incoming_batch_id and existing_batch_id == incoming_batch_id)
+                if not same_active_batch:
+                    add_log(
+                        "WARN",
+                        "SMART_MERGE",
+                        f"Doc #{doc_id} ({ddt_key[:12]}) già confermato OK: fusione automatica bloccata per sicurezza.",
+                        documento_id=doc_id,
+                    )
+                    return doc_id, "OK", False
                 add_log(
-                    "WARN",
+                    "INFO",
                     "SMART_MERGE",
-                    f"Doc #{doc_id} ({ddt_key[:12]}) già confermato OK: fusione automatica bloccata per sicurezza.",
+                    f"Doc #{doc_id} ({ddt_key[:12]}): fusione intra-plico consentita ({incoming_batch_id}).",
                     documento_id=doc_id,
                 )
-                return doc_id, "OK", False
 
             merged = True
             final_pdf_path = merge_pdf_files(existing["pdf_path"], pdf_path, doc_id)
@@ -346,6 +364,11 @@ def save_extracted_document(
             extra_obj["auto_corrections"] = combined_corr
         else:
             extra_obj["auto_corrections"] = auto_corrections
+        batch_clean = str(batch_id or "").strip()
+        if batch_clean and not extra_obj.get("batch_id"):
+            extra_obj["batch_id"] = batch_clean
+        elif batch_clean and not existing:
+            extra_obj["batch_id"] = batch_clean
         # Normalizzazione automatica Destinatario quando corrisponde alla propria azienda (V012-02)
         comp_official_name = str(prof.get("nome") or "").strip()
         if ok_comp and comp_official_name and destinatario_nome and destinatario_nome.strip() != comp_official_name:
