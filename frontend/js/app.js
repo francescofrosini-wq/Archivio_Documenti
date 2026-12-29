@@ -32,6 +32,7 @@ import { handleBatchUpload, refreshInboxQueue, renderInboxView } from "./views/i
 import { loadReconcile, renderReconcileView } from "./views/reconcile_view.js";
 import { loadRulesTable, loadTemplatesTable, renderRulesView, renderTemplatesView } from "./views/rules_templates_view.js";
 import { renderSettingsView } from "./views/settings_view.js";
+import { describeEncryptedSyncState, hasPendingRecoveryKey } from "./views/sync_encrypted_panel.js";
 import { renderTrashView } from "./views/trash_view.js";
 import { onSyncEvent, openInNewWindow } from "./window_sync.js";
 
@@ -208,26 +209,44 @@ export async function refreshStatus() {
     const syncDot = document.getElementById("syncStatusDot");
     const syncBar = document.getElementById("syncAlertBar");
     const syncText = document.getElementById("syncAlertText");
+    const encSt = d.sync_enc_status || {};
     const st = d.sync_status || {};
-    if (syncDot) {
-      if (!st.configured) {
-        syncDot.textContent = "Sync: OFF";
-        syncDot.className = "sync-dot";
-      } else if (st.remote_schema_newer || !st.checksum_valid || st.conflict_risk) {
-        syncDot.textContent = "Sync: ⚠️";
-        syncDot.className = "sync-dot err";
-      } else if (st.remote_newer) {
-        syncDot.textContent = "Sync: Nuovo";
-        syncDot.className = "sync-dot warn";
-      } else {
-        syncDot.textContent = "Sync: OK";
-        syncDot.className = "sync-dot ok";
+    if (encSt.configured) {
+      const desc = describeEncryptedSyncState(encSt);
+      const dotCls = desc.dot === "ok" ? "ok" : (desc.dot === "warn" ? "warn" : (desc.dot === "err" ? "err" : ""));
+      if (syncDot) {
+        syncDot.textContent = desc.short;
+        syncDot.className = dotCls ? `sync-dot ${dotCls}` : "sync-dot";
+        syncDot.title = `${desc.label}${encSt.message ? ` — ${encSt.message}` : ""}`;
       }
-    }
-    if (syncBar && syncText) {
-      const showAlert = Boolean(st.configured && (st.remote_newer || st.remote_schema_newer || st.conflict_risk));
-      syncBar.classList.toggle("hidden", !showAlert);
-      if (showAlert) syncText.textContent = `🔄 ${st.message || "Aggiornamento Sync disponibile"}`;
+      if (syncBar && syncText) {
+        const encState = String(encSt.state || "").toUpperCase();
+        const showAlert = ["AGGIORNAMENTO_DISPONIBILE", "CONFLITTO_REALE", "INCOMPATIBILE", "BLOCCATO"].includes(encState);
+        syncBar.classList.toggle("hidden", !showAlert);
+        if (showAlert) syncText.textContent = `${desc.label} — ${encSt.message || "Controlla Impostazioni Sync cifrato"}`;
+      }
+    } else {
+      if (syncDot) {
+        if (!st.configured) {
+          syncDot.textContent = "Sync: OFF";
+          syncDot.className = "sync-dot";
+        } else if (st.remote_schema_newer || !st.checksum_valid || st.conflict_risk) {
+          syncDot.textContent = "Sync: ⚠️";
+          syncDot.className = "sync-dot err";
+        } else if (st.remote_newer) {
+          syncDot.textContent = "Sync: Nuovo";
+          syncDot.className = "sync-dot warn";
+        } else {
+          syncDot.textContent = "Sync: OK";
+          syncDot.className = "sync-dot ok";
+        }
+        syncDot.title = st.message || "Stato Sync 2 PC";
+      }
+      if (syncBar && syncText) {
+        const showAlert = Boolean(st.configured && (st.remote_newer || st.remote_schema_newer || st.conflict_risk));
+        syncBar.classList.toggle("hidden", !showAlert);
+        if (showAlert) syncText.textContent = `🔄 ${st.message || "Aggiornamento Sync disponibile"}`;
+      }
     }
 
     const qSig = JSON.stringify([
@@ -351,6 +370,14 @@ function initSidebarAndGlobals() {
       }
     }
     await renderCurrentRoute();
+  });
+
+  window.addEventListener("beforeunload", (e) => {
+    const encSt = ctx.lastStatus?.sync_enc_status;
+    if (hasPendingRecoveryKey() || (encSt?.configured && String(encSt.state || "").toUpperCase() === "DA_INVIARE")) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
   });
 
   // Drag & drop PDF globale sicuro: previene apertura nel browser e resetta l'overlay se si cambia scheda/finestra

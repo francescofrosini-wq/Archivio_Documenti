@@ -58,6 +58,10 @@ _AUTO_UNLOCK_FAILED: Dict[str, str] = {
     "vault_id": "",
     "reason": "",
 }
+_MANUAL_LOCKED: Dict[str, str] = {
+    "folder": "",
+    "vault_id": "",
+}
 
 
 class EncFolderPayload(BaseModel):
@@ -136,7 +140,7 @@ def _clear_auto_unlock_failed() -> None:
         _AUTO_UNLOCK_FAILED["reason"] = ""
 
 
-def _clear_vault_cache() -> None:
+def _clear_vault_cache(*, clear_manual_lock: bool = True) -> None:
     with _CACHE_LOCK:
         _VAULT_CACHE["folder"] = ""
         _VAULT_CACHE["vault_id"] = ""
@@ -147,6 +151,9 @@ def _clear_vault_cache() -> None:
         _AUTO_UNLOCK_FAILED["folder"] = ""
         _AUTO_UNLOCK_FAILED["vault_id"] = ""
         _AUTO_UNLOCK_FAILED["reason"] = ""
+        if clear_manual_lock:
+            _MANUAL_LOCKED["folder"] = ""
+            _MANUAL_LOCKED["vault_id"] = ""
 
 
 def _set_vault_cache(folder: str, vault_id: str, vault_key: bytes) -> None:
@@ -160,6 +167,8 @@ def _set_vault_cache(folder: str, vault_id: str, vault_key: bytes) -> None:
         _AUTO_UNLOCK_FAILED["folder"] = ""
         _AUTO_UNLOCK_FAILED["vault_id"] = ""
         _AUTO_UNLOCK_FAILED["reason"] = ""
+        _MANUAL_LOCKED["folder"] = ""
+        _MANUAL_LOCKED["vault_id"] = ""
 
 
 def _paths_overlap(a: Path, b: Path) -> bool:
@@ -219,6 +228,8 @@ def _resolve_unlocked_key(
             return bytes(_VAULT_CACHE["vault_key"]), vault, ""
 
     with _CACHE_LOCK:
+        if _MANUAL_LOCKED["folder"] == folder and _MANUAL_LOCKED["vault_id"] == vault_id:
+            return None, vault, "Vault bloccato manualmente: inserisci la Recovery Key o la passphrase per sbloccarlo."
         if (
             _AUTO_UNLOCK_FAILED["folder"] == folder
             and _AUTO_UNLOCK_FAILED["vault_id"] == vault_id
@@ -402,7 +413,7 @@ def api_sync_enc_init(payload: EncInitPayload) -> Any:
     if kdf_mode == KDF_MODE_ARGON2ID:
         if not secret_val or secret_val != confirm_val:
             return JSONResponse(status_code=400, content={"ok": False, "detail": "Le due passphrase non coincidono."})
-    elif secret_val and secret_val != confirm_val:
+    elif (secret_val or confirm_val) and secret_val != confirm_val:
         return JSONResponse(status_code=400, content={"ok": False, "detail": "Conferma la Recovery Key manuale (i due campi non coincidono)."})
 
     try:
@@ -419,10 +430,19 @@ def api_sync_enc_init(payload: EncInitPayload) -> Any:
     final_secret = generated_rk if kdf_mode == KDF_MODE_RECOVERY else secret_val
     if payload.reset_local_link:
         save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env=active_env))
-    if payload.remember_local and final_secret:
-        set_sync_vault_secret(final_secret)
-    else:
-        set_sync_vault_secret("")
+    dpapi_saved = True
+    warning = ""
+    try:
+        if payload.remember_local and final_secret:
+            set_sync_vault_secret(final_secret)
+        else:
+            set_sync_vault_secret("")
+    except Exception as exc:
+        dpapi_saved = False
+        warning = (
+            f"Vault creato sul cloud, ma il salvataggio locale Windows DPAPI è fallito ({exc}). "
+            "Salva subito la chiave in un luogo sicuro fuori dalla cartella Sync."
+        )
     _set_vault_cache(folder, vault["vault_id"], vk)
     db.add_log("INFO", "SYNC_ENC", f"Vault cifrato inizializzato ({kdf_mode}, env={active_env}).")
     return {
@@ -431,6 +451,8 @@ def api_sync_enc_init(payload: EncInitPayload) -> Any:
         "env": active_env,
         "kdf_mode": kdf_mode,
         "recovery_key": generated_rk if kdf_mode == KDF_MODE_RECOVERY else None,
+        "dpapi_saved": dpapi_saved,
+        "warning": warning,
         "status": get_sync_enc_summary(deep=False, use_cache=False),
     }
 
@@ -466,13 +488,28 @@ def api_sync_enc_link(payload: EncLinkPayload) -> Any:
 
     if payload.reset_local_link:
         save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env=active_env))
-    if payload.remember_local:
-        set_sync_vault_secret(secret_val)
-    else:
-        set_sync_vault_secret("")
+    dpapi_saved = True
+    warning = ""
+    try:
+        if payload.remember_local:
+            set_sync_vault_secret(secret_val)
+        else:
+            set_sync_vault_secret("")
+    except Exception as exc:
+        dpapi_saved = False
+        warning = (
+            f"PC collegato al vault, ma il salvataggio locale Windows DPAPI è fallito ({exc}). "
+            "Dovrai reinserire la chiave al prossimo riavvio finché DPAPI non sarà disponibile."
+        )
     _set_vault_cache(folder, vault["vault_id"], vk)
     db.add_log("INFO", "SYNC_ENC", f"PC collegato al vault cifrato ({vault['kdf_mode']}, env={active_env}).")
-    return {"ok": True, "vault_id": vault["vault_id"], "status": get_sync_enc_summary(deep=False, use_cache=False)}
+    return {
+        "ok": True,
+        "vault_id": vault["vault_id"],
+        "dpapi_saved": dpapi_saved,
+        "warning": warning,
+        "status": get_sync_enc_summary(deep=False, use_cache=False),
+    }
 
 
 @router.post("/unlock", dependencies=[Depends(verify_local_mutation)])
@@ -496,18 +533,50 @@ def api_sync_enc_unlock(payload: EncUnlockPayload) -> Any:
     finally:
         _UNLOCK_LOCK.release()
 
-    if payload.remember_local:
-        set_sync_vault_secret(secret_val)
+    dpapi_saved = True
+    warning = ""
+    try:
+        if payload.remember_local:
+            set_sync_vault_secret(secret_val)
+    except Exception as exc:
+        dpapi_saved = False
+        warning = (
+            f"Vault sbloccato in RAM, ma il salvataggio locale Windows DPAPI è fallito ({exc}). "
+            "Dovrai reinserire la chiave al prossimo riavvio."
+        )
     _set_vault_cache(folder, vault["vault_id"], vk)
-    return {"ok": True, "status": get_sync_enc_summary(deep=False, use_cache=False)}
+    return {
+        "ok": True,
+        "dpapi_saved": dpapi_saved,
+        "warning": warning,
+        "status": get_sync_enc_summary(deep=False, use_cache=False),
+    }
 
 
 @router.post("/lock", dependencies=[Depends(verify_local_mutation)])
 def api_sync_enc_lock(payload: EncLockPayload) -> Dict[str, Any]:
-    _clear_vault_cache()
+    folder, transport, _err = _resolve_folder_and_transport()
+    cached_folder = ""
+    cached_vault_id = ""
+    with _CACHE_LOCK:
+        cached_folder = str(_VAULT_CACHE["folder"] or "")
+        cached_vault_id = str(_VAULT_CACHE["vault_id"] or "")
+    target_vault_id = cached_vault_id if cached_folder == folder else ""
+    if not target_vault_id and transport is not None:
+        try:
+            raw_v = transport.read_vault()
+            if isinstance(raw_v, dict):
+                target_vault_id = str(raw_v.get("vault_id") or "")
+        except TransportError:
+            target_vault_id = ""
+    _clear_vault_cache(clear_manual_lock=bool(payload.forget_local))
     if payload.forget_local:
         set_sync_vault_secret("")
-    return {"ok": True, "status": get_sync_enc_summary()}
+    elif folder and target_vault_id:
+        with _CACHE_LOCK:
+            _MANUAL_LOCKED["folder"] = folder
+            _MANUAL_LOCKED["vault_id"] = target_vault_id
+    return {"ok": True, "status": get_sync_enc_summary(deep=False, use_cache=False)}
 
 
 @router.post("/export", dependencies=[Depends(verify_local_mutation)])
@@ -575,7 +644,7 @@ def api_sync_enc_rotate(payload: EncRotatePayload) -> Any:
     if new_mode == KDF_MODE_ARGON2ID:
         if not new_secret or new_secret != confirm_val:
             return JSONResponse(status_code=400, content={"ok": False, "detail": "Le due nuove passphrase non coincidono."})
-    elif new_secret and new_secret != confirm_val:
+    elif (new_secret or confirm_val) and new_secret != confirm_val:
         return JSONResponse(status_code=400, content={"ok": False, "detail": "Conferma la nuova Recovery Key manuale (i due campi non coincidono)."})
 
     if not SYNC_OP_LOCK.acquire(blocking=False):

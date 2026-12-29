@@ -34,6 +34,7 @@ import {
   withBusy,
 } from "../ui_helpers.js";
 import { broadcastEvent } from "../window_sync.js";
+import { mountEncryptedSyncPanel } from "./sync_encrypted_panel.js";
 
 let currentLogLevel = "";
 let currentLogModulo = "";
@@ -267,6 +268,8 @@ export async function renderSettingsView(root, ctx) {
       <div id="sSyncMsg" class="hint">${esc(syncSt.message || "")}</div>
     </div>
 
+    <div id="syncEncryptedHost"></div>
+
     <div class="panel" id="secLogsDiag">
       <div class="page-header" style="margin-bottom:8px;">
         <h3 style="margin:0;">5. 📜 Log Applicativi &amp; Diagnostica</h3>
@@ -297,6 +300,9 @@ export async function renderSettingsView(root, ctx) {
   `;
 
   bindSettingsEvents(ctx, root);
+  await mountEncryptedSyncPanel(document.getElementById("syncEncryptedHost"), ctx, {
+    initialStatus: s.sync_enc_status || null,
+  });
   await loadLogsTable();
 }
 

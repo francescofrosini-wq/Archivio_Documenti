@@ -19,6 +19,7 @@ from backend.storage.database import get_document_detail, get_setting, init_db, 
 from backend.storage.file_archive import archive_document_file, resolve_archived_path
 from backend.storage.secrets_dpapi import get_sync_vault_secret, set_sync_vault_secret
 from backend.storage.sync.bundle import create_sanitized_db_and_hash
+from backend.storage.sync.crypto import generate_recovery_key
 from backend.storage.sync.manager import SYNC_OP_LOCK
 from backend.storage.sync.state import STATE_ALIGNED, STATE_CONFLICT
 from backend.storage.sync.transport import FolderTransport
@@ -398,3 +399,113 @@ class TestSyncEncryptedApi(unittest.TestCase):
         self.assertNotEqual(new_vault_id, vault_id_a)
         self.assertEqual(get_setting("sync_vault_id"), new_vault_id)
         self.assertEqual(get_setting("sync_last_revision"), "0")
+
+    def test_manual_recovery_confirm_only_rejected(self) -> None:
+        set_paths(self.pc1_paths)
+        init_db()
+        enc_dir = Path(self._tmp.name) / "cloud_enc_confirm_DEV"
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir)}, headers=self.headers)
+        rk = generate_recovery_key()
+
+        # Su /init: primo campo vuoto ma confirm_secret compilato -> 400 (mai generazione silenziosa)
+        r_init = self.client.post(
+            "/api/sync-enc/init",
+            json={
+                "kdf_mode": "RECOVERY_KEY_256",
+                "secret_value": "",
+                "confirm_secret": rk,
+                "acknowledge_loss": True,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(r_init.status_code, 400)
+        self.assertFalse((enc_dir / "sync_vault.json").exists())
+
+        # Inizializza correttamente poi prova lo stesso errore su /rotate
+        r_ok = self.client.post(
+            "/api/sync-enc/init",
+            json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        r_rot = self.client.post(
+            "/api/sync-enc/rotate",
+            json={
+                "new_kdf_mode": "RECOVERY_KEY_256",
+                "new_secret_value": "",
+                "confirm_secret": rk,
+                "acknowledge_loss": True,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(r_rot.status_code, 400)
+
+    def test_dpapi_failure_on_init_and_link_preserves_recovery_key(self) -> None:
+        set_paths(self.pc1_paths)
+        init_db()
+        enc_dir = Path(self._tmp.name) / "cloud_enc_dpapi_warn_DEV"
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir)}, headers=self.headers)
+
+        with mock.patch("backend.api.sync_routes.set_sync_vault_secret", side_effect=RuntimeError("dpapi init fail")):
+            r_init = self.client.post(
+                "/api/sync-enc/init",
+                json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_init.status_code, 200)
+        body_init = r_init.json()
+        self.assertTrue(body_init["ok"])
+        self.assertFalse(body_init["dpapi_saved"])
+        self.assertIn("DPAPI", body_init["warning"])
+        rk = body_init["recovery_key"]
+        self.assertTrue(rk)
+
+        set_paths(self.pc2_paths)
+        init_db()
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir)}, headers=self.headers)
+        with mock.patch("backend.api.sync_routes.set_sync_vault_secret", side_effect=RuntimeError("dpapi link fail")):
+            r_link = self.client.post(
+                "/api/sync-enc/link",
+                json={"secret_value": rk, "acknowledge_loss": True, "remember_local": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_link.status_code, 200)
+        body_link = r_link.json()
+        self.assertTrue(body_link["ok"])
+        self.assertFalse(body_link["dpapi_saved"])
+        self.assertIn("DPAPI", body_link["warning"])
+
+    def test_manual_lock_stays_locked_and_unlock_dpapi_warning(self) -> None:
+        set_paths(self.pc1_paths)
+        init_db()
+        enc_dir = Path(self._tmp.name) / "cloud_enc_lock_DEV"
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir)}, headers=self.headers)
+        r_init = self.client.post(
+            "/api/sync-enc/init",
+            json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_init.status_code, 200)
+        rk = r_init.json()["recovery_key"]
+
+        # Blocca solo in RAM: deve rimanere BLOCCATO anche con DPAPI presente e senza rilanciare unlock_vault()
+        with mock.patch("backend.api.sync_routes.unlock_vault") as m_unl:
+            r_lock = self.client.post("/api/sync-enc/lock", json={"forget_local": False}, headers=self.headers)
+            st_after_lock = self.client.get("/api/status").json()["sync_enc_status"]
+        self.assertEqual(r_lock.status_code, 200)
+        self.assertEqual(r_lock.json()["status"]["state"], "BLOCCATO")
+        self.assertEqual(st_after_lock["state"], "BLOCCATO")
+        self.assertEqual(m_unl.call_count, 0)
+
+        # Sblocco esplicito con errore DPAPI: deve sbloccare in RAM restituendo dpapi_saved=False + warning
+        with mock.patch("backend.api.sync_routes.set_sync_vault_secret", side_effect=RuntimeError("dpapi unlock fail")):
+            r_unl = self.client.post(
+                "/api/sync-enc/unlock",
+                json={"secret_value": rk, "remember_local": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_unl.status_code, 200)
+        self.assertTrue(r_unl.json()["ok"])
+        self.assertFalse(r_unl.json()["dpapi_saved"])
+        self.assertIn("DPAPI", r_unl.json()["warning"])
+        self.assertTrue(r_unl.json()["status"]["unlocked"])
