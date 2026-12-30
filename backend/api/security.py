@@ -4,12 +4,14 @@ import secrets
 import threading
 import time
 from typing import Any, Dict, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from fastapi import Header, HTTPException
 
+from backend.config import get_port
+
 LOCAL_SESSION_TOKEN = secrets.token_hex(24)
-_ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+_ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 _ACTIVITY_LOCK = threading.Lock()
 _ACTIVITY_STATE: Dict[str, Any] = {
@@ -61,12 +63,39 @@ def get_activity() -> Dict[str, Any]:
         return dict(_ACTIVITY_STATE)
 
 
+def _is_valid_local_host(host_header: str) -> bool:
+    """Verifica rigorosa dell'header Host (anti-DNS rebinding): solo loopback sulla porta locale configurata."""
+    raw = str(host_header or "").strip()
+    if not raw or any(ch in raw for ch in ("/", "\\", "@", "?", "#", " ", "\t")):
+        return False
+    try:
+        parsed = urlsplit(f"//{raw}")
+        hostname = (parsed.hostname or "").lower()
+        port = parsed.port
+    except Exception:
+        return False
+    if hostname not in _ALLOWED_LOCAL_HOSTS:
+        return False
+    if parsed.username is not None or parsed.password is not None or parsed.path or parsed.query or parsed.fragment:
+        return False
+    expected_port = get_port()
+    if port is None:
+        return expected_port == 80
+    return port == expected_port
+
+
 def _is_valid_local_origin(origin: str) -> bool:
     try:
         parsed = urlparse(origin.strip())
+        port = parsed.port
     except Exception:
         return False
-    return parsed.scheme in ("http", "https") and (parsed.hostname or "").lower() in _ALLOWED_LOCAL_HOSTS
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if (parsed.hostname or "").lower() not in _ALLOWED_LOCAL_HOSTS:
+        return False
+    effective_port = port if port is not None else (443 if parsed.scheme == "https" else 80)
+    return effective_port == get_port()
 
 
 def verify_local_mutation(

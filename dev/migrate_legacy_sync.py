@@ -90,6 +90,37 @@ def _find_target_artifacts(target_dir: Path) -> List[str]:
     return [name for name in _TARGET_RESERVED_ENTRIES if (target_dir / name).exists()]
 
 
+def _cleanup_target_artifacts(target_dir: Path) -> None:
+    """Rimuove tutti gli artefatti cifrati creati da una migrazione fallita o interrotta."""
+    if not target_dir.exists() or not target_dir.is_dir():
+        return
+    for name in ("sync_vault.json", "sync_manifest.json", "sync_snapshot.enc"):
+        try:
+            (target_dir / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+    for dirname in ("blobs", "history"):
+        d = target_dir / dirname
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+    for tmp_entry in target_dir.iterdir():
+        if tmp_entry.is_file() and tmp_entry.name.startswith(".") and ".tmp" in tmp_entry.name:
+            try:
+                tmp_entry.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _ensure_no_legacy_wal(source_dir: Path) -> None:
+    for sidecar_suffix in ("-wal", "-journal"):
+        sidecar = source_dir / f"{SYNC_DB_FILENAME}{sidecar_suffix}"
+        if sidecar.exists() and sidecar.stat().st_size > 0:
+            raise MigrationError(
+                f"Trovato file SQLite temporaneo non consolidato ({sidecar.name}) nella sorgente legacy. "
+                "Chiudi l'app e riesegui un export legacy pulito prima di migrare."
+            )
+
+
 def _extract_rel_archive_path(raw_pdf_path: str) -> str:
     norm = str(raw_pdf_path or "").strip().replace("\\", "/")
     if not norm:
@@ -150,15 +181,11 @@ def validate_migration_paths(
 def inspect_legacy_source(source_dir: Path) -> LegacyInspection:
     """Ispeziona in sola lettura la cartella Sync legacy (DB, manifest, integrità SQLite e allegati)."""
     db_file = source_dir / SYNC_DB_FILENAME
+    if db_file.is_symlink():
+        raise MigrationError(f"DB legacy non valido (symlink non consentito): {db_file}")
     if not db_file.exists() or not db_file.is_file():
         raise MigrationError(f"DB legacy mancante: {db_file}")
-    for sidecar_suffix in ("-wal", "-journal"):
-        sidecar = source_dir / f"{SYNC_DB_FILENAME}{sidecar_suffix}"
-        if sidecar.exists() and sidecar.stat().st_size > 0:
-            raise MigrationError(
-                f"Trovato file SQLite temporaneo non consolidato ({sidecar.name}) nella sorgente legacy. "
-                "Chiudi l'app e riesegui un export legacy pulito prima di migrare."
-            )
+    _ensure_no_legacy_wal(source_dir)
 
     db_size = db_file.stat().st_size
     if db_size <= 0:
@@ -166,6 +193,8 @@ def inspect_legacy_source(source_dir: Path) -> LegacyInspection:
     db_sha = compute_file_sha256(db_file).lower()
 
     manifest_file = source_dir / SYNC_MANIFEST_FILENAME
+    if manifest_file.is_symlink():
+        raise MigrationError(f"Manifest legacy non valido (symlink non consentito): {manifest_file}")
     manifest_present = manifest_file.exists() and manifest_file.is_file()
     manifest_ok: Optional[bool] = None
     if manifest_present:
@@ -204,12 +233,19 @@ def inspect_legacy_source(source_dir: Path) -> LegacyInspection:
             conn.close()
 
     arch_dir = source_dir / "archivio_documenti"
+    if arch_dir.is_symlink():
+        raise MigrationError(f"Cartella archivio_documenti legacy non valida (symlink non consentito): {arch_dir}")
     files: List[Path] = []
     rel_index: set[str] = set()
     total_bytes = 0
     if arch_dir.exists() and arch_dir.is_dir():
+        arch_root = arch_dir.resolve()
         for p in sorted(arch_dir.rglob("*")):
+            if p.is_symlink():
+                raise MigrationError(f"Symlink/collegamento non consentito nell'archivio legacy: {p}")
             if p.is_file() and p.suffix.lower() in ARCHIVE_EXTS:
+                if not p.resolve().is_relative_to(arch_root):
+                    raise MigrationError(f"Percorso fuori da archivio_documenti legacy non consentito: {p}")
                 files.append(p)
                 rel_index.add(p.relative_to(arch_dir).as_posix().lower())
                 total_bytes += p.stat().st_size
@@ -306,17 +342,47 @@ def run_migration(
     with tempfile.TemporaryDirectory(prefix="migrate_enc_stage_") as stage_dir:
         stage_paths = DataPaths.from_root(Path(stage_dir) / f"ArchivioDocumentiPro_{env_u}")
         ensure_data_dirs(stage_paths)
+        # Anti-TOCTOU (C-M3): verifica sidecar e SHA-256 dopo eventuale prompt getpass e dopo copia in staging
+        _ensure_no_legacy_wal(source_dir)
+        if info.db_path.is_symlink():
+            raise MigrationError(f"DB legacy non valido (symlink non consentito): {info.db_path}")
         shutil.copy2(info.db_path, stage_paths.db_path)
+        copied_sha = compute_file_sha256(stage_paths.db_path).lower()
+        current_src_sha = compute_file_sha256(info.db_path).lower()
+        if copied_sha != info.db_sha256 or current_src_sha != info.db_sha256:
+            raise MigrationError(
+                "Il DB legacy è cambiato durante la preparazione della migrazione (TOCTOU). "
+                "Attendi la fine della sincronizzazione cloud e riprova."
+            )
+        _ensure_no_legacy_wal(source_dir)
+        manifest_file = source_dir / SYNC_MANIFEST_FILENAME
+        if info.manifest_present:
+            if not manifest_file.exists() or manifest_file.is_symlink():
+                raise MigrationError("Manifest legacy rimosso o alterato durante la migrazione.")
+            try:
+                manifest_now = json.loads(manifest_file.read_text(encoding="utf-8"))
+            except Exception as exc:
+                raise MigrationError(f"Manifest legacy divenuto illeggibile durante la migrazione: {exc}") from exc
+            exp_sha_now = str(manifest_now.get("db_sha256") or manifest_now.get("sha256") or "").strip().lower()
+            if exp_sha_now and exp_sha_now != copied_sha:
+                raise MigrationError("Checksum DB legacy non più coerente col manifest (TOCTOU).")
 
         legacy_arch = source_dir / "archivio_documenti"
+        if legacy_arch.exists() and legacy_arch.is_symlink():
+            raise MigrationError(f"Cartella archivio_documenti legacy non valida (symlink): {legacy_arch}")
+        legacy_arch_root = legacy_arch.resolve() if legacy_arch.exists() else None
         for src_file in info.archive_files:
+            if src_file.is_symlink():
+                raise MigrationError(f"Symlink/collegamento non consentito nell'archivio legacy: {src_file}")
+            if legacy_arch_root is not None and not src_file.resolve().is_relative_to(legacy_arch_root):
+                raise MigrationError(f"Percorso fuori da archivio_documenti legacy non consentito: {src_file}")
             rel = src_file.relative_to(legacy_arch)
             dst = stage_paths.archive_dir / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_file, dst)
 
         set_paths(stage_paths)
-        vault_written = False
+        write_started = False
         try:
             db.init_db()
             # Ripulisce solo eventuali metadati legacy del PC sorgente prima del primo export cifrato
@@ -329,8 +395,8 @@ def run_migration(
                 secret_value=secret_val,
             )
             target_dir.mkdir(parents=True, exist_ok=True)
+            write_started = True
             transport.write_vault(vault)
-            vault_written = True
             export_res = export_encrypted_snapshot(
                 transport,
                 vault_key,
@@ -340,23 +406,22 @@ def run_migration(
                 keep_history=10,
                 force_on_conflict=False,
             )
-        except (VaultValidationError, SyncCryptoError, TransportError) as exc:
-            if vault_written:
-                try:
-                    (target_dir / "sync_vault.json").unlink(missing_ok=True)
-                except OSError:
-                    pass
+            if not export_res.get("ok"):
+                raise MigrationError(f"Export iniziale nel nuovo vault fallito: {export_res.get('message')}")
+        except MigrationError:
+            if write_started:
+                _cleanup_target_artifacts(target_dir)
+            raise
+        except (VaultValidationError, SyncCryptoError, TransportError, sqlite3.Error, OSError) as exc:
+            if write_started:
+                _cleanup_target_artifacts(target_dir)
             raise MigrationError(f"Errore durante la creazione del vault cifrato: {exc}") from exc
+        except BaseException:
+            if write_started:
+                _cleanup_target_artifacts(target_dir)
+            raise
         finally:
             set_paths(prev_paths)
-
-    if not export_res.get("ok"):
-        if vault_written:
-            try:
-                (target_dir / "sync_vault.json").unlink(missing_ok=True)
-            except OSError:
-                pass
-        raise MigrationError(f"Export iniziale nel nuovo vault fallito: {export_res.get('message')}")
 
     summary.update(
         {

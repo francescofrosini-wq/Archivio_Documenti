@@ -18,7 +18,7 @@ class TestV012LockUndoTrash(unittest.TestCase):
         self.paths = set_paths(DataPaths.from_root(Path(self._tmp.name)))
         db.init_db()
         db.set_company_profile("MILLE ELETTRICA SRL", "01234567890", "MILLE ELETTRICA")
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="http://127.0.0.1:8765")
 
     def tearDown(self) -> None:
         set_paths(None)

@@ -1,5 +1,6 @@
 """Rotte API per precontrollo locale, caricamento singolo/multiplo, divisione blocchi grandi e coda Gemini Flash."""
 
+import asyncio
 import json
 import tempfile
 import threading
@@ -10,7 +11,14 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 from backend.api.security import set_activity, verify_local_mutation
-from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, MAX_PDF_MB, SQUARING_TOLERANCE_EUR
+from backend.config import (
+    DEFAULT_LARGE_BATCH_MB,
+    DEFAULT_LARGE_BATCH_PAGES,
+    MAX_BATCH_FILES,
+    MAX_BATCH_TOTAL_MB,
+    MAX_PDF_MB,
+    SQUARING_TOLERANCE_EUR,
+)
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.smart_merge import save_extracted_document
 from backend.domain.validators import norm_doc_num_key, norm_vendor_key, normalize_tipo_doc
@@ -52,7 +60,27 @@ router = APIRouter(prefix="/api", tags=["upload-queue"])
 
 _WORKER_LOCK = threading.Lock()
 _WORKER_RUNNING = False
+_WORKER_RERUN_REQUESTED = False
 _STOP_EVENT = threading.Event()
+
+
+def _claim_sync_worker() -> bool:
+    """Riserva l'esecuzione esclusiva della coda per chiamate sync_mode=True (zero collisioni col worker)."""
+    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
+    with _WORKER_LOCK:
+        if _WORKER_RUNNING:
+            return False
+        clear_queue_stop()
+        _WORKER_RUNNING = True
+        _WORKER_RERUN_REQUESTED = False
+        return True
+
+
+def _release_sync_worker() -> None:
+    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
+    with _WORKER_LOCK:
+        _WORKER_RUNNING = False
+        _WORKER_RERUN_REQUESTED = False
 
 
 def request_queue_stop() -> None:
@@ -429,7 +457,7 @@ def process_pending_queue_sync(
     failed = 0
     stopped = False
     all_doc_ids: List[int] = []
-    initial_pending = int(get_queue_counts().get("in_coda") or 0)
+    initial_pending = int(get_queue_counts(batch_id=batch_id).get("in_coda") or 0)
     total_expected = max(1, initial_pending)
     while True:
         if is_queue_stop_requested():
@@ -441,7 +469,7 @@ def process_pending_queue_sync(
             break
         jid = int(job["id"])
         job_idx = processed + failed + 1
-        pending_after = int(get_queue_counts().get("in_coda") or 0)
+        pending_after = int(get_queue_counts(batch_id=batch_id).get("in_coda") or 0)
         total_expected = max(total_expected, job_idx + pending_after)
         fname = str(job.get("filename") or f"#{jid}")
         date_tag = f" [{job['doc_date_local']}]" if job.get("doc_date_local") else ""
@@ -490,27 +518,47 @@ def start_queue_worker_if_needed(
     intake_mode: str = "AUTO",
     discard_blank: bool = True,
 ) -> bool:
-    """Avvia un worker background singolo se non è già attivo."""
-    global _WORKER_RUNNING
+    """Avvia un worker background singolo (con flag rerun anti lost-wakeup se già in chiusura)."""
+    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
     with _WORKER_LOCK:
         if _WORKER_RUNNING:
+            if not is_queue_stop_requested():
+                _WORKER_RERUN_REQUESTED = True
             return False
         clear_queue_stop()
         _WORKER_RUNNING = True
+        _WORKER_RERUN_REQUESTED = False
 
     def _run() -> None:
-        global _WORKER_RUNNING
+        global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
         try:
-            process_pending_queue_sync(
-                batch_id=None,
-                force_pro=force_pro,
-                split_scanned=split_scanned,
-                intake_mode=intake_mode,
-                discard_blank=discard_blank,
-            )
-        finally:
+            while True:
+                process_pending_queue_sync(
+                    batch_id=None,
+                    force_pro=force_pro,
+                    split_scanned=split_scanned,
+                    intake_mode=intake_mode,
+                    discard_blank=discard_blank,
+                )
+                with _WORKER_LOCK:
+                    should_recheck = _WORKER_RERUN_REQUESTED and not is_queue_stop_requested()
+                    _WORKER_RERUN_REQUESTED = False
+                    if not should_recheck:
+                        _WORKER_RUNNING = False
+                        return
+                # Ricontrolla fuori dal lock se ci sono ancora job accodati durante il giro appena concluso
+                if int(get_queue_counts().get("in_coda") or 0) <= 0:
+                    with _WORKER_LOCK:
+                        if _WORKER_RERUN_REQUESTED and not is_queue_stop_requested():
+                            _WORKER_RERUN_REQUESTED = False
+                            continue
+                        _WORKER_RUNNING = False
+                        return
+        except Exception:
             with _WORKER_LOCK:
                 _WORKER_RUNNING = False
+                _WORKER_RERUN_REQUESTED = False
+            raise
 
     threading.Thread(target=_run, daemon=True, name="archivio-queue-worker").start()
     return True
@@ -536,6 +584,102 @@ def is_queue_worker_running() -> bool:
         return _WORKER_RUNNING
 
 
+def _precheck_single_content_sync(
+    fname: str,
+    content: bytes,
+    *,
+    max_pages: int,
+    max_mb: float,
+    discard_blank: bool,
+) -> Dict[str, Any]:
+    sha = compute_bytes_sha256(content) if content else ""
+    integrity = validate_pdf_integrity(content, filename=fname)
+    if not integrity["ok"]:
+        return {
+            "ok": False,
+            "item": {
+                "filename": fname,
+                "ok": False,
+                "error": integrity["reason"],
+                "size_mb": integrity["size_mb"],
+                "pdf_kind": "NON_VALIDO",
+                "recommended_mode": "SINGOLO",
+            },
+        }
+    dup = find_document_by_sha256(sha)
+    q_rep = analyze_pdf_quality(
+        integrity["reader"],
+        size_mb=integrity["size_mb"],
+        page_texts=integrity["page_texts"],
+        max_pages_threshold=max_pages,
+        max_mb_threshold=max_mb,
+        discard_blank=discard_blank,
+    )
+    rep_dict = q_rep.to_dict()
+    return {
+        "ok": True,
+        "useful_pages": q_rep.useful_pages,
+        "blank_count": len(q_rep.blank_pages),
+        "poor_count": len(q_rep.poor_pages),
+        "is_large_batch": q_rep.is_large_batch,
+        "has_warning": bool(
+            q_rep.is_large_batch or q_rep.blank_pages or q_rep.poor_pages or q_rep.orientation_warnings or dup
+        ),
+        "item": {
+            "filename": fname,
+            "ok": True,
+            "size_mb": integrity["size_mb"],
+            "is_duplicate": bool(dup),
+            "duplicate_doc_id": int(dup["id"]) if dup else None,
+            **rep_dict,
+        },
+    }
+
+
+def _prepare_upload_batch_item_sync(
+    fname: str,
+    content: bytes,
+    *,
+    mode_norm: str,
+    chunk_limit: int,
+    discard_blank: bool,
+    skip_set: Set[int],
+) -> tuple[List[IncomingFile], List[str]]:
+    integrity = validate_pdf_integrity(content, filename=fname)
+    if not integrity["ok"]:
+        return [IncomingFile(filename=fname, content=content, source_channel="UPLOAD")], []
+
+    file_mode = mode_norm
+    if file_mode == "AUTO":
+        file_mode = "SINGOLO" if integrity["pdf_kind"] == "PDF_NATIVO" else "PLICO"
+
+    needs_rewrite = (
+        bool(skip_set)
+        or (file_mode == "PLICO" and integrity["total_pages"] > chunk_limit)
+        or (discard_blank and integrity["pdf_kind"] != "PDF_NATIVO")
+    )
+    if not needs_rewrite:
+        return [IncomingFile(filename=fname, content=content, source_channel="UPLOAD")], []
+
+    chunks, q_rep = split_pdf_into_chunks(
+        content,
+        base_filename=fname,
+        max_pages_per_chunk=chunk_limit,
+        discard_blank=discard_blank,
+        skip_page_numbers=skip_set,
+        intake_mode=file_mode,
+    )
+    if not chunks:
+        return [], [f"{fname}: nessuna pagina utile rimasta (solo fogli bianchi/scartati)."]
+    notices: List[str] = []
+    if len(chunks) > 1:
+        notices.append(
+            f"{fname} ({q_rep.useful_pages} pag. utili): diviso automaticamente in {len(chunks)} sotto-blocchi locali."
+        )
+    parts = [IncomingFile(filename=part.filename, content=part.pdf_bytes, source_channel="UPLOAD") for part in chunks]
+    return parts, notices
+
+
 @router.post("/precheck-batch", dependencies=[Depends(verify_local_mutation)])
 async def api_precheck_batch(
     files: List[UploadFile] = File(...),
@@ -544,6 +688,8 @@ async def api_precheck_batch(
     """Precontrollo locale 100% gratuito prima dell'invio: tipo PDF, fogli bianchi, qualità, orientamento e blocchi grandi."""
     if not files:
         raise HTTPException(status_code=400, detail="Nessun file ricevuto per il precontrollo.")
+    if len(files) > MAX_BATCH_FILES:
+        raise HTTPException(status_code=400, detail=f"Troppi file nel lotto (limite {MAX_BATCH_FILES} file).")
 
     max_pages, max_mb = _get_large_batch_thresholds()
     items_out: List[Dict[str, Any]] = []
@@ -554,67 +700,64 @@ async def api_precheck_batch(
     any_large_batch = False
 
     max_upload_bytes = MAX_PDF_MB * 1024 * 1024
+    max_total_bytes = MAX_BATCH_TOTAL_MB * 1024 * 1024
+    total_read_bytes = 0
     for f in files:
         fname = f.filename or "documento.pdf"
-        content, too_large = await _read_upload_limited(f, max_upload_bytes)
+        remaining_bytes = max_total_bytes - total_read_bytes
+        if remaining_bytes <= 0:
+            has_warnings = True
+            items_out.append(
+                {
+                    "filename": fname,
+                    "ok": False,
+                    "error": f"{fname}: dimensione totale del lotto oltre il limite ({MAX_BATCH_TOTAL_MB} MB).",
+                    "size_mb": 0.0,
+                    "pdf_kind": "NON_VALIDO",
+                    "recommended_mode": "SINGOLO",
+                }
+            )
+            continue
+        file_cap = min(max_upload_bytes, remaining_bytes)
+        content, too_large = await _read_upload_limited(f, file_cap)
         if too_large:
             has_warnings = True
+            err_msg = (
+                f"{fname}: file troppo grande (limite {MAX_PDF_MB} MB)."
+                if file_cap == max_upload_bytes
+                else f"{fname}: dimensione totale del lotto oltre il limite ({MAX_BATCH_TOTAL_MB} MB)."
+            )
             items_out.append(
                 {
                     "filename": fname,
                     "ok": False,
-                    "error": f"{fname}: file troppo grande (limite {MAX_PDF_MB} MB).",
-                    "size_mb": round(float(MAX_PDF_MB), 2),
+                    "error": err_msg,
+                    "size_mb": round(float(file_cap) / (1024 * 1024), 2),
                     "pdf_kind": "NON_VALIDO",
                     "recommended_mode": "SINGOLO",
                 }
             )
             continue
-        sha = compute_bytes_sha256(content) if content else ""
-        integrity = validate_pdf_integrity(content, filename=fname)
-
-        if not integrity["ok"]:
-            has_warnings = True
-            items_out.append(
-                {
-                    "filename": fname,
-                    "ok": False,
-                    "error": integrity["reason"],
-                    "size_mb": integrity["size_mb"],
-                    "pdf_kind": "NON_VALIDO",
-                    "recommended_mode": "SINGOLO",
-                }
-            )
-            continue
-
-        dup = find_document_by_sha256(sha)
-        q_rep = analyze_pdf_quality(
-            integrity["reader"],
-            size_mb=integrity["size_mb"],
-            page_texts=integrity["page_texts"],
-            max_pages_threshold=max_pages,
-            max_mb_threshold=max_mb,
+        total_read_bytes += len(content)
+        res = await asyncio.to_thread(
+            _precheck_single_content_sync,
+            fname,
+            content,
+            max_pages=max_pages,
+            max_mb=max_mb,
             discard_blank=discard_blank,
         )
-        rep_dict = q_rep.to_dict()
-        total_useful_pages += q_rep.useful_pages
-        total_blank_pages += len(q_rep.blank_pages)
-        total_poor_pages += len(q_rep.poor_pages)
-        if q_rep.is_large_batch:
-            any_large_batch = True
-        if q_rep.is_large_batch or q_rep.blank_pages or q_rep.poor_pages or q_rep.orientation_warnings or dup:
+        items_out.append(res["item"])
+        if not res["ok"]:
             has_warnings = True
-
-        items_out.append(
-            {
-                "filename": fname,
-                "ok": True,
-                "size_mb": integrity["size_mb"],
-                "is_duplicate": bool(dup),
-                "duplicate_doc_id": int(dup["id"]) if dup else None,
-                **rep_dict,
-            }
-        )
+            continue
+        total_useful_pages += res["useful_pages"]
+        total_blank_pages += res["blank_count"]
+        total_poor_pages += res["poor_count"]
+        if res["is_large_batch"]:
+            any_large_batch = True
+        if res["has_warning"]:
+            has_warnings = True
 
     recommended_mode = "PLICO" if any(i.get("recommended_mode") == "PLICO" for i in items_out if i.get("ok")) else "SINGOLO"
     return {
@@ -647,6 +790,8 @@ async def api_upload_batch(
     """Carica PDF, divide automaticamente i blocchi grandi in locale, scarta fogli bianchi/scelti e accoda ordinati."""
     if not files:
         raise HTTPException(status_code=400, detail="Nessun file ricevuto.")
+    if len(files) > MAX_BATCH_FILES:
+        raise HTTPException(status_code=400, detail=f"Troppi file nel lotto (limite {MAX_BATCH_FILES} file).")
 
     cfg_max_pages, _cfg_max_mb = _get_large_batch_thresholds()
     chunk_limit = max_pages_per_chunk if max_pages_per_chunk > 0 else cfg_max_pages
@@ -661,50 +806,39 @@ async def api_upload_batch(
     incoming: List[IncomingFile] = []
     chunked_notices: List[str] = []
     max_upload_bytes = MAX_PDF_MB * 1024 * 1024
+    max_total_bytes = MAX_BATCH_TOTAL_MB * 1024 * 1024
+    total_read_bytes = 0
     for f in files:
         fname = f.filename or "documento.pdf"
-        content, too_large = await _read_upload_limited(f, max_upload_bytes)
-        if too_large:
-            set_activity(False, "ERRORE", f"{fname}: file troppo grande (limite {MAX_PDF_MB} MB).", 0)
+        remaining_bytes = max_total_bytes - total_read_bytes
+        if remaining_bytes <= 0:
+            set_activity(False, "ERRORE", f"Lotto troppo grande (limite totale {MAX_BATCH_TOTAL_MB} MB).", 0)
             raise HTTPException(
                 status_code=413,
-                detail=f"{fname}: file troppo grande (oltre il limite di {MAX_PDF_MB} MB).",
+                detail=f"Dimensione totale del lotto oltre il limite di {MAX_BATCH_TOTAL_MB} MB.",
             )
-        integrity = validate_pdf_integrity(content, filename=fname)
-        if not integrity["ok"]:
-            incoming.append(IncomingFile(filename=fname, content=content, source_channel="UPLOAD"))
-            continue
-
-        skip_set = skip_map.get(fname, set())
-        file_mode = mode_norm
-        if file_mode == "AUTO":
-            file_mode = "SINGOLO" if integrity["pdf_kind"] == "PDF_NATIVO" else "PLICO"
-
-        needs_rewrite = (
-            bool(skip_set)
-            or (file_mode == "PLICO" and integrity["total_pages"] > chunk_limit)
-            or (discard_blank and integrity["pdf_kind"] != "PDF_NATIVO")
+        file_cap = min(max_upload_bytes, remaining_bytes)
+        content, too_large = await _read_upload_limited(f, file_cap)
+        if too_large:
+            detail_msg = (
+                f"{fname}: file troppo grande (oltre il limite di {MAX_PDF_MB} MB)."
+                if file_cap == max_upload_bytes
+                else f"Dimensione totale del lotto oltre il limite di {MAX_BATCH_TOTAL_MB} MB."
+            )
+            set_activity(False, "ERRORE", detail_msg, 0)
+            raise HTTPException(status_code=413, detail=detail_msg)
+        total_read_bytes += len(content)
+        parts, notices = await asyncio.to_thread(
+            _prepare_upload_batch_item_sync,
+            fname,
+            content,
+            mode_norm=mode_norm,
+            chunk_limit=chunk_limit,
+            discard_blank=discard_blank,
+            skip_set=skip_map.get(fname, set()),
         )
-        if needs_rewrite:
-            chunks, q_rep = split_pdf_into_chunks(
-                content,
-                base_filename=fname,
-                max_pages_per_chunk=chunk_limit,
-                discard_blank=discard_blank,
-                skip_page_numbers=skip_set,
-                intake_mode=file_mode,
-            )
-            if not chunks:
-                chunked_notices.append(f"{fname}: nessuna pagina utile rimasta (solo fogli bianchi/scartati).")
-                continue
-            if len(chunks) > 1:
-                chunked_notices.append(
-                    f"{fname} ({q_rep.useful_pages} pag. utili): diviso automaticamente in {len(chunks)} sotto-blocchi locali."
-                )
-            for part in chunks:
-                incoming.append(IncomingFile(filename=part.filename, content=part.pdf_bytes, source_channel="UPLOAD"))
-        else:
-            incoming.append(IncomingFile(filename=fname, content=content, source_channel="UPLOAD"))
+        incoming.extend(parts)
+        chunked_notices.extend(notices)
 
     if not incoming:
         msg = "Nessuna pagina utile da elaborare (tutti i fogli erano bianchi o scartati)."
@@ -728,8 +862,13 @@ async def api_upload_batch(
             "message": msg,
         }
 
-    batch_res = screen_and_sort_batch(incoming, check_db_duplicate=True, discard_blank=discard_blank)
-    enq = enqueue_screened_batch(batch_res)
+    batch_res = await asyncio.to_thread(
+        screen_and_sort_batch,
+        incoming,
+        check_db_duplicate=True,
+        discard_blank=discard_blank,
+    )
+    enq = await asyncio.to_thread(enqueue_screened_batch, batch_res)
     summary = enq["summary"]
 
     ordered_preview = [
@@ -778,13 +917,22 @@ async def api_upload_batch(
             add_log("WARN", "JOB_QUEUE", warn_msg)
             set_activity(False, "IN_ATTESA_API", warn_msg, 0)
         elif sync_mode:
-            sync_exec = process_pending_queue_sync(
-                batch_id=enq["batch_id"],
-                force_pro=force_pro,
-                split_scanned=effective_split_scanned,
-                intake_mode=mode_norm,
-                discard_blank=discard_blank,
-            )
+            if not _claim_sync_worker():
+                raise HTTPException(
+                    status_code=409,
+                    detail="Elaborazione coda già in corso. Attendi la fine prima di avviare un invio sincrono.",
+                )
+            try:
+                sync_exec = await asyncio.to_thread(
+                    process_pending_queue_sync,
+                    batch_id=enq["batch_id"],
+                    force_pro=force_pro,
+                    split_scanned=effective_split_scanned,
+                    intake_mode=mode_norm,
+                    discard_blank=discard_blank,
+                )
+            finally:
+                _release_sync_worker()
         else:
             start_queue_worker_if_needed(
                 force_pro=force_pro,
@@ -824,7 +972,8 @@ async def api_upload_single(
             status_code=413,
             detail=f"{filename}: file troppo grande (oltre il limite di {MAX_PDF_MB} MB).",
         )
-    batch_res = screen_and_sort_batch(
+    batch_res = await asyncio.to_thread(
+        screen_and_sort_batch,
         [IncomingFile(filename=filename, content=content)],
         check_db_duplicate=True,
         discard_blank=discard_blank,
@@ -838,18 +987,36 @@ async def api_upload_single(
         return {"ok": True, "duplicate": True, "document_id": dup.duplicate_doc_id, "message": dup.reason}
     if batch_res["irrelevant"]:
         irr = batch_res["irrelevant"][0]
-        enqueue_screened_batch(batch_res)
+        await asyncio.to_thread(enqueue_screened_batch, batch_res)
         set_activity(False, "SCARTATO_LOCALE", irr.reason, 100)
         return {"ok": True, "filtered_local": True, "document_ids": [], "message": irr.reason}
 
-    enq = enqueue_screened_batch(batch_res)
-    exec_res = process_pending_queue_sync(
-        batch_id=enq["batch_id"],
-        force_pro=force_pro,
-        split_scanned=split_scanned,
-        intake_mode=intake_mode,
-        discard_blank=discard_blank,
-    )
+    enq = await asyncio.to_thread(enqueue_screened_batch, batch_res)
+    if not _claim_sync_worker():
+        raise HTTPException(
+            status_code=409,
+            detail="Elaborazione coda già in corso. File salvato in attesa: riprova tra qualche secondo.",
+        )
+    try:
+        exec_res = await asyncio.to_thread(
+            process_pending_queue_sync,
+            batch_id=enq["batch_id"],
+            force_pro=force_pro,
+            split_scanned=split_scanned,
+            intake_mode=intake_mode,
+            discard_blank=discard_blank,
+        )
+    finally:
+        _release_sync_worker()
+    if exec_res.get("stopped") and not exec_res["document_ids"]:
+        return {
+            "ok": False,
+            "stopped": True,
+            "duplicate": False,
+            "batch_id": enq["batch_id"],
+            "document_ids": [],
+            "message": f"{filename}: elaborazione fermata su richiesta prima del completamento.",
+        }
     if exec_res["failed"] > 0 and not exec_res["document_ids"]:
         jobs = list_jobs(batch_id=enq["batch_id"], limit=5)
         err_msg = jobs[0].get("error_message") if jobs else "Errore elaborazione documento."
@@ -950,7 +1117,15 @@ def api_job_force_send(job_id: int, sync_mode: bool = Query(default=False)) -> D
 
     sync_res = None
     if sync_mode:
-        sync_res = process_pending_queue_sync(batch_id=str(job.get("batch_id") or ""))
+        if not _claim_sync_worker():
+            raise HTTPException(
+                status_code=409,
+                detail="Elaborazione coda già in corso. Attendi la fine prima di forzare l'invio sincrono.",
+            )
+        try:
+            sync_res = process_pending_queue_sync(batch_id=str(job.get("batch_id") or ""))
+        finally:
+            _release_sync_worker()
     else:
         start_queue_worker_if_needed()
     return {

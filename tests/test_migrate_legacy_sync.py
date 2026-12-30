@@ -199,6 +199,91 @@ class TestMigrateLegacySync(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("mancante.pdf", buf.getvalue())
 
+    def test_blocco2_cleanup_multi_artifact_symlink_toctou_argon2_and_cli_dry_run(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from dev.migrate_legacy_sync import main as migrate_main
+
+        # C-M1: cleanup di TUTTI gli artefatti creati su fallimento/interruzione a metà export
+        fail_target = self._root / "SyncApps_Cleanup" / "DEV"
+
+        def partial_export(transport, *_args, **_kwargs):
+            (fail_target / "blobs").mkdir(parents=True, exist_ok=True)
+            (fail_target / "blobs" / "abc.enc").write_bytes(b"enc")
+            (fail_target / "history").mkdir(parents=True, exist_ok=True)
+            (fail_target / "history" / "r000001_s1.enc").write_bytes(b"hist")
+            (fail_target / "sync_snapshot.enc").write_bytes(b"snap")
+            (fail_target / "sync_manifest.json").write_text("{}", encoding="utf-8")
+            return {"ok": False, "message": "boom"}
+
+        with mock.patch("dev.migrate_legacy_sync.export_encrypted_snapshot", side_effect=partial_export):
+            with self.assertRaises(MigrationError):
+                run_migration(self.legacy_dir, fail_target, env="DEV", write=True)
+        for leftover in ("sync_vault.json", "sync_manifest.json", "sync_snapshot.enc", "blobs", "history"):
+            self.assertFalse((fail_target / leftover).exists(), f"Residuo rimasto dopo cleanup: {leftover}")
+
+        # C-M2: blocco symlink in archivio_documenti/ (simulato via Path.is_symlink per portabilità Windows non-admin)
+        orig_is_symlink = Path.is_symlink
+        pdf_file = self.legacy_dir / "archivio_documenti" / "2026" / "12" / "doc_test.pdf"
+        with mock.patch.object(Path, "is_symlink", lambda p: p == pdf_file or orig_is_symlink(p)):
+            with self.assertRaises(MigrationError) as ctx_sym:
+                run_migration(self.legacy_dir, self.target_dir, env="DEV", write=False)
+        self.assertIn("symlink", str(ctx_sym.exception).lower())
+
+        # C-M3: rilevamento TOCTOU se il DB legacy cambia mentre l'utente inserisce la passphrase
+        toctou_target = self._root / "SyncApps_Toctou" / "DEV"
+        legacy_db = self.legacy_dir / SYNC_DB_FILENAME
+        orig_db_bytes = legacy_db.read_bytes()
+
+        def mutate_db_during_prompt() -> str:
+            legacy_db.write_bytes(orig_db_bytes + b"\x00")
+            return "faro-nuvola-tavolo-libro-strada-2026"
+
+        try:
+            with self.assertRaises(MigrationError) as ctx_toctou:
+                run_migration(
+                    self.legacy_dir,
+                    toctou_target,
+                    env="DEV",
+                    kdf_mode="ARGON2ID_V1",
+                    write=True,
+                    secret_provider=mutate_db_during_prompt,
+                )
+            self.assertIn("toctou", str(ctx_toctou.exception).lower())
+        finally:
+            legacy_db.write_bytes(orig_db_bytes)
+
+        # Roundtrip reale ARGON2ID_V1 (con passphrase valida >= 20 caratteri)
+        argon_target = self._root / "SyncApps_Argon" / "DEV"
+        passphrase = "ponte-nuvola-faro-libro-strada-2026"
+        res_argon = run_migration(
+            self.legacy_dir,
+            argon_target,
+            env="DEV",
+            kdf_mode="ARGON2ID_V1",
+            write=True,
+            secret_provider=lambda: passphrase,
+        )
+        self.assertTrue(res_argon["ok"])
+        self.assertIsNone(res_argon["recovery_key"])
+        tr = FolderTransport(argon_target, device_id="PC-CHECK-ARGON")
+        vk = unlock_vault(tr.read_vault(), passphrase, expected_app_id=APP_ID, expected_env="DEV")
+        st = check_encrypted_sync_status(tr, vk, device_id="PC-CHECK-ARGON", app_id=APP_ID, env="DEV", deep=True)
+        self.assertEqual(st["state"], STATE_PULL_AVAILABLE)
+
+        # CLI reale: senza --write resta DRY_RUN e non scrive nulla
+        cli_target = self._root / "SyncApps_CliDry" / "DEV"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc_dry = migrate_main(
+                ["--source", str(self.legacy_dir), "--target", str(cli_target), "--env", "DEV"]
+            )
+        self.assertEqual(rc_dry, 0)
+        self.assertIn("DRY-RUN", out.getvalue())
+        self.assertFalse(cli_target.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

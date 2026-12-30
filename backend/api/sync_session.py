@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from backend.config import APP_ID, ensure_data_dirs, get_env
+from backend.config import APP_ID, PROJECT_ROOT, ensure_data_dirs, get_env
 from backend.storage import database as db
 from backend.storage.secrets_dpapi import get_sync_vault_secret
 from backend.storage.sync.crypto import (
@@ -122,6 +123,52 @@ def _set_vault_cache(
 def _paths_overlap(a: Path, b: Path) -> bool:
     ra, rb = a.resolve(), b.resolve()
     return ra == rb or ra.is_relative_to(rb) or rb.is_relative_to(ra)
+
+
+def _validate_sync_folder_path(clean: str, *, mode: str) -> Optional[str]:
+    """Valida il percorso di una cartella Sync (legacy o cifrata) evitando overlap, dir sistema e incroci PROD/DEV."""
+    if not clean:
+        return None
+    if "\x00" in clean:
+        return "Percorso non valido (contiene caratteri nulli)."
+    target = Path(clean)
+    if not target.is_absolute():
+        return "Inserisci un percorso assoluto completo (es. C:\\Users\\...\\Sync)."
+    try:
+        if target.exists() and not target.is_dir():
+            return "Il percorso indicato è un file esistente, non una cartella."
+        resolved = target.resolve()
+        if resolved.anchor and resolved == Path(resolved.anchor).resolve():
+            return "Non puoi usare la radice intera del disco come cartella Sync."
+        for env_var in ("WINDIR", "SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+            sys_raw = (os.environ.get(env_var) or "").strip()
+            if sys_raw and resolved.is_relative_to(Path(sys_raw).resolve()):
+                return "La cartella Sync non può trovarsi dentro una cartella di sistema Windows."
+
+        paths = ensure_data_dirs()
+        if _paths_overlap(resolved, paths.data_root):
+            return "La cartella Sync non può coincidere con o trovarsi dentro la cartella dati locale."
+        if _paths_overlap(resolved, PROJECT_ROOT):
+            return "La cartella Sync non può coincidere con o trovarsi dentro la cartella del codice sorgente."
+
+        active_env = get_env(paths)
+        part_names = [part.upper() for part in resolved.parts if part]
+        if active_env == "PROD" and any(p in ("DEV", "TEST_DEV") or p.endswith("_DEV") for p in part_names):
+            return "Incrocio bloccato: ambiente PROD su una cartella Sync di sviluppo (DEV)."
+        if active_env == "DEV" and any(p == "PROD" or p.endswith("_PROD") for p in part_names):
+            return "Incrocio bloccato: ambiente DEV su una cartella Sync di produzione (PROD)."
+
+        if mode == "encrypted":
+            legacy = db.get_setting("sync_folder").strip()
+            if legacy and _paths_overlap(resolved, Path(legacy)):
+                return "Usa una cartella dedicata per il Sync cifrato (separata e non annidata nel Sync legacy in chiaro)."
+        elif mode == "legacy":
+            encrypted = get_sync_enc_folder()
+            if encrypted and _paths_overlap(resolved, Path(encrypted)):
+                return "La cartella Sync legacy non può sovrapporsi o annidarsi nella cartella del Sync cifrato."
+    except Exception as exc:
+        return f"Percorso non valido: {exc}"
+    return None
 
 
 def _check_existing_vault_link(target_vault_id: str, reset_local_link: bool) -> Optional[str]:

@@ -124,9 +124,30 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
   `;
 
   const reloadPanel = async (deep = false) => {
-    const fresh = await apiJson(`/api/sync-enc/status?deep=${deep ? "true" : "false"}`).catch(() => null);
-    if (ctx.refreshStatus) await ctx.refreshStatus();
-    await mountEncryptedSyncPanel(container, ctx, { initialStatus: fresh || ctx.lastStatus?.sync_enc_status });
+    try {
+      const fresh = await apiJson(`/api/sync-enc/status?deep=${deep ? "true" : "false"}`);
+      if (lastPersistentWarning.startsWith("Impossibile verificare lo stato del Sync cifrato:")) {
+        lastPersistentWarning = "";
+      }
+      if (ctx.refreshStatus) await ctx.refreshStatus().catch(() => {});
+      await mountEncryptedSyncPanel(container, ctx, { initialStatus: fresh });
+      return true;
+    } catch (err) {
+      const msg = err?.message || String(err);
+      lastPersistentWarning = `Impossibile verificare lo stato del Sync cifrato: ${msg}`;
+      await mountEncryptedSyncPanel(container, ctx, {
+        initialStatus: {
+          configured: Boolean(st.configured),
+          folder: displayedFolder,
+          env,
+          vault_present: Boolean(st.vault_present),
+          unlocked: Boolean(st.unlocked),
+          state: "ERRORE_RETE",
+          message: lastPersistentWarning,
+        },
+      });
+      return false;
+    }
   };
 
   container.querySelector("#btnEncDismissWarn")?.addEventListener("click", async () => {
@@ -221,8 +242,8 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
   }));
 
   container.querySelector("#btnEncCheckDeep")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    await reloadPanel(true);
-    toast("Stato Sync cifrato verificato");
+    const ok = await reloadPanel(true);
+    toast(ok ? "Stato Sync cifrato verificato" : "Verifica stato Sync cifrato non riuscita");
   }));
 
   container.querySelector("#btnEncModeInit")?.addEventListener("click", async () => {
@@ -453,7 +474,7 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
     if (!n) return;
     const ok = await showConfirm("Conferma pulizia blob", `Eliminare definitivamente ${n} blob orfani non più usati né dallo snapshot corrente né da history/?`);
     if (!ok) return;
-    const res = await apiPostJson("/api/sync-enc/gc", { dry_run: false, min_age_seconds: 86400 });
+    const res = await apiPostJson("/api/sync-enc/gc", { dry_run: false, confirm_delete: true, min_age_seconds: 86400 });
     const removed = res.deleted?.length || 0;
     lastGcPreview = null;
     lastGcSummary = `Ultima pulizia completata: ${removed} blob orfani rimossi (${res.referenced_blobs ?? "?"} referenziati mantenuti).`;

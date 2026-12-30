@@ -40,9 +40,10 @@ from backend.api.sync_session import (  # noqa: F401
     _paths_overlap,
     _resolve_folder_and_transport,
     _set_vault_cache,
+    _validate_sync_folder_path,
     get_sync_enc_folder,
 )
-from backend.config import APP_ID, PROJECT_ROOT, ensure_data_dirs, get_env
+from backend.config import APP_ID, ensure_data_dirs, get_env
 from backend.storage import database as db
 from backend.storage.secrets_dpapi import set_sync_vault_secret
 from backend.storage.sync.crypto import (
@@ -65,7 +66,7 @@ from backend.storage.sync.manager import (
 )
 from backend.storage.sync.state import STATE_INCOMPATIBLE, LocalSyncState, save_local_sync_state
 from backend.storage.sync.transport import TransportError
-from backend.storage.sync_manager import get_device_id, get_sync_folder
+from backend.storage.sync_manager import get_device_id
 
 router = APIRouter(prefix="/api/sync-enc", tags=["sync-encrypted"])
 
@@ -133,18 +134,9 @@ def api_sync_enc_pick_folder(payload: EncPickFolderPayload) -> Any:
 def api_sync_enc_set_folder(payload: EncFolderPayload) -> Any:
     clean = str(payload.sync_enc_folder or "").strip()
     if clean:
-        target = Path(clean)
-        paths = ensure_data_dirs()
-        legacy = get_sync_folder()
-        try:
-            if legacy and _paths_overlap(target, Path(legacy)):
-                return JSONResponse(status_code=400, content={"ok": False, "detail": "Usa una cartella dedicata per il Sync cifrato (separata e non annidata nel Sync legacy in chiaro)."})
-            if _paths_overlap(target, paths.data_root):
-                return JSONResponse(status_code=400, content={"ok": False, "detail": "La cartella Sync cifrata non può coincidere con o trovarsi dentro la cartella dati locale."})
-            if _paths_overlap(target, PROJECT_ROOT):
-                return JSONResponse(status_code=400, content={"ok": False, "detail": "La cartella Sync cifrata non può coincidere con o trovarsi dentro la cartella del codice sorgente."})
-        except Exception as exc:
-            return JSONResponse(status_code=400, content={"ok": False, "detail": f"Percorso non valido: {exc}"})
+        err = _validate_sync_folder_path(clean, mode="encrypted")
+        if err:
+            return JSONResponse(status_code=400, content={"ok": False, "detail": err})
     db.set_setting("sync_enc_folder", clean)
     _clear_vault_cache()
     return {"ok": True, "sync_enc_folder": clean, "status": get_sync_enc_summary(deep=False, use_cache=False)}

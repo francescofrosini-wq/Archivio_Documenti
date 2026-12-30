@@ -279,7 +279,7 @@ export async function renderSettingsView(root, ctx) {
         <div class="inline-row" style="flex-wrap:wrap;">
           <button type="button" id="btnCopyLogs" class="sm">📋 Copia log filtrati</button>
           <button type="button" id="btnCopyDiag" class="sm primary">📋 Copia Diagnostica</button>
-          <button type="button" id="btnClearLogs" class="sm">🗑️ Pulisci log</button>
+          <button type="button" id="btnClearLogs" class="sm" ${critDis}>🗑️ Pulisci log</button>
         </div>
       </div>
       <div class="filters-row" style="margin-bottom:8px;">
@@ -550,7 +550,7 @@ function bindSettingsEvents(ctx, root) {
     );
     if (!ok) return;
     try {
-      const d = await apiPostJson("/api/db/reset", { include_rules: false, include_settings: false });
+      const d = await apiPostJson("/api/db/reset", { include_rules: false, include_settings: false, confirm: true });
       toast(d.message || "Reset completato");
       broadcastEvent("SYNC_COMPLETED");
       await loadLogsTable();
@@ -583,9 +583,11 @@ function bindSettingsEvents(ctx, root) {
   });
   document.getElementById("btnCopyDiag")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => copyDiagnosticsReport(e.currentTarget)));
   document.getElementById("btnCopyDiagTop")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => copyDiagnosticsReport(e.currentTarget)));
-  document.getElementById("btnClearLogs")?.addEventListener("click", async () => {
+  document.getElementById("btnClearLogs")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const ok = await showConfirm("Pulisci log", "Eliminare definitivamente tutti i log applicativi registrati su questo PC?");
+    if (!ok) return;
     await apiDelete("/api/logs");
     await loadLogsTable();
     toast("Log puliti");
-  });
+  }));
 }

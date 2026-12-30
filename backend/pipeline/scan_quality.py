@@ -112,6 +112,26 @@ def classify_pdf_kind(total_pages: int, text_pages: int) -> str:
     return "MISTO"
 
 
+def _image_to_grayscale_l(im: Image.Image) -> Image.Image:
+    """Converte in scala di grigi 0..255 evitando falsi SCURA su RGBA trasparenti e falsi BIANCA su 16-bit/float."""
+    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+        rgba = im.convert("RGBA")
+        white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        return Image.alpha_composite(white_bg, rgba).convert("L")
+    if im.mode in ("I;16", "I;16L", "I;16B", "I;16N"):
+        return im.point(lambda v: v * (1.0 / 256.0)).convert("L")
+    if im.mode in ("I", "F"):
+        lo, hi = im.getextrema()
+        lo_f = float(lo)
+        hi_f = float(hi)
+        if hi_f <= lo_f:
+            val = 0 if hi_f <= 0 else (255 if lo_f >= 255 else int(round(lo_f)))
+            return Image.new("L", im.size, val)
+        scale = 255.0 / (hi_f - lo_f)
+        return im.point(lambda v: (v - lo_f) * scale).convert("L")
+    return im.convert("L")
+
+
 def _extract_primary_image_metrics(page: Any) -> Optional[Tuple[int, int, float, float]]:
     """Estrae l'immagine principale embedded nella pagina PDF e ne misura dimensioni, luminanza e contrasto."""
     best_area = -1
@@ -131,7 +151,7 @@ def _extract_primary_image_metrics(page: Any) -> Optional[Tuple[int, int, float,
                 area = w * h
                 if area <= 0 or area > _MAX_SAFE_IMAGE_PIXELS or area <= best_area:
                     continue
-                gray = im.convert("L")
+                gray = _image_to_grayscale_l(im)
                 stat = ImageStat.Stat(gray)
                 mean_luma = float(stat.mean[0]) if stat.mean else 255.0
                 std_luma = float(stat.stddev[0]) if stat.stddev else 0.0

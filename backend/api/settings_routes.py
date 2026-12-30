@@ -77,6 +77,27 @@ class SyncActionPayload(BaseModel):
 class ResetDbPayload(BaseModel):
     include_rules: bool = False
     include_settings: bool = False
+    confirm: bool = False
+
+
+_RECIPIENT_REASON_PREFIXES = (
+    "p.iva destinatario ",
+    "destinatario mancante",
+    "intestatario ",
+)
+
+
+def _strip_recipient_mismatch_reasons(raw_motivo: str) -> List[str]:
+    kept: List[str] = []
+    for part in str(raw_motivo or "").split("|"):
+        clean = part.strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if any(low.startswith(prefix) for prefix in _RECIPIENT_REASON_PREFIXES):
+            continue
+        kept.append(clean)
+    return kept
 
 
 def _get_latest_backup_info() -> Dict[str, str]:
@@ -227,18 +248,25 @@ def api_add_company_alias(payload: AddCompanyAliasPayload) -> Dict[str, Any]:
             if ok_comp and str(doc.get("stato") or "").upper() == "DA_REVISIONARE":
                 tipo_d = str(doc.get("tipo_documento") or "").upper()
                 squad = doc.get("squadratura")
-                if tipo_d not in ("DA_REVISIONARE", "CONTO_VISIONE"):
+                remaining_reasons = _strip_recipient_mismatch_reasons(str(doc.get("motivo_revisione") or ""))
+                if remaining_reasons:
+                    next_stato = "DA_REVISIONARE"
+                    next_motivo = " | ".join(remaining_reasons)
+                elif tipo_d not in ("DA_REVISIONARE", "CONTO_VISIONE"):
                     if squad is not None and float(squad) > SQUARING_TOLERANCE_EUR and tipo_d not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
                         next_stato = "SQUADRATURA"
                         next_motivo = f"Squadratura di {float(squad):.2f} €."
                     else:
                         next_stato = "OK"
                         next_motivo = ""
-                    with db.get_conn() as conn:
-                        conn.execute(
-                            "UPDATE documenti SET stato = ?, motivo_revisione = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
-                            (next_stato, next_motivo, int(payload.doc_id)),
-                        )
+                else:
+                    next_stato = "DA_REVISIONARE"
+                    next_motivo = " | ".join(remaining_reasons)
+                with db.get_conn() as conn:
+                    conn.execute(
+                        "UPDATE documenti SET stato = ?, motivo_revisione = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+                        (next_stato, next_motivo, int(payload.doc_id)),
+                    )
             updated_doc = db.get_document_detail(int(payload.doc_id))
             _ = comp_reason
         elif doc:
@@ -259,8 +287,13 @@ def api_gen_aliases(payload: CompanyPayload) -> Dict[str, Any]:
 
 
 @router.post("/settings/sync-folder", dependencies=[Depends(verify_local_mutation)])
-def api_set_sync_folder(payload: SyncFolderPayload) -> Dict[str, Any]:
-    folder = set_sync_folder(payload.sync_folder)
+def api_set_sync_folder(payload: SyncFolderPayload) -> Any:
+    clean = str(payload.sync_folder or "").strip()
+    if clean:
+        err = sync_routes._validate_sync_folder_path(clean, mode="legacy")
+        if err:
+            return JSONResponse(status_code=400, content={"ok": False, "detail": err})
+    folder = set_sync_folder(clean)
     return {"ok": True, "sync_folder": folder, "sync_status": check_sync_status()}
 
 
@@ -379,8 +412,16 @@ def api_db_maintenance() -> Dict[str, Any]:
 
 
 @router.post("/db/reset", dependencies=[Depends(verify_local_mutation)])
-def api_db_reset(payload: ResetDbPayload) -> Dict[str, Any]:
-    return db.reset_database(include_rules=payload.include_rules, include_settings=payload.include_settings)
+def api_db_reset(payload: ResetDbPayload) -> Any:
+    if not payload.confirm:
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "detail": "Conferma esplicitamente il reset dell'archivio (confirm=true)."},
+        )
+    res = db.reset_database(include_rules=payload.include_rules, include_settings=payload.include_settings)
+    if payload.include_settings:
+        sync_routes._clear_vault_cache()
+    return res
 
 
 DEFAULT_SECONDARY_TYPES_POLICY: Dict[str, str] = {

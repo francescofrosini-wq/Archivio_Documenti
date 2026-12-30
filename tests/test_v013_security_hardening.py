@@ -44,7 +44,7 @@ class TestV013SecurityHardening(unittest.TestCase):
         set_paths(DataPaths.from_root(self.root))
         db.init_db()
         db.set_company_profile("Elettrica Rossi SRL", "01234567890", "Elettrica Rossi, ER")
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="http://127.0.0.1:8765")
 
     def tearDown(self) -> None:
         set_paths(self._orig_paths)

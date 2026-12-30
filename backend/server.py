@@ -8,12 +8,12 @@ import webbrowser
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.api import documents_routes, rules_routes, settings_routes, sync_routes, upload_routes
-from backend.api.security import LOCAL_SESSION_TOKEN
+from backend.api.security import LOCAL_SESSION_TOKEN, _is_valid_local_host
 from backend.config import FRONTEND_DIR, get_port
 from backend.pipeline.job_queue import get_queue_counts, reset_interrupted_jobs
 from backend.storage import database as db
@@ -76,6 +76,15 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=_lifespan)
+
+
+@app.middleware("http")
+async def _enforce_local_host_middleware(request: Request, call_next):
+    """Blocca richieste con header Host esterno o porta diversa (anti-DNS rebinding anche su GET /)."""
+    host_header = request.headers.get("host", "")
+    if not _is_valid_local_host(host_header):
+        return JSONResponse(status_code=403, content={"detail": "Host locale non autorizzato."})
+    return await call_next(request)
 
 app.include_router(upload_routes.router)
 app.include_router(documents_routes.router)

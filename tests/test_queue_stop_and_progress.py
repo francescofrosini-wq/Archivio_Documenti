@@ -120,6 +120,67 @@ class TestQueueStopAndProgress(unittest.TestCase):
         self.assertFalse(resp_cleared["stop_requested"])
         self.assertEqual(list_jobs(limit=10), [])
 
+    def test_blocco2_concurrent_stop_http_and_batch_scoping(self) -> None:
+        import threading
+
+        from fastapi.testclient import TestClient
+
+        from backend.api.security import LOCAL_SESSION_TOKEN
+        from backend.server import app
+
+        client = TestClient(app, base_url="http://127.0.0.1:8765")
+        headers = {"X-Local-Token": LOCAL_SESSION_TOKEN, "Origin": "http://127.0.0.1:8765"}
+
+        # HTTP /api/queue/stop: auth + stop_requested
+        self.assertEqual(client.post("/api/queue/stop", headers={"Origin": "http://127.0.0.1:8765"}).status_code, 401)
+        r_stop = client.post("/api/queue/stop", headers=headers)
+        self.assertEqual(r_stop.status_code, 200)
+        self.assertTrue(r_stop.json()["stop_requested"])
+        upload_routes.clear_queue_stop()
+
+        # B-M3: upload singolo / sync_mode occupato -> 409 se il worker è già attivo
+        self.assertTrue(upload_routes._claim_sync_worker())
+        try:
+            self.assertFalse(upload_routes._claim_sync_worker())
+        finally:
+            upload_routes._release_sync_worker()
+
+        # B-M15 + stop da thread concorrente: conteggi isolati per batch_id
+        self._insert_dummy_job("BATCH-A", "a1.pdf", 1)
+        self._insert_dummy_job("BATCH-A", "a2.pdf", 2)
+        self._insert_dummy_job("BATCH-OTHER", "b1.pdf", 1)
+
+        started = threading.Event()
+        release = threading.Event()
+        seen_batch: list[str] = []
+
+        def slow_process(job: dict, **kwargs: object) -> list[int]:
+            seen_batch.append(str(job["filename"]))
+            started.set()
+            release.wait(timeout=2.0)
+            return [int(job["id"])]
+
+        with patch.object(upload_routes, "_process_single_job", side_effect=slow_process):
+            holder: dict[str, object] = {}
+
+            def run_worker() -> None:
+                holder["res"] = upload_routes.process_pending_queue_sync(batch_id="BATCH-A")
+
+            t = threading.Thread(target=run_worker)
+            t.start()
+            self.assertTrue(started.wait(timeout=2.0))
+            client.post("/api/queue/stop", headers=headers)
+            release.set()
+            t.join(timeout=3.0)
+
+        res = holder["res"]
+        self.assertTrue(res["stopped"])
+        self.assertEqual(res["processed"], 1)
+        self.assertEqual(seen_batch, ["a1.pdf"])
+        self.assertEqual(get_queue_counts(batch_id="BATCH-A")["in_coda"], 1)
+        self.assertEqual(get_queue_counts(batch_id="BATCH-OTHER")["in_coda"], 1)
+        self.assertIn("1 rimasti in attesa", get_activity()["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

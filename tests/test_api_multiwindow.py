@@ -65,7 +65,7 @@ class TestApiAndMultiWindow(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_multiwindow_routes_and_static_assets(self) -> None:
-        with TestClient(srv.app) as client:
+        with TestClient(srv.app, base_url="http://127.0.0.1:8765") as client:
             st = client.get("/api/status")
             self.assertEqual(st.status_code, 200)
             self.assertEqual(st.json()["version"], APP_VERSION)
@@ -156,7 +156,7 @@ class TestApiAndMultiWindow(unittest.TestCase):
                 0.05,
             )
 
-        with TestClient(srv.app) as client:
+        with TestClient(srv.app, base_url="http://127.0.0.1:8765") as client:
             with patch("backend.api.upload_routes.extract_prepared_group_with_flash", side_effect=fake_flash):
                 resp = client.post(
                     "/api/upload-batch?sync_mode=true&split_scanned=false",
@@ -254,7 +254,7 @@ class TestApiAndMultiWindow(unittest.TestCase):
                 0.04,
             )
 
-        with TestClient(srv.app) as client:
+        with TestClient(srv.app, base_url="http://127.0.0.1:8765") as client:
             with patch("backend.api.upload_routes.extract_prepared_group_with_flash", side_effect=fake_scan):
                 r = client.post(
                     "/api/upload-batch?sync_mode=true&split_scanned=false",

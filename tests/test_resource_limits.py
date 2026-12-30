@@ -97,3 +97,67 @@ def test_open_browser_when_ready_uses_configured_port() -> None:
 
     assert seen_addr == [("127.0.0.1", 8799)]
     assert seen_urls == ["http://127.0.0.1:8799/documenti"]
+
+
+def test_blocco2_batch_limits_pdf_pages_and_host_origin_checks() -> None:
+    from fastapi.testclient import TestClient
+    from pypdf import PdfWriter
+
+    from backend.api.security import LOCAL_SESSION_TOKEN
+    from backend.config import MAX_BATCH_FILES, MAX_PDF_PAGES
+    from backend.pipeline.local_screening import validate_pdf_integrity
+    from backend.server import app
+
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    headers = {"X-Local-Token": LOCAL_SESSION_TOKEN, "Origin": "http://127.0.0.1:8765"}
+
+    # B-M8: Host esterno / porta errata / Origin su porta diversa bloccati
+    assert client.get("/", headers={"Host": "evil.example"}).status_code == 403
+    assert client.get("/", headers={"Host": "127.0.0.1:9999"}).status_code == 403
+    assert client.post(
+        "/api/queue/stop",
+        headers={"X-Local-Token": LOCAL_SESSION_TOKEN, "Origin": "http://127.0.0.1:9999"},
+    ).status_code == 403
+
+    # B-M10: troppi file nel lotto -> 400 su /precheck-batch e /upload-batch
+    many_files = [("files", (f"f{i}.pdf", b"%PDF-1.4\n", "application/pdf")) for i in range(MAX_BATCH_FILES + 1)]
+    assert client.post("/api/precheck-batch", files=many_files, headers=headers).status_code == 400
+    assert client.post("/api/upload-batch", files=many_files, headers=headers).status_code == 400
+
+    # B-M10: limite totale MB lotto su /upload-batch -> 413
+    with patch("backend.api.upload_routes.MAX_BATCH_TOTAL_MB", 0.0001):
+        big_files = [
+            ("files", ("a.pdf", b"%PDF-1.4\n" + b"0" * 120, "application/pdf")),
+            ("files", ("b.pdf", b"%PDF-1.4\n" + b"0" * 120, "application/pdf")),
+        ]
+        assert client.post("/api/upload-batch", files=big_files, headers=headers).status_code == 413
+
+    # B-M10: PDF oltre MAX_PDF_PAGES rifiutato da validate_pdf_integrity
+    w = PdfWriter()
+    for _ in range(MAX_PDF_PAGES + 1):
+        w.add_blank_page(width=200, height=200)
+    pdf_buf = io.BytesIO()
+    w.write(pdf_buf)
+    res_pages = validate_pdf_integrity(pdf_buf.getvalue(), filename="enorme.pdf")
+    assert not res_pages["ok"]
+    assert "pagine" in res_pages["reason"].lower()
+
+
+def test_blocco2_scan_quality_rgba_transparent_and_16bit_luma() -> None:
+    # B-M14: RGBA trasparente (0,0,0,0) va compositato su bianco (non scuro!)
+    rgba = Image.new("RGBA", (1000, 1000), color=(0, 0, 0, 0))
+    rgba_buf = io.BytesIO()
+    rgba.save(rgba_buf, format="PNG")
+    fake_rgba_page = SimpleNamespace(images=[SimpleNamespace(data=rgba_buf.getvalue())])
+    metrics_rgba = scan_quality._extract_primary_image_metrics(fake_rgba_page)
+    assert metrics_rgba is not None
+    assert metrics_rgba[2] >= 254.0
+
+    # B-M14: I;16 scuro (~1024 su 65535 -> ~4 su 255) NON deve essere clampato a 255.0 (falso BIANCA)
+    i16 = Image.new("I;16", (100, 100), color=1024)
+    i16_buf = io.BytesIO()
+    i16.save(i16_buf, format="PNG")
+    fake_i16_page = SimpleNamespace(images=[SimpleNamespace(data=i16_buf.getvalue())])
+    metrics_i16 = scan_quality._extract_primary_image_metrics(fake_i16_page)
+    assert metrics_i16 is not None
+    assert metrics_i16[2] < 20.0

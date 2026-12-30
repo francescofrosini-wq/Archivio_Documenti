@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pypdf import PdfReader
 
-from backend.config import MAX_PDF_MB
+from backend.config import MAX_PDF_MB, MAX_PDF_PAGES
 from backend.domain.rules_engine import apply_rules_to_text
 from backend.pipeline.scan_quality import analyze_pdf_quality, classify_pdf_kind
 from backend.storage.database import find_document_by_sha256
@@ -251,6 +251,12 @@ def validate_pdf_integrity(pdf_bytes: bytes, filename: str = "documento.pdf") ->
 
     if total_pages == 0:
         return {**empty, "reason": f"{filename}: PDF senza pagine (0 pagine)."}
+    if total_pages > MAX_PDF_PAGES:
+        return {
+            **empty,
+            "total_pages": total_pages,
+            "reason": f"{filename}: troppo lungo ({total_pages} pagine > limite {MAX_PDF_PAGES}). Dividi il PDF prima di caricarlo.",
+        }
 
     page_texts: List[str] = []
     text_pages = 0

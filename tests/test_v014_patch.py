@@ -41,7 +41,7 @@ class TestV014Patch(unittest.TestCase):
         set_paths(DataPaths.from_root(self.root))
         db.init_db()
         db.set_company_profile("AVR S.R.L.S.", "02072970474", "AVR S.R.L.S, AVR")
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="http://127.0.0.1:8765")
         self.headers = {"X-Local-Token": LOCAL_SESSION_TOKEN}
 
     def tearDown(self) -> None:

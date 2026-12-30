@@ -43,9 +43,9 @@ class TestSyncEncryptedApi(unittest.TestCase):
         self.pc2_paths = DataPaths.from_root(root / "pc2_DEV")
         self.sync_dir = root / "cloud_enc_DEV"
         self.legacy_dir = root / "cloud_legacy_DEV"
-        self.headers = {"X-Local-Token": LOCAL_SESSION_TOKEN, "Origin": "http://127.0.0.1:8766"}
+        self.headers = {"X-Local-Token": LOCAL_SESSION_TOKEN, "Origin": "http://127.0.0.1:8765"}
         sync_routes._clear_vault_cache()
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="http://127.0.0.1:8765")
 
     def tearDown(self) -> None:
         sync_routes._clear_vault_cache()
@@ -621,3 +621,99 @@ class TestSyncEncryptedApi(unittest.TestCase):
             if os.name == "nt":
                 set_setting("gemini_api_key_enc", "b64:QUl6YS10ZXN0")
                 self.assertEqual(get_effective_api_key(), ("", "NONE"))
+
+    def test_blocco2_auth_folder_overlap_alias_reasons_and_db_reset(self) -> None:
+        from backend.api import sync_session
+        from backend.storage.database import get_conn
+
+        set_paths(self.pc1_paths)
+        init_db()
+
+        # C-M6: auth/token/Origin/Host HTTP negativi su /api/sync-enc/* e /api/queue/stop
+        bad_origin_hdrs = {"Origin": "http://127.0.0.1:9999", "X-Local-Token": LOCAL_SESSION_TOKEN}
+        bad_token_hdrs = {"Origin": "http://127.0.0.1:8765", "X-Local-Token": "wrong-token"}
+        missing_token_hdrs = {"Origin": "http://127.0.0.1:8765"}
+        for path, body in (
+            ("/api/sync-enc/folder", {"sync_enc_folder": str(self.sync_dir)}),
+            ("/api/sync-enc/lock", {"forget_local": False}),
+            ("/api/queue/stop", {}),
+        ):
+            self.assertEqual(self.client.post(path, json=body, headers=bad_origin_hdrs).status_code, 403)
+            self.assertEqual(self.client.post(path, json=body, headers=bad_token_hdrs).status_code, 401)
+            self.assertEqual(self.client.post(path, json=body, headers=missing_token_hdrs).status_code, 401)
+        self.assertEqual(self.client.get("/", headers={"Host": "evil.example:8765"}).status_code, 403)
+
+        # B-M7: overlap bidirezionale legacy <-> cifrato, percorso relativo, file esistente, incrocio PROD/DEV
+        self.assertEqual(
+            self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": "relative/folder"}, headers=self.headers).status_code,
+            400,
+        )
+        existing_file = Path(self._tmp.name) / "not_dir.bin"
+        existing_file.write_bytes(b"x")
+        self.assertEqual(
+            self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(existing_file)}, headers=self.headers).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(Path(self._tmp.name) / "PROD")}, headers=self.headers).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(self.sync_dir)}, headers=self.headers).status_code,
+            200,
+        )
+        # Ora legacy non può sovrapporsi né annidarsi nella cartella cifrata
+        self.assertEqual(
+            self.client.post("/api/settings/sync-folder", json={"sync_folder": str(self.sync_dir / "nested")}, headers=self.headers).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post("/api/settings/sync-folder", json={"sync_folder": str(self.legacy_dir)}, headers=self.headers).status_code,
+            200,
+        )
+
+        # B-M12: add-alias rimuove solo il motivo intestatario e preserva gli altri motivi di revisione
+        self.client.post(
+            "/api/settings/company",
+            json={"azienda_nome": "ELETTRICA ROSSI SRL", "azienda_piva": "01234567890", "azienda_alias": ""},
+            headers=self.headers,
+        )
+        doc_id = self._add_doc(self.pc1_paths, "9901")
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE documenti SET destinatario_nome=?, destinatario_piva=?, stato='DA_REVISIONARE', motivo_revisione=? WHERE id=?",
+                (
+                    "ROSSI E FIGLI",
+                    "",
+                    "Intestatario 'ROSSI E FIGLI' non corrisponde a 'ELETTRICA ROSSI SRL'. | Qualità scansione: sfocata.",
+                    doc_id,
+                ),
+            )
+        r_alias = self.client.post(
+            "/api/settings/company/add-alias",
+            json={"alias": "ROSSI E FIGLI", "doc_id": doc_id},
+            headers=self.headers,
+        )
+        self.assertEqual(r_alias.status_code, 200)
+        doc_after = r_alias.json()["document"]
+        self.assertEqual(doc_after["stato"], "DA_REVISIONARE")
+        self.assertNotIn("non corrisponde", doc_after["motivo_revisione"])
+        self.assertIn("sfocata", doc_after["motivo_revisione"])
+
+        # B-M13: /api/db/reset richiede confirm=True e svuota la cache vault quando include_settings=True
+        sync_session._set_vault_cache(str(self.sync_dir), "vault-reset", b"\x11" * 32)
+        r_reset_no = self.client.post(
+            "/api/db/reset",
+            json={"include_rules": False, "include_settings": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_reset_no.status_code, 400)
+        self.assertIsNotNone(sync_session._VAULT_CACHE["vault_key"])
+
+        r_reset_ok = self.client.post(
+            "/api/db/reset",
+            json={"include_rules": False, "include_settings": True, "confirm": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_reset_ok.status_code, 200)
+        self.assertIsNone(sync_session._VAULT_CACHE["vault_key"])

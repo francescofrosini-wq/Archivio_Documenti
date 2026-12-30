@@ -989,3 +989,69 @@ class TestEncryptedSyncEndToEnd(unittest.TestCase):
                     "PC-CASA",
                 )
         self.assertEqual(target1.read_bytes(), b"ORIGINALE-1")
+
+    def test_cm6_corrupt_blob_history_restore_negatives_and_snapshot_sha_mismatch(self) -> None:
+        from backend.storage.sync.manager import restore_history_snapshot
+
+        vault, vk, _rk = create_vault(app_id=APP_ID, env="DEV", kdf_mode=KDF_MODE_RECOVERY)
+        self.transport_pc1.write_vault(vault)
+
+        set_paths(self.pc1_paths)
+        init_db()
+        self._add_sample_doc(self.pc1_paths, "9301", "CM6BLOB")
+        exp1 = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertTrue(exp1["ok"])
+
+        # 1) Blob corrotto (1 bit alterato) -> import fallisce come STATE_INCOMPATIBLE senza sporcare PC2
+        blob_ids = sorted(self.transport_pc1.list_blobs())
+        self.assertGreaterEqual(len(blob_ids), 1)
+        blob_path = self.sync_dir / BLOBS_DIRNAME / f"{blob_ids[0]}.enc"
+        orig_blob = blob_path.read_bytes()
+        corrupt_blob = bytearray(orig_blob)
+        corrupt_blob[-1] ^= 0x01
+        blob_path.write_bytes(bytes(corrupt_blob))
+
+        set_paths(self.pc2_paths)
+        init_db()
+        r_bad_blob = import_encrypted_snapshot(self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV")
+        self.assertFalse(r_bad_blob["ok"])
+        self.assertEqual(r_bad_blob["state"], STATE_INCOMPATIBLE)
+        blob_path.write_bytes(orig_blob)
+
+        # 2) restore_history_snapshot: history_id mancante, corrotto o env mismatch
+        r_missing_hist = restore_history_snapshot(
+            self.transport_pc1, vk, "r000099_missing", device_id="PC-CASA", env="DEV"
+        )
+        self.assertFalse(r_missing_hist["ok"])
+
+        hist_ids = self.transport_pc1.list_history()
+        self.assertGreaterEqual(len(hist_ids), 1)
+        h_id = hist_ids[0]
+        r_bad_env = restore_history_snapshot(
+            self.transport_pc1, vk, h_id, device_id="PC-CASA", env="PROD"
+        )
+        self.assertFalse(r_bad_env["ok"])
+        self.assertEqual(r_bad_env["state"], STATE_INCOMPATIBLE)
+
+        hist_file = self.sync_dir / "history" / f"{h_id}.enc"
+        orig_hist = hist_file.read_bytes()
+        bad_hist = bytearray(orig_hist)
+        bad_hist[-1] ^= 0xFF
+        hist_file.write_bytes(bytes(bad_hist))
+        r_corrupt_hist = restore_history_snapshot(
+            self.transport_pc1, vk, h_id, device_id="PC-CASA", env="DEV"
+        )
+        self.assertFalse(r_corrupt_hist["ok"])
+        self.assertEqual(r_corrupt_hist["state"], STATE_INCOMPATIBLE)
+        hist_file.write_bytes(orig_hist)
+
+        # 3) snapshot_sha256 divergente nel manifest (con MAC valido) -> STATE_INCOMPATIBLE
+        from backend.storage.sync.crypto import compute_manifest_mac
+
+        manifest = self.transport_pc1.read_manifest()
+        bad_manifest = dict(manifest, snapshot_sha256="0" * 64)
+        bad_manifest["manifest_mac"] = compute_manifest_mac(bad_manifest, vk)
+        self.transport_pc1.write_manifest(bad_manifest)
+        r_bad_sha = import_encrypted_snapshot(self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV")
+        self.assertFalse(r_bad_sha["ok"])
+        self.assertEqual(r_bad_sha["state"], STATE_INCOMPATIBLE)
