@@ -38,11 +38,12 @@
 
 ## ⏳ Da fare ora
 1. **Collaudo reale sul 2° PC (`PC Ufficio` — `DEV 8766`):**
-   - `git pull` su `feat/sync-cifrato` (`3118111`), avviare `dev\avvia_dev.bat`;
+   - `git checkout feat/sync-cifrato` && `git pull` (`caff59c` o successivo), `python dev/check_ambiente.py --verifica`, avviare `dev\avvia_dev.bat`;
    - sezione `4b.` → `Sblocca modifiche` → **`📁 Sfoglia...`** → cartella Dropbox `SyncApps\ArchivioDocumentiPro\DEV` → **`Salva cartella`**;
    - **`Collega PC esistente`** con Recovery Key salvata → **`Ricevi aggiornamenti`** → verifica **`🟢 ALLINEATO`**, test **`CONFLITTO REALE`**, test **`🔁 Cambia chiave`**.
-2. **Audit *Avvocato del Diavolo* (`COM-21`)** sull'intero ramo `feat/sync-cifrato` (in contesto fresco) **dopo** il collaudo sul 2° PC e **prima** del merge finale.
-3. **Allineamento PC Ufficio / `v0.1.5` / Audit esterni:** copia `GLOBAL_GEMINI.md`, `MIG-14` + rifiniture `PLICO_21_27_test_4.pdf`, `pip-audit` con rete (`pillow 13.0.0 CVE-2026-137940` + `cryptography`), `TC-02`/`TC-03`, `TC-50`, Kit Emergenza `03_backup_emergenza.bat`.
+2. **Tailscale (opzionale / predisposizione futura `LAN_SERVER`):** installare su `PC Casa` (`pc-casa`) e `PC Ufficio` (`pc-ufficio`) con lo stesso account, lasciare `Exit Node` spento e verificare `tailscale status` / `tailscale ping`. *(Nota: oggi l'app ascolta solo su `127.0.0.1` — `8765` PROD / `8766` DEV — quindi non viene esposta in rete via Tailscale).*
+3. **Audit *Avvocato del Diavolo* (`COM-21`)** sull'intero ramo `feat/sync-cifrato` (in contesto fresco) **dopo** il collaudo sul 2° PC e **prima** del merge finale.
+4. **Allineamento PC Ufficio / `v0.1.5` / Audit esterni:** copia `docs\governance\GLOBAL_GEMINI.md` in `%USERPROFILE%\.gemini\GEMINI.md`, `MIG-14` + rifiniture `PLICO_21_27_test_4.pdf`, `pip-audit` con rete (`pillow 13.0.0 CVE-2026-137940` + `cryptography`), `TC-02`/`TC-03`, `TC-50`, Kit Emergenza `03_backup_emergenza.bat`.
 
 ---
 
