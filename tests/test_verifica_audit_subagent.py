@@ -379,11 +379,20 @@ def test_prefers_non_empty_transcript_full_when_available(tmp_path: Path) -> Non
     call, resp = _read_event(str(target), 1, 10, 10)
     _write_jsonl(tmp_path / "transcript.jsonl", [call, resp])
     (tmp_path / "transcript_full.jsonl").write_text("", encoding="utf-8")
+    res_empty_full = None
+    with pytest.raises(RuntimeError, match="0 byte"):
+        checker.inspect_transcript(
+            tmp_path / "transcript.jsonl",
+            min_model="xhigh",
+            expected_files=[str(target)],
+            project_root=tmp_path,
+        )
     res_empty_full = checker.inspect_transcript(
         tmp_path / "transcript.jsonl",
         min_model="xhigh",
         expected_files=[str(target)],
         project_root=tmp_path,
+        allow_compact_log=True,
     )
     assert res_empty_full["is_full_log"] is False
     assert res_empty_full["valid"] is True
@@ -570,3 +579,254 @@ def test_unicode_separator_and_resolve_permission_error(tmp_path: Path, monkeypa
     monkeypatch.setattr(os, "stat", _deny_os_stat)
     with pytest.raises(PermissionError, match="Accesso negato"):
         checker._resolve_transcript_path(compact)
+
+
+def test_whitespace_expected_files_and_unknown_model_prefix_fail_closed(tmp_path: Path) -> None:
+    tpath = _write_jsonl(tmp_path / "t.jsonl", [])
+    with pytest.raises(RuntimeError, match="Nessun percorso file valido"):
+        checker.inspect_transcript(tpath, min_model="xhigh", expected_files=["   "], project_root=tmp_path)
+
+    assert checker.model_level_from_name("not-a-real-model-xhigh") is None
+    assert checker.model_meets_minimum("not-a-real-model-xhigh", "xhigh") is False
+    assert checker.model_level_from_name("gemini-helium-xhigh") == "xhigh"
+
+
+def test_mutating_tool_and_byte_limit_truncation_invalidate_audit(tmp_path: Path) -> None:
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n" * 10, encoding="utf-8")
+    c1, r1 = _read_event(str(target), 1, 10, 10, call_id="r1")
+    events_mut = [
+        c1,
+        r1,
+        {
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-helium-xhigh",
+            "tool_calls": [{"id": "w1", "name": "edit_file", "args": {"Path": str(target)}}],
+        },
+        {"type": "GENERIC", "call_id": "w1", "content": "Applied 1 edit"},
+    ]
+    res_mut = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "mut.jsonl", events_mut),
+        min_model="xhigh",
+        expected_files=[str(target)],
+        project_root=tmp_path,
+    )
+    assert res_mut["valid"] is False
+    assert "edit_file" in res_mut["mutating_tools"]
+
+    c2, r2 = _read_event(str(target), 1, 10, 10, call_id="r2")
+    r2["content"] += "\nContent truncated due to byte limit"
+    res_trunc = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "trunc.jsonl", [c2, r2]),
+        min_model="xhigh",
+        expected_files=[str(target)],
+        project_root=tmp_path,
+    )
+    assert res_trunc["valid"] is False
+    assert str(target) in res_trunc["partial_expected"]
+
+
+def test_orphan_call_id_reused_id_is_error_bom_and_flat_brain_dir(tmp_path: Path) -> None:
+    target = tmp_path / "bom.py"
+    target.write_bytes(b"\xef\xbb\xbfline1\nline2\nline3\n")
+    assert checker._count_disk_lines(str(target), tmp_path) == 3
+
+    c1, r1 = _read_event(str(target), 1, 3, 3, call_id="ok1")
+    orphan = {"type": "GENERIC", "call_id": "ghost", "content": "orphan"}
+    res_orphan = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "orphan.jsonl", [c1, r1, orphan]),
+        min_model="xhigh",
+        expected_files=[str(target)],
+        project_root=tmp_path,
+    )
+    assert res_orphan["valid"] is False
+    assert res_orphan["correlation_errors"] >= 1
+
+    c_reused, r_reused = _read_event(str(target), 1, 3, 3, call_id="ok1")
+    res_reused = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "reused.jsonl", [c1, r1, c_reused, r_reused]),
+        min_model="xhigh",
+        expected_files=[str(target)],
+        project_root=tmp_path,
+    )
+    assert res_reused["valid"] is False
+    assert res_reused["correlation_errors"] >= 1
+
+    c_err, r_err = _read_event(str(target), 1, 3, 3, call_id="err1")
+    r_err["is_error"] = True
+    res_err = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "iserr.jsonl", [c_err, r_err]),
+        min_model="xhigh",
+        expected_files=[str(target)],
+        project_root=tmp_path,
+    )
+    assert res_err["valid"] is False
+    assert str(target) in res_err["failed_expected"]
+
+    child_id = "99999999-9999-9999-9999-999999999999"
+    flat_parent = _write_jsonl(
+        tmp_path / "flat_transcript_full.jsonl",
+        [
+            c1,
+            r1,
+            {
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-helium-xhigh",
+                "tool_calls": [{"id": "s1", "name": "invoke_subagent", "args": {}}],
+            },
+            {"type": "GENERIC", "call_id": "s1", "content": json.dumps({"conversationId": child_id})},
+        ],
+    )
+    res_flat = checker.inspect_transcript(flat_parent, min_model="xhigh", expected_files=[str(target)], project_root=tmp_path)
+    assert res_flat["valid"] is False
+    assert any("struttura cartella transcript" in r for r in res_flat["reasons"])
+
+
+def test_git_diff_details_deleted_committed_only_and_binary_gate(tmp_path: Path) -> None:
+    subprocess.run(["git", "init"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(tmp_path), check=True)
+    (tmp_path / "keep.txt").write_text("v1\n", encoding="utf-8")
+    (tmp_path / "gone.txt").write_text("bye\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "base"], cwd=str(tmp_path), check=True, capture_output=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(tmp_path), text=True).strip()
+
+    (tmp_path / "keep.txt").write_text("v2\n", encoding="utf-8")
+    (tmp_path / "gone.txt").unlink()
+    (tmp_path / "bin.dat").write_bytes(b"\x00\x01\x02")
+    subprocess.run(["git", "add", "-A"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "change"], cwd=str(tmp_path), check=True, capture_output=True)
+
+    files, deleted = checker._collect_git_diff_details(base_sha, tmp_path, include_working_tree=False)
+    assert "keep.txt" in files
+    assert "bin.dat" in files
+    assert "gone.txt" in deleted
+
+    c_keep, r_keep = _read_event(str(tmp_path / "keep.txt"), 1, 1, 1, call_id="k1")
+    tpath = _write_jsonl(tmp_path / "bin_t.jsonl", [c_keep, r_keep])
+    res_fail = checker.inspect_transcript(tpath, min_model="xhigh", expected_files=files, project_root=tmp_path)
+    assert res_fail["valid"] is False
+    assert "bin.dat" in res_fail["binary_expected"]
+
+    res_skip = checker.inspect_transcript(
+        tpath, min_model="xhigh", expected_files=files, project_root=tmp_path, skip_binary=True
+    )
+    assert res_skip["valid"] is True
+    assert "bin.dat" in res_skip["skipped_binary"]
+
+
+def test_antigravity_fifo_parallel_ordered_vs_swapped_and_allow_shell(tmp_path: Path) -> None:
+    fa = tmp_path / "alpha.py"
+    fb = tmp_path / "beta.py"
+    fa.write_text("a\n" * 10, encoding="utf-8")
+    fb.write_text("b\n" * 25, encoding="utf-8")
+
+    # Formato nativo Antigravity: zero call_id, batch paralleli in ordine 1:1
+    events_ok = [
+        {
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-helium-xhigh",
+            "tool_calls": [
+                {"name": "read_file", "args": {"Path": str(fa)}},
+                {"name": "read_file", "args": {"Path": str(fb)}},
+            ],
+        },
+        {"type": "GENERIC", "content": "Showing lines 1-10 of 10\na"},
+        {"type": "GENERIC", "content": "Showing lines 1-25 of 25\nb"},
+        {
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-helium-xhigh",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "git status"}}],
+        },
+        {"type": "GENERIC", "exit_code": 0, "content": "clean"},
+    ]
+    tpath_ok = _write_jsonl(tmp_path / "ag_ok.jsonl", events_ok)
+
+    # Di default run_command resta bloccante
+    res_block_shell = checker.inspect_transcript(tpath_ok, min_model="xhigh", expected_files=[str(fa), str(fb)], project_root=tmp_path)
+    assert res_block_shell["valid"] is False
+    assert "run_command" in res_block_shell["mutating_tools"]
+
+    # Con --allow-shell il log FIFO coerente e' VALIDO
+    res_ok = checker.inspect_transcript(
+        tpath_ok, min_model="xhigh", expected_files=[str(fa), str(fb)], project_root=tmp_path, allow_shell=True
+    )
+    assert res_ok["valid"] is True
+    assert res_ok["correlation_mode"] == "fifo_antigravity"
+    assert res_ok["shell_commands_count"] == 1
+
+    # Risposte invertite in FIFO -> total_lines != disk_len -> INVALIDO
+    events_swap = [
+        events_ok[0],
+        {"type": "GENERIC", "content": "Showing lines 1-25 of 25\nb"},
+        {"type": "GENERIC", "content": "Showing lines 1-10 of 10\na"},
+    ]
+    res_swap = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "ag_swap.jsonl", events_swap),
+        min_model="xhigh",
+        expected_files=[str(fa), str(fb)],
+        project_root=tmp_path,
+    )
+    assert res_swap["valid"] is False
+    assert res_swap["correlation_errors"] >= 2
+
+    # Mismatch conteggio prima del turno successivo -> INVALIDO
+    events_short = [
+        events_ok[0],
+        {"type": "GENERIC", "content": "Showing lines 1-10 of 10\na"},
+        {"type": "PLANNER_RESPONSE", "model": "gemini-helium-xhigh", "tool_calls": []},
+    ]
+    res_short = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "ag_short.jsonl", events_short),
+        min_model="xhigh",
+        expected_files=[str(fa), str(fb)],
+        project_root=tmp_path,
+    )
+    assert res_short["valid"] is False
+    assert res_short["correlation_errors"] >= 1
+
+    # exit_code mancante su run_command in batch parallelo -> INVALIDO anche con allow_shell
+    events_sig = [
+        {
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-helium-xhigh",
+            "tool_calls": [
+                {"name": "read_file", "args": {"Path": str(fa)}},
+                {"name": "run_command", "args": {"CommandLine": "git status"}},
+            ],
+        },
+        {"type": "GENERIC", "exit_code": 0, "content": "Showing lines 1-10 of 10\na"},
+        {"type": "GENERIC", "content": "clean"},
+    ]
+    res_sig = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "ag_sig.jsonl", events_sig),
+        min_model="xhigh",
+        expected_files=[str(fa)],
+        project_root=tmp_path,
+        allow_shell=True,
+    )
+    assert res_sig["valid"] is False
+    assert res_sig["correlation_errors"] >= 1
+
+    # write_file resta bloccato anche con allow_shell=True
+    events_write = [
+        events_ok[0],
+        events_ok[1],
+        events_ok[2],
+        {
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-helium-xhigh",
+            "tool_calls": [{"name": "write_file", "args": {"Path": str(fa)}}],
+        },
+        {"type": "GENERIC", "content": "Created"},
+    ]
+    res_write = checker.inspect_transcript(
+        _write_jsonl(tmp_path / "ag_write.jsonl", events_write),
+        min_model="xhigh",
+        expected_files=[str(fa), str(fb)],
+        project_root=tmp_path,
+        allow_shell=True,
+    )
+    assert res_write["valid"] is False
+    assert "write_file" in res_write["mutating_tools"]

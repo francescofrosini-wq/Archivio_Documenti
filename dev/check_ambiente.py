@@ -38,6 +38,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -60,6 +61,7 @@ DEV_LOCK_PATH = PROJECT_ROOT / "dev" / "requirements-dev.lock.txt"
 GLOBAL_GOVERNANCE_REF = PROJECT_ROOT / "docs" / "governance" / "GLOBAL_GEMINI.md"
 GLOBAL_GOVERNANCE_LOCAL = Path.home() / ".gemini" / "GEMINI.md"
 REQUIREMENTS_PATH = PROJECT_ROOT / "requirements.txt"
+DEV_REQUIREMENTS_PATH = PROJECT_ROOT / "dev" / "requirements-dev.txt"
 _FALLBACK_RUNTIME_ROOT_PACKAGES = [
     "fastapi",
     "uvicorn",
@@ -71,9 +73,15 @@ _FALLBACK_RUNTIME_ROOT_PACKAGES = [
     "pydantic",
     "cryptography",
 ]
+_FALLBACK_DEV_ROOT_PACKAGES = [
+    "pytest",
+    "ruff",
+    "pip-licenses",
+    "pip-audit",
+]
 _PEP503_NORMALIZE_RE = re.compile(r"[-_.]+")
 _GOV_VERSION_RE = re.compile(
-    r"Governance-Version:\*{0,2}\s*`?([0-9]{4}-[0-9]{2}-[0-9]{2}(?:\.[0-9]+)*)`?"
+    r"Governance-Version:\*{0,2}\s*`?([0-9]{4}-[0-9]{2}-[0-9]{2}(?:\.[0-9]+)*)`?(?![0-9A-Za-z._-])"
 )
 _PYTHON_WINGET_RE = re.compile(r"^Python\.Python\.\d+\.\d+$")
 
@@ -103,15 +111,15 @@ def _parse_requirement_name(line: str) -> str:
     return normalize_pkg_name(head)
 
 
-def load_runtime_root_packages() -> List[str]:
-    """Legge i pacchetti radice direttamente da requirements.txt (fallback sicuro se assente/illeggibile)."""
+def _load_root_packages_from(req_path: Path, fallback: List[str]) -> List[str]:
+    """Legge i pacchetti radice direttamente da un file requirements (fallback sicuro se assente/illeggibile)."""
     try:
-        if not REQUIREMENTS_PATH.exists():
-            return list(_FALLBACK_RUNTIME_ROOT_PACKAGES)
-        raw_text = REQUIREMENTS_PATH.read_text(encoding="utf-8-sig")
+        if not req_path.exists():
+            return list(fallback)
+        raw_text = req_path.read_text(encoding="utf-8-sig")
     except OSError as exc:
-        print(f"[AVVISO] Impossibile leggere requirements.txt ({exc}): uso fallback interno.", file=sys.stderr)
-        return list(_FALLBACK_RUNTIME_ROOT_PACKAGES)
+        print(f"[AVVISO] Impossibile leggere {req_path.name} ({exc}): uso fallback interno.", file=sys.stderr)
+        return list(fallback)
 
     pkgs: List[str] = []
     for raw_line in raw_text.splitlines():
@@ -120,21 +128,26 @@ def load_runtime_root_packages() -> List[str]:
             continue
         if line.startswith("-"):
             if line.startswith(("-r ", "--requirement", "-c ", "--constraint")):
-                print(f"[AVVISO] Direttiva requirements non espansa in load_runtime_root_packages: {line}", file=sys.stderr)
+                print(f"[AVVISO] Direttiva requirements non espansa in {req_path.name}: {line}", file=sys.stderr)
             continue
         pkg = _parse_requirement_name(line)
         if pkg and pkg not in pkgs:
             pkgs.append(pkg)
-    return pkgs or list(_FALLBACK_RUNTIME_ROOT_PACKAGES)
+    return pkgs or list(fallback)
+
+
+def load_runtime_root_packages() -> List[str]:
+    """Legge i pacchetti radice direttamente da requirements.txt (fallback sicuro se assente/illeggibile)."""
+    return _load_root_packages_from(REQUIREMENTS_PATH, _FALLBACK_RUNTIME_ROOT_PACKAGES)
+
+
+def load_dev_root_packages() -> List[str]:
+    """Legge i pacchetti dev radice direttamente da dev/requirements-dev.txt."""
+    return _load_root_packages_from(DEV_REQUIREMENTS_PATH, _FALLBACK_DEV_ROOT_PACKAGES)
 
 
 RUNTIME_ROOT_PACKAGES = load_runtime_root_packages()
-DEV_ROOT_PACKAGES = [
-    "pytest",
-    "ruff",
-    "pip-licenses",
-    "pip-audit",
-]
+DEV_ROOT_PACKAGES = load_dev_root_packages()
 
 # Software di sistema monitorati su entrambi i PC (facilmente ampliabile)
 TRACKED_SYSTEM_SOFTWARE: List[Dict[str, Any]] = [
@@ -203,7 +216,18 @@ def _atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_path, path)
+        last_exc: Optional[OSError] = None
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, path)
+                last_exc = None
+                break
+            except PermissionError as exc:
+                last_exc = exc
+                if attempt < 4:
+                    time.sleep(0.05 * (2**attempt))
+        if last_exc is not None:
+            raise last_exc
     except Exception:
         if fd_owned:
             try:
@@ -353,14 +377,29 @@ def detect_registry_versions() -> List[Tuple[str, str]]:
 def _match_registry_version(reg_entries: List[Tuple[str, str]], keywords: List[str]) -> str:
     if not keywords:
         return ""
+    best_rank: Optional[int] = None
+    best_ver = ""
     for disp_name, disp_ver in reg_entries:
-        low = disp_name.lower()
+        low = disp_name.lower().strip()
+        is_helper = "update helper" in low or "updater" in low
         for kw in keywords:
-            pat = rf"(?:^|[\s\-_(]){re.escape(kw.lower())}(?:$|[\s\-_)])"
-            if re.search(pat, low):
+            kw_low = kw.lower().strip()
+            if not kw_low:
+                continue
+            rank: Optional[int] = None
+            if low == kw_low:
+                rank = 0
+            elif low.startswith(kw_low + " ") and not is_helper:
+                rank = 1
+            elif re.search(rf"(?:^|[\s\-_(]){re.escape(kw_low)}(?:$|[\s\-_)])", low):
+                rank = 3 if is_helper else 2
+            if rank is not None and (best_rank is None or rank < best_rank):
                 m = re.search(r"(\d+(?:\.\d+)+)", disp_ver)
-                return m.group(1) if m else disp_ver
-    return ""
+                best_rank = rank
+                best_ver = m.group(1) if m else disp_ver
+                if best_rank == 0:
+                    return best_ver
+    return best_ver
 
 
 def compute_file_sha256(path: Path) -> str:
@@ -374,6 +413,17 @@ def compute_file_sha256(path: Path) -> str:
         return ""
 
 
+def compute_file_sha256_lf(path: Path) -> str:
+    """Calcola SHA-256 normalizzando BOM e fine riga (evita falsi drift CRLF/LF sui lockfile)."""
+    try:
+        if not path.exists():
+            return ""
+        raw = normalize_governance_bytes(path.read_bytes())
+        return hashlib.sha256(raw).hexdigest()
+    except OSError:
+        return ""
+
+
 def normalize_governance_bytes(raw: bytes) -> bytes:
     """Normalizza BOM UTF-8 e fine riga (CRLF/CR -> LF) per hash coerenti tra PC."""
     if raw.startswith(b"\xef\xbb\xbf"):
@@ -382,15 +432,21 @@ def normalize_governance_bytes(raw: bytes) -> bytes:
 
 
 def _extract_governance_version(text: str) -> str:
-    """Estrae Governance-Version solo dall'intestazione (fuori da code block)."""
-    in_fence = False
+    """Estrae Governance-Version solo dall'intestazione (fuori da code block ``` o ~~~)."""
+    fence_char = ""
+    fence_len = 0
     scanned = 0
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.startswith("```"):
-            in_fence = not in_fence
+        if fence_char:
+            if re.match(rf"^{re.escape(fence_char)}{{{fence_len},}}\s*$", stripped):
+                fence_char = ""
+                fence_len = 0
             continue
-        if in_fence:
+        m_fence = re.match(r"^(`{3,}|~{3,})", stripped)
+        if m_fence:
+            fence_char = m_fence.group(1)[0]
+            fence_len = len(m_fence.group(1))
             continue
         if stripped == "---" and scanned >= 5:
             break
@@ -538,8 +594,9 @@ def _parse_dist_requirement(req_str: str) -> Optional[str]:
 
 
 def _collect_pinned_tree(root_packages: List[str]) -> List[str]:
+    root_set = {normalize_pkg_name(p) for p in root_packages if p}
     seen = set()
-    stack = [normalize_pkg_name(p) for p in root_packages if p]
+    stack = sorted(root_set)
     while stack:
         pkg = stack.pop()
         if not pkg or pkg in seen:
@@ -547,7 +604,10 @@ def _collect_pinned_tree(root_packages: List[str]) -> List[str]:
         seen.add(pkg)
         try:
             dist = importlib_metadata.distribution(pkg)
-        except importlib_metadata.PackageNotFoundError:
+        except importlib_metadata.PackageNotFoundError as exc:
+            if pkg in root_set:
+                raise RuntimeError(f"Pacchetto radice mancante in .venv: {pkg}") from exc
+            print(f"[AVVISO] Dipendenza transitiva non trovata in .venv: {pkg}", file=sys.stderr)
             continue
         for req in dist.requires or []:
             dep = _parse_dist_requirement(req)
@@ -621,8 +681,8 @@ def collect_local_environment() -> Dict[str, Any]:
         "updated_at": datetime.now().isoformat(timespec="seconds"),
         "python_version": py_ver,
         "python_min_supported": "3.12",
-        "requirements_lock_sha256": compute_file_sha256(LOCK_PATH),
-        "dev_lock_sha256": compute_file_sha256(DEV_LOCK_PATH),
+        "requirements_lock_sha256": compute_file_sha256_lf(LOCK_PATH),
+        "dev_lock_sha256": compute_file_sha256_lf(DEV_LOCK_PATH),
         "software": software,
         "dev_tools": {pkg: detect_dev_tool_version(pkg) for pkg in DEV_ROOT_PACKAGES},
     }
@@ -750,8 +810,7 @@ def cmd_verify(interactive: bool) -> int:
             status = "[OK] (non vincolato)"
         elif not l_ver:
             status = "[NON RILEVATO]"
-            if key in ("python", "git"):
-                outdated.append({"key": key, "label": label, "winget_id": str(ref_item.get("winget_id", ""))})
+            outdated.append({"key": key, "label": label, "winget_id": str(ref_item.get("winget_id", ""))})
         else:
             cmp_val = compare_versions(l_ver, r_ver)
             if cmp_val is None:
@@ -827,12 +886,13 @@ def cmd_verify(interactive: bool) -> int:
             python_upgraded = True
 
     if python_upgraded:
-        if not gov_ok:
-            print("[ATTENZIONE] Ricorda che anche la governance globale risulta non allineata (exit 15).")
         print(
             "\n[IMPORTANTE] Python e' stato aggiornato! Chiudi questa finestra, riaprila e lancia\n"
             "             dev\\prepara_postazione.bat per ricreare .venv con il nuovo Python."
         )
+        if not gov_ok:
+            print("[ATTENZIONE] Governance globale NON allineata: mantengo exit code 15 (blocco).")
+            return 15
         return 20
 
     print("\n[OK] Aggiornamento programmi completato. Se Git e' cambiato, riapri la finestra al termine.")

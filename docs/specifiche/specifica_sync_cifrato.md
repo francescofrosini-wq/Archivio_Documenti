@@ -1,6 +1,6 @@
 # Specifica Standard Globale — Schema Cartelle PC & Sync 2 PC Cifrato (Zero-Knowledge)
 
-> **Stato:** **v2 — Specifica blindata post-audit *Avvocato del Diavolo*** (zero codice applicativo ancora modificato).
+> **Stato:** **v2 — Implementata su branch `feat/sync-cifrato` (`backend/storage/sync/`, `v0.1.4`, `SCHEMA_VERSION = 6`)** — in attesa di **`COM-21`** reale sul codice Sync cifrato e collaudo 2 PC su `PC Ufficio`.
 > **Ambito:** **Globale multi-progetto** (valida per `Archivio_Documenti`, `Archivio_BackOffice`, `Rapportini` e qualsiasi futuro progetto locale/multi-PC).
 > **Riferimenti:** `GEMINI.md` (Regole 8–10, 12), `docs/idee_e_promemoria.md` (`COM-04`, `COM-22`, `COM-26`, `COM-30`, `COM-36`, `MIG-02`).
 
@@ -184,11 +184,7 @@ Confronto basato esclusivamente su `snapshot_id`, `parent_snapshot_id`, `revisio
 - **Rotazione storica (`history/`):** conserva gli ultimi `N` snapshot cifrati (default `10`) per rollback controllato.
 - **Garbage Collection (GC) sicura dei `blobs/`:** un blob remoto orfano è cancellabile **solo** se non referenziato né da `sync_snapshot.enc` né da alcuno degli snapshot conservati in `history/`, tramite comando esplicito con **`--dry-run` di default** (mai cancellazioni silenziose durante un normale export).
 - **Backup locale pre-operazione:** automatico prima di ogni export, import, cambio passphrase o migrazione schema.
-- **Refactor modulare (`backend/storage/sync/`):** l'attuale `backend/storage/sync_manager.py` (`488` righe, oltre la soglia di `GEMINI.md`) va diviso in moduli piccoli e puliti (ciascuno < ~300 righe):
-  - `crypto.py` (KEK/DEK, `Argon2id`, `HKDF`, `AES-256-GCM` + `AAD`, `HMAC`, `key_check`, Recovery Key Base32 con checksum — **zero import di dominio**);
-  - `transport.py` (`SyncTransport`, `FolderTransport` atomico con `fsync` + retry — **zero import di dominio**);
-  - `state.py` (allowlist `db_content_hash`, stato locale `sync_meta`, confronto 5 stati, timestamp UTC);
-  - `manager.py` (orchestrazione export/import staging, GC, rotazione passphrase, migrazione legacy).
+- **Refactor modulare (`backend/storage/sync/`):** implementato su `feat/sync-cifrato` suddividendo il trasporto/sync cifrato in moduli piccoli (`crypto.py`, `crypto_vault.py`, `transport.py`, `bundle.py`, `state.py`, `state_hash.py`, `manager.py`, `manager_helpers.py`, `manager_import.py`, `manager_maintenance.py`), mantenendo `backend/storage/sync_manager.py` come compatibilità legacy durante la transizione.
 - **Migrazione controllata dal vecchio Sync in chiaro:**
   - I vecchi snapshot in chiaro (`DB_CONDIVISO_ARCHIVIO_DOCUMENTI\{PRODUZIONE, TEST_DEV}`) restano **sola lettura / backup** durante la transizione.
   - Tool/procedura di migrazione una-tantum con **`--dry-run` di default** per popolare i nuovi vault cifrati `SyncApps\ArchivioDocumentiPro\{PROD, DEV}` (collaudo prima su `DEV`, solo dopo su `PROD`).

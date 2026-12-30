@@ -1,7 +1,7 @@
 # Specifica Definitiva — `v0.1.2` (Collaudo Umano Edge Dark, Multipagina, Lucchetto/Undo, Comoli METEL & Localizzazione)
 
-> **Stato:** **5/5 Gruppi QUADRATI ✅** (31 osservazioni reali dal collaudo umano su Microsoft Edge a finestra massimizzata in tema Dark + regola Comoli METEL) — Consolidata nei task `V012-01` → `V012-07` in `CODA_LAVORI.md`.
-> **Sviluppo:** il branch dedicato `feat/v0.1.2` e la scrittura codice partiranno **solo** dopo: (a) completamento delle 3 note aperte qui sotto, (b) chiusura del Quality Gate `v0.1.1` (`TC-02`/`TC-03` e `TC-50` in `docs/collaudi/piano_collaudo_reale.md`), e (c) esplicito `AUTORIZZO <ID>` sui task di coda.
+> **Stato:** **RILASCIATA in `v0.1.2`** *(documento storico consolidato nei task `V012-01` → `V012-07` in `CODA_LAVORI.md`; versione corrente del ramo: `v0.1.4` / `SCHEMA_VERSION = 6`)*.
+> **Nota storica:** i vincoli pre-avvio riportati qui sotto risalgono alla fase di progettazione precedente al rilascio di `v0.1.2`; la migrazione effettivamente usata per i nuovi campi `v0.1.2` è **`m005_v012_schema.py`** (`SCHEMA_VERSION = 5`, dopo `m004_fix_regole_versioni_fk.py`).
 
 ---
 
@@ -44,7 +44,7 @@
 3. **Codici Collo nelle note della riga articolo (`#21` — caso `#290` Comoli):**
    - Rimuovere i riferimenti `Collo ...` / `Rif. collo ...` dalla `descrizione` articolo (mantenendola pulita per Anagrafica Articoli `v0.3.0` ed export gestionali) spostandoli nelle **`note` della specifica riga articolo a cui appartengono**.
 4. **Regola Comoli & Grossisti METEL (`codice_fornitore` + `codice_articolo` `AAABBBBBBBB`):**
-   - Migrazione sicura **`m004_v012_schema.py`** (`SCHEMA_VERSION = 4`): nuova colonna `codice_fornitore` nella tabella `righe`.
+   - Migrazione sicura **`m005_v012_schema.py`** (`SCHEMA_VERSION = 5`, dopo `m004_fix_regole_versioni_fk.py`): nuova colonna `codice_fornitore` nella tabella `righe`. *(Versione corrente del ramo: `SCHEMA_VERSION = 6` con `m006_v013_ddt_key_partial_unique.py`.)*
    - Opzione configurabile a livello di **Template fornitore** (*"Codice produttore METEL `AAABBBBBBBB` in testa alla descrizione"*):
      - Es. `"BTIF80RC btdin -contatto aux/scattato 1NO/NC 1mod"` → `codice_fornitore` = codice interno Comoli (dalla colonna `Codice`), `codice_articolo` = **`BTIF80RC`**, `descrizione` = **`btdin -contatto aux/scattato 1NO/NC 1mod`**.
    - Azione locale a **costo AI zero** per riapplicare la regola in modo sicuro (con backup e conferma) ai DDT Comoli già presenti in archivio.

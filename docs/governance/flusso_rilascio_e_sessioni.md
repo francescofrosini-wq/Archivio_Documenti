@@ -23,7 +23,7 @@
 ## 2. Chiusura Release (Checklist Sintetica)
 
 1. Test automatici `pytest` 100% verdi (inclusi guardiani form a11y e batch safety).
-2. `Ruff` pulito e controllo sintassi JS (`node --check`).
+2. `Ruff` pulito e controllo sintassi JS (`node --check`, opzionale solo dev — zero dipendenze Node.js a runtime).
 3. Audit dipendenze (`pip-audit` + verifica licenze `pip-licenses`, zero GPL/AGPL) con eventuale classificazione VEX delle CVE aperte.
 4. Verifica che nessuna libreria importata direttamente manchi in `requirements.txt`.
 5. Rigenerazione file automatici: `docs/mappa_moduli.md` (`dev/verifica_moduli.py`) e `dev/cruscotto_note.html` (`dev/cruscotto_note.py`).
@@ -40,7 +40,7 @@
      - **Stesso PC:** proseguire normalmente senza lunghe liste di riallineamento.
      - **PC diverso:** eseguire `git fetch`/verifica branch + `python dev/check_ambiente.py --verifica` (exit code `15` se `GLOBAL_GEMINI.md` diverge, manca, è più recente in locale o è illeggibile rispetto a `%USERPROFILE%\.gemini\GEMINI.md`; hash SHA-256 normalizzato `LF` con controllo anti-downgrade `Governance-Version`). Se serve aggiornare `~/.gemini/GEMINI.md`, seguire sempre l'ordine sicuro: **`--verifica` (anti-downgrade) → backup `.bak` → `AUTORIZZO` → copia → nuovo `--verifica` (`exit 0`)**. Mostrare subito la mini-lista esatta delle azioni extra annotate dall'altro PC.
   2. Leggere `STATO_CORRENTE.md` e controllare in silenzio `CRUSCOTTO_GLOBALE.md` (avviso di **2 righe** solo per ritardi, bozze o blocchi).
-  3. **Controllo quote (`DEV-10`):** chiedere stato/screenshot quote (**settimanale + 5h + crediti**) aggiornando `docs/coda_ricerche.md` se obsoleto. Unica deroga riservata all'utente: **`SALTA QUOTE <singolo ID/azione>`**.
+  3. **Controllo quote (`DEV-10`):** chiedere stato/screenshot quote (**settimanale + 5h + crediti**) aggiornando **solo `STATO_CORRENTE.md`** (unica fonte viva; oltre `6h` sulla fascia 5h o `24h` sulla settimanale, o senza `HH:MM`, il valore è `SCONOSCIUTO` e blocca task pesanti). Unica deroga riservata all'utente: **`SALTA QUOTE <singolo ID/azione>`**.
   4. Mostrare un **Promemoria Obiettivo del Giorno** confrontato con la tabella di marcia del progetto (in `Archivio_Documenti`: riferimento `COM-07` in `docs/idee_e_promemoria.md`).
 - **Pausa (`pausa`):** aggiornare `STATO_CORRENTE.md` (eccezione consentita) lasciando pulito il punto di ripresa e il riquadro **`Passaggio PC`**.
 - **Chiusura serale (`chiudi sessione`):**

@@ -54,6 +54,11 @@ def test_governance_missing_ref_or_anti_downgrade_fail_closed(tmp_path: Path, mo
 def test_governance_version_ignores_code_block_and_normalizes_dot_zero() -> None:
     text = "# Header\n```\n> Governance-Version: `2099-01-01.9`\n```\n> **Governance-Version:** `2026-12-30.1`\n"
     assert ca._extract_governance_version(text) == "2026-12-30.1"
+    tilde_text = "# Header\n~~~\n> Governance-Version: `2099-01-01.9`\n~~~\n> **Governance-Version:** `2026-12-30.2`\n"
+    assert ca._extract_governance_version(tilde_text) == "2026-12-30.2"
+    four_bt = "# Header\n````\n```\n> Governance-Version: `2099-01-01.9`\n```\n````\n> **Governance-Version:** `2026-12-30.3`\n"
+    assert ca._extract_governance_version(four_bt) == "2026-12-30.3"
+    assert ca._extract_governance_version("# Header\n> **Governance-Version:** `2026-12-30.2a`\n") == ""
     assert ca._compare_governance_versions("2026-12-30.0", "2026-12-30") == 0
     assert ca._compare_governance_versions("2026-12-30.2", "2026-12-30.1") == 1
 
@@ -154,3 +159,69 @@ def test_atomic_write_text(tmp_path: Path) -> None:
 
 def test_pytest_declared_in_dev_root_packages() -> None:
     assert "pytest" in ca.DEV_ROOT_PACKAGES
+    assert ca.load_dev_root_packages() == ca.DEV_ROOT_PACKAGES
+
+
+def test_python_upgrade_does_not_mask_governance_exit_15(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ref = tmp_path / "GLOBAL_GEMINI.md"
+    loc = tmp_path / "GEMINI.md"
+    manifest = tmp_path / "ambiente_versioni.json"
+    ref.write_text(_gov_doc("2026-12-30.2"), encoding="utf-8")
+    loc.write_text(_gov_doc("2026-12-29.1"), encoding="utf-8")
+    manifest.write_text(
+        json.dumps(
+            {
+                "updated_by": "CASA",
+                "updated_at": "2026-12-30T00:00:00",
+                "python_version": "3.14.11",
+                "software": {
+                    "python": {"label": "Python", "version": "3.14.11", "winget_id": "Python.Python.3.14"},
+                },
+                "dev_tools": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ca, "GLOBAL_GOVERNANCE_REF", ref)
+    monkeypatch.setattr(ca, "GLOBAL_GOVERNANCE_LOCAL", loc)
+    monkeypatch.setattr(ca, "MANIFEST_PATH", manifest)
+    monkeypatch.setattr(
+        ca,
+        "collect_local_environment",
+        lambda: {
+            "python_version": "3.12.0",
+            "requirements_lock_sha256": "",
+            "dev_lock_sha256": "",
+            "software": {"python": {"label": "Python", "version": "3.12.0", "winget_id": "Python.Python.3.12"}},
+            "dev_tools": {},
+        },
+    )
+    monkeypatch.setattr(ca, "_run_winget_upgrade", lambda _item: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "s")
+    assert ca.cmd_verify(interactive=True) == 15
+
+    loc.write_text(_gov_doc("2026-12-30.2"), encoding="utf-8")
+    assert ca.cmd_verify(interactive=True) == 20
+
+
+def test_collect_pinned_tree_fails_on_missing_root_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _missing(_name: str):
+        raise ca.importlib_metadata.PackageNotFoundError("missing")
+
+    monkeypatch.setattr(ca.importlib_metadata, "distribution", _missing)
+    with pytest.raises(RuntimeError, match="Pacchetto radice mancante"):
+        ca._collect_pinned_tree(["nonexistent-root-pkg-xyz"])
+
+
+def test_lockfile_sha256_lf_normalizes_crlf_and_registry_prefers_exact_match(tmp_path: Path) -> None:
+    f_lf = tmp_path / "lf.lock.txt"
+    f_crlf = tmp_path / "crlf.lock.txt"
+    f_lf.write_bytes(b"pytest==9.2.0\nruff==0.17.8\n")
+    f_crlf.write_bytes(b"pytest==9.2.0\r\nruff==0.17.8\r\n")
+    assert ca.compute_file_sha256_lf(f_lf) == ca.compute_file_sha256_lf(f_crlf)
+
+    entries = [
+        ("Dropbox Update Helper", "1.3.999"),
+        ("Dropbox", "283.4.6250"),
+    ]
+    assert ca._match_registry_version(entries, ["dropbox"]) == "283.4.6250"

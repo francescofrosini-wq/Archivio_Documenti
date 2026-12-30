@@ -160,11 +160,14 @@ set "GIT_EXE="
 exit /b 1
 
 :INSTALL_APP_DEPS
-if not exist "%CD%\requirements.lock.txt" goto :INSTALL_APP_FALLBACK
+if not exist "%CD%\requirements.lock.txt" goto :INSTALL_APP_MISSING
 "%VENV_PY%" -m pip install -r "%CD%\requirements.lock.txt" --quiet
 if not errorlevel 1 exit /b 0
-echo [AVVISO] Lockfile app non compatibile col Python di questo PC - uso fallback requirements.txt ...
-:INSTALL_APP_FALLBACK
+echo [ERRORE] Installazione da requirements.lock.txt fallita! Fallback automatico disattivato.
+echo          Verifica versione Python o allinea il lockfile prima di riprendere.
+exit /b 1
+:INSTALL_APP_MISSING
+echo [AVVISO] requirements.lock.txt assente - uso requirements.txt.
 "%VENV_PY%" -m pip install -r "%CD%\requirements.txt" --quiet
 if errorlevel 1 (
     echo [ERRORE] Installazione dipendenze applicative fallita.
@@ -173,11 +176,14 @@ if errorlevel 1 (
 exit /b 0
 
 :INSTALL_DEV_DEPS
-if not exist "%CD%\dev\requirements-dev.lock.txt" goto :INSTALL_DEV_FALLBACK
+if not exist "%CD%\dev\requirements-dev.lock.txt" goto :INSTALL_DEV_MISSING
 "%VENV_PY%" -m pip install -r "%CD%\dev\requirements-dev.lock.txt" --quiet
 if not errorlevel 1 exit /b 0
-echo [AVVISO] Lockfile dev non compatibile col Python di questo PC - uso fallback dev\requirements-dev.txt ...
-:INSTALL_DEV_FALLBACK
+echo [ERRORE] Installazione da dev\requirements-dev.lock.txt fallita! Fallback automatico disattivato.
+echo          Verifica versione Python o allinea il lockfile prima di riprendere.
+exit /b 1
+:INSTALL_DEV_MISSING
+echo [AVVISO] dev\requirements-dev.lock.txt assente - uso dev\requirements-dev.txt.
 "%VENV_PY%" -m pip install -r "%CD%\dev\requirements-dev.txt" --quiet
 if errorlevel 1 (
     echo [ERRORE] Installazione dipendenze dev fallita.

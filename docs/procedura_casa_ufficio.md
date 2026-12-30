@@ -59,8 +59,9 @@ Fai doppio clic su **`C:\Sviluppo\Archivio_Documenti\dev\prepara_postazione.bat`
 Lo script fa tutto in automatico:
 - verifica Git, Python e che la cartella sia fuori da OneDrive;
 - crea l'ambiente virtuale isolato **`.venv`** (non sporca Windows);
-- installa le versioni esatte congelate da `requirements.lock.txt` (o `requirements.txt`) + `dev\requirements-dev.lock.txt` (`pytest`, `ruff`, `pip-licenses`, `pip-audit`);
-- esegue **tutti i test automatici** (gratis, zero API), il controllo qualità **Ruff** e la **verifica licenze commerciali** (zero GPL/AGPL).
+- installa le versioni esatte congelate da `requirements.lock.txt` + `dev\requirements-dev.lock.txt` (`pytest`, `ruff`, `pip-licenses`, `pip-audit`) **senza** fallback silenzioso ai file `>=`;
+- verifica ambiente/governance (`check_ambiente.py --verifica`) e segreti (`--controllo-segreti`), bloccando su errore (`exit 15` / `30`);
+- esegue **tutti i test automatici (`pytest`)**, **Ruff**, **controllo JS**, **`verifica_moduli.py`** (`--with-audit` con `pip-audit` online) e la **verifica licenze commerciali token-level** (zero GPL/AGPL, anche in doppie licenze).
 
 Se alla fine vedi **`[OK] POSTAZIONE PRONTA AL 100%!`**, apri `C:\Sviluppo\Archivio_Documenti` in Antigravity!
 

@@ -1,11 +1,11 @@
 {
   "schema": 2,
   "updated_by": "CASA",
-  "updated_at": "2026-12-27T07:36:19",
+  "updated_at": "2026-12-30T23:34:33",
   "python_version": "3.14.11",
   "python_min_supported": "3.12",
-  "requirements_lock_sha256": "67fa8654f2d017162a6847f00b8b2f0c9f726760105fc0a031d947a9e002b1ed",
-  "dev_lock_sha256": "782f67c4679b196a955b04f29b5aa8b3a823f182340f082e3f272e84ca8c8a64",
+  "requirements_lock_sha256": "8e48a6466c86203c32afff926ea486cb30940b3cc44569d8810957c71ea33cb4",
+  "dev_lock_sha256": "0714cf6da7712536c315548c8602f98413b547972fb6f1a284262bf6cb7a3b7f",
   "software": {
     "python": {
       "label": "Python",
@@ -49,6 +49,7 @@
     }
   },
   "dev_tools": {
+    "pytest": "9.2.0",
     "ruff": "0.17.8",
     "pip-licenses": "6.0.2",
     "pip-audit": "2.10.1"

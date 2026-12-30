@@ -16,7 +16,7 @@
 | **Fascia secondaria** | `01:30` *(solo su tua richiesta esplicita la sera)* | Se stacchi entro le `23:00` e la mattina dopo non sei al PC |
 | **Modalità attiva** | **`A — Su conferma serale`** | Nessuna ricerca parte alla cieca: decidi tu a chiusura sessione |
 | **Budget settimanale massimo** | **`Max 2 ricerche / settimana`** | Preserva l'80–85% della quota settimanale per lo sviluppo insieme |
-| **Semaforo Quota Settimanale** | **`🟢 VERDE`** *(ultimo valore registrato `2026-12-30`, **ora HH:MM da aggiornare al prossimo screenshot**: Gemini sett. `50%` rinnovo `~01/01/2027`, fascia 5h `87%`; riserva Claude/GPT invariata)* | `VERDE` = ok sviluppo/audit · `GIALLO` = solo `Low`/`Medium` · `ROSSO` = **STOP ricerche e task pesanti** (`SALTA QUOTE <singolo ID/azione>` salta solo la richiesta screenshot, **mai** il blocco `🔴 ROSSO`) |
+| **Semaforo Quota Settimanale** | **Fonte unica viva: vedi [STATO_CORRENTE.md](../STATO_CORRENTE.md)** *(nessuna percentuale duplicata qui; TTL `>6h` su 5h / `>24h` su sett. = `SCONOSCIUTO`)* | `VERDE` = ok sviluppo/audit · `GIALLO` = solo `Low`/`Medium` · `ROSSO` = **STOP ricerche e task pesanti** (`SALTA QUOTE <singolo ID/azione>` salta solo la richiesta screenshot, **mai** il blocco `🔴 ROSSO`) |
 
 ---
 

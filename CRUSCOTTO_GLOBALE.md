@@ -33,7 +33,7 @@ Fonte unica: [obiettivi_progetto.json](docs/obiettivi_progetto.json)
 
 - **Attesa `PC Ufficio`:** collaudo reale Sync cifrato `DEV 8766` e allineamento `%USERPROFILE%\.gemini\GEMINI.md` (vedi [STATO_CORRENTE.md](STATO_CORRENTE.md)).
 - **Dipendenza da aggiornare:** `pillow 13.0.0` → `CVE-2026-137940` (`NON_SFRUTTABILE` oggi; fix in `Pillow >= 13.1.0`).
-- **Ricerche `IN_CODA`:** `RIC-01..RIC-05` in [coda_ricerche.md](docs/coda_ricerche.md) (verificare sempre lo stato quote aggiornato direttamente lì prima di avviare ricerche o subagent pesanti).
+- **Ricerche `IN_CODA`:** `RIC-01..RIC-05` in [coda_ricerche.md](docs/coda_ricerche.md) (verificare sempre lo stato quote e il TTL in [STATO_CORRENTE.md](STATO_CORRENTE.md), unica fonte viva, prima di avviare ricerche o subagent pesanti).
 
 ---
 

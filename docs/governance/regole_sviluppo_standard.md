@@ -43,7 +43,7 @@ Ogni gate accetta **solo** la stringa esatta in **MAIUSCOLE** (ortografia identi
 | Gate | Sintassi esatta obbligatoria | Durata / Scadenza |
 | :--- | :--- | :--- |
 | Modifica / scrittura file | **`AUTORIZZO`** *(da solo su un'unica tabella/anteprima numerata nell'ultimo messaggio, valido solo al turno successivo)* oppure **`AUTORIZZO <elenco file/ID>`** | Singolo blocco approvato (non copre file generati fuori elenco), scade subito dopo |
-| Salto controllo quote | **`SALTA QUOTE <singolo ID/azione>`** | 1 sola azione/lotto/sessione nominata (mai `tutto`, wildcard o batch interi; non supera `🔴 ROSSO`) |
+| Salto controllo quote | **`SALTA QUOTE <singolo ID/azione>`** | 1 sola azione/lotto nominato (mai `tutto`, wildcard o batch interi; non supera `🔴 ROSSO`) |
 | Audit `COM-21` sotto modello minimo | **`ACCETTO AUDIT RIDOTTO <audit/lotto>`** | 1 singolo audit o lotto nominato (mai wildcard o interi branch; non sblocca test falliti) |
 
 ### 2.2 Eccezioni Chiuse senza `AUTORIZZO`
@@ -54,9 +54,10 @@ Uniche deroghe fluide al gate scrittura (mai codice, script, configurazioni o `~
 4. **Script o query temporanei di sola lettura:** esclusivamente in `<appDataDir>\brain\<conversation-id>\scratch\` (zero rete, zero scritture fuori da `scratch\`, **mai** dentro la cartella del repository).
 
 ### 2.3 Obbligo `--dry-run` di Default
-Ogni script di **manutenzione, migrazione dati, pulizia, backup/ripristino o conversione sync** deve funzionare **in modalità simulazione (`--dry-run`) di default**: stampa cosa cambierebbe e quanti record/file toccherebbe senza alterare nulla su disco. Le modifiche reali si eseguono solo passando un flag esplicito (`--write`) dopo verifica dell'anteprima e **`AUTORIZZO`**. *(Eccezione operativa nota: `dev/check_ambiente.py --snapshot` è esplicitamente invocato solo da `dev/chiudi_sessione.bat` a test verdi e segreti puliti.)*
+Ogni script di **manutenzione, migrazione dati, pulizia, backup/ripristino o conversione sync** deve funzionare **in modalità simulazione (`--dry-run`) di default**: stampa cosa cambierebbe e quanti record/file toccherebbe senza alterare nulla su disco. Le modifiche reali si eseguono solo passando un flag esplicito (`--write`) dopo verifica dell'anteprima e **`AUTORIZZO`**. *(Eccezione operativa avviata manualmente dall'utente via doppio clic su `dev/chiudi_sessione.bat` a gate critici verdi: `dev/check_ambiente.py --snapshot --aggiorna-lock`, `dev/report_tempi_risorse.py`, `dev/backup_cassaforte.py --serale`, eventuale `Archivio_BackOffice/ui/genera_cruscotto.py --quiet` — entro la cartella padre del repository — mentre `dev/verifica_moduli.py --with-audit` gira in modalità `--dry-run` senza scrivere file.)*
 
 ### 2.4 Gate Quote & Ricerche Notturne (`DEV-10`)
+- **Fonte unica viva e scadenza (TTL):** l'unico stato vivo delle quote risiede nel riquadro `Dove siamo` di **`STATO_CORRENTE.md`** (vietato duplicare percentuali in `docs/coda_ricerche.md` o `CRUSCOTTO_GLOBALE.md`). Un valore senza data+ora `HH:MM` confermata dall'utente, oppure più vecchio di **`6 ore` (fascia 5h)** o **`24 ore` (settimanale)**, va considerato **`SCONOSCIUTO`** e trattato come blocco per ricerche/audit/subagent pesanti finché non arriva uno screenshot fresco.
 - Prima di **ricerche estese, audit multi-giro, subagent pesanti** e in apertura/chiusura sessione (`ripartiamo` / `apri sessione` / `chiudi sessione`), chiedere lo stato aggiornato delle quote (**settimanale + fascia 5h + crediti**, tenendo `Enable AI credit overages` spento manualmente in UI quando non serve).
 - **Unica deroga (riservata esclusivamente all'utente):** scrivere esattamente **`SALTA QUOTE <singolo ID/azione>`** (utile quando l'utente vede già nello specchio quote 5h e settimanali sufficienti al rinnovo).
 - **Semaforo operativo:** `VERDE` = ok sviluppo e audit mirati · `GIALLO` = solo task leggeri / `Low`–`Medium` · `ROSSO` = STOP ricerche e task pesanti.
@@ -91,7 +92,7 @@ Ogni script di **manutenzione, migrazione dati, pulizia, backup/ripristino o con
 - **Severamente vietato** creare installer `.cmd`/`.bat` auto-estraenti con blocchi codificati o script inline (generano falsi positivi antivirus). Distribuire esclusivamente via **Inno Setup (`.exe`)**.
 
 ### 3.6 Postazioni di Lavoro Speculari (PC Casa ↔ PC Ufficio)
-Mantenere allineati gli strumenti di sviluppo su tutte le postazioni (`.venv` da `requirements.txt` + lockfile app/dev con `pytest`, `ruff`, `pip-audit`, Git, Inno Setup 6 solo Windows). Segnalare subito eventuali tool/versioni mancanti prima di sviluppare.
+Mantenere allineati gli strumenti di sviluppo su tutte le postazioni (`.venv` da `requirements.txt` + lockfile app/dev con `pytest`, `ruff`, `pip-licenses`, `pip-audit`, Git, Node.js opzionale solo dev per `node --check`, Inno Setup 6 solo Windows). Segnalare subito eventuali tool/versioni mancanti prima di sviluppare.
 
 ---
 

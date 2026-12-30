@@ -38,14 +38,16 @@ if not exist "%CD%\dev\check_ambiente.py" (
     set "SECRETS_OK=0"
     set "GOV_OK=0"
     set "HAS_CRITICAL_ERR=1"
-    goto :SKIP_GOV_SECRETS
+    goto :SKIP_POST_CHECKS
 )
 call :RUN_SECRET_CHECK
+if "%SECRETS_OK%"=="0" goto :SKIP_POST_CHECKS
 call :RUN_GOV_CHECK
+if "%GOV_OK%"=="0" goto :SKIP_POST_CHECKS
 :SKIP_GOV_SECRETS
 call :RUN_TESTS
 if exist "%VENV_RUFF%" call :RUN_RUFF
-if not exist "%VENV_RUFF%" echo [AVVISO] Ruff non trovato in .venv.
+if not exist "%VENV_RUFF%" call :MISSING_RUFF
 if exist "%CD%\dev\check_frontend_js.py" call :RUN_JS_CHECK
 
 REM Aggiornamento automatico registro tempi, risorse Gemini, crescita e costi
@@ -66,7 +68,7 @@ goto :GIT_SUMMARY
 
 :SKIP_POST_CHECKS
 echo.
-echo [BLOCCO] Salto snapshot, backup Cassaforte e cruscotto per mancato superamento dei gate critici.
+echo [BLOCCO] Arresto controlli/scritture/rete per mancato superamento dei gate critici.
 
 :GIT_SUMMARY
 echo.
@@ -172,6 +174,11 @@ if errorlevel 1 (
 echo [OK] Ruff pulito.
 exit /b 0
 
+:MISSING_RUFF
+echo [ERRORE] Ruff non trovato in .venv!
+set "HAS_CRITICAL_ERR=1"
+exit /b 0
+
 :RUN_JS_CHECK
 echo.
 echo [INFO] Controllo sintassi Frontend JS ...
@@ -226,10 +233,17 @@ set "BO_SCRIPT="
 if defined BACKOFFICE_CRUSCOTTO set "BO_SCRIPT=%BACKOFFICE_CRUSCOTTO:"=%"
 if not defined BO_SCRIPT set "BO_SCRIPT=%CD%\..\Archivio_BackOffice\ui\genera_cruscotto.py"
 if not exist "%BO_SCRIPT%" exit /b 0
+"%VENV_PY%" -c "import pathlib, sys; p = pathlib.Path(sys.argv[1]).resolve(); root_parent = pathlib.Path(sys.argv[2]).resolve().parent; sys.exit(0 if p.is_file() and p.is_relative_to(root_parent) else 1)" "%BO_SCRIPT%" "%CD%"
+if errorlevel 1 goto :BLOCK_BO_SCRIPT
 "%VENV_PY%" "%BO_SCRIPT%" --quiet
 if errorlevel 1 (
     echo [AVVISO] Aggiornamento cruscotto BackOffice fallito.
 )
+exit /b 0
+
+:BLOCK_BO_SCRIPT
+echo [BLOCCO] BACKOFFICE_CRUSCOTTO fuori dalla cartella padre del repository: %BO_SCRIPT%
+set "HAS_CRITICAL_ERR=1"
 exit /b 0
 
 :END_ERR
