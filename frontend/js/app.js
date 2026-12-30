@@ -262,7 +262,11 @@ export async function refreshStatus() {
     lastQueueSignature = qSig;
 
     if (d.activity?.active) {
-      updateActivityBanner(d.activity.phase, d.activity.message, d.activity.progress, true);
+      updateActivityBanner(d.activity.phase, d.activity.message, d.activity.progress, true, {
+        jobLabel: d.activity.job_label || "",
+        jobProgress: d.activity.job_progress ?? null,
+        jobStartedAt: d.activity.job_started_at || 0,
+      });
       wasActivityVisible = true;
     } else if (wasActivityVisible || !document.getElementById("activityBanner")?.classList.contains("hidden")) {
       updateActivityBanner("PRONTO", "", 0, false);

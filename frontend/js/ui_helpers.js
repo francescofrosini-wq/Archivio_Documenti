@@ -222,11 +222,27 @@ export function applyShortcutProfile(profile, shouldBroadcast = false) {
   if (shouldBroadcast) broadcastEvent("SHORTCUT_PROFILE_CHANGED", { profile: p });
 }
 
-export function updateActivityBanner(phase, msg, pct, visible = true) {
+export function updateActivityBanner(phase, msg, pct, visible = true, meta = null) {
   const banner = document.getElementById("activityBanner");
   if (!banner) return;
   banner.classList.toggle("hidden", !visible);
   document.getElementById("bannerPhase").textContent = phase || "PRONTO";
-  document.getElementById("bannerMessage").textContent = msg || "";
-  document.getElementById("bannerBar").style.width = `${Math.max(0, Math.min(100, Number(pct) || 0))}%`;
+  const pctSafe = Math.max(0, Math.min(100, Number(pct) || 0));
+  const parts = [];
+  if (msg) parts.push(msg);
+  if (visible && meta) {
+    const details = [`${Math.round(pctSafe)}%`];
+    if (meta.jobLabel) {
+      const jp = Number.isFinite(Number(meta.jobProgress)) ? ` (${Math.round(Math.max(0, Math.min(100, Number(meta.jobProgress))))}%)` : "";
+      details.push(`${meta.jobLabel}${jp}`);
+    }
+    const startedAt = Number(meta.jobStartedAt || 0);
+    if (startedAt > 0) {
+      const elapsedSec = Math.max(0, Math.floor(Date.now() / 1000 - startedAt));
+      details.push(`${elapsedSec}s`);
+    }
+    parts.push(`— ${details.join(" · ")}`);
+  }
+  document.getElementById("bannerMessage").textContent = parts.join(" ");
+  document.getElementById("bannerBar").style.width = `${pctSafe}%`;
 }

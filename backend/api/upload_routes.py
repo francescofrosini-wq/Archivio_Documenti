@@ -3,6 +3,7 @@
 import json
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -51,6 +52,22 @@ router = APIRouter(prefix="/api", tags=["upload-queue"])
 
 _WORKER_LOCK = threading.Lock()
 _WORKER_RUNNING = False
+_STOP_EVENT = threading.Event()
+
+
+def request_queue_stop() -> None:
+    """Attiva lo stop morbido cooperativo: la coda si fermerà prima del file successivo."""
+    _STOP_EVENT.set()
+
+
+def clear_queue_stop() -> None:
+    """Azzera la richiesta di stop morbido all'avvio di una nuova elaborazione."""
+    _STOP_EVENT.clear()
+
+
+def is_queue_stop_requested() -> bool:
+    """Restituisce True se l'utente ha chiesto di fermare la coda dopo il file corrente."""
+    return _STOP_EVENT.is_set()
 
 
 def _get_large_batch_thresholds() -> tuple[int, float]:
@@ -226,16 +243,23 @@ def _process_single_job(
     total_jobs_safe = max(1, int(total_jobs), int(job_index))
     job_span = 90.0 / total_jobs_safe
     job_base = 5.0 + (max(1, int(job_index)) - 1) * job_span
+    job_started_at = time.time()
 
     for idx, grp in enumerate(groups, start=1):
-        sub_frac = (idx - 0.5) / max(1, total_groups)
+        completed_before = max(0, idx - 1)
+        job_pct = min(99, int((completed_before / max(1, total_groups)) * 100))
+        sub_frac = completed_before / max(1, total_groups)
         pct = min(98, max(5, int(job_base + sub_frac * job_span)))
         part_txt = f" · blocco {idx}/{total_groups}" if total_groups > 1 else ""
+        job_lbl = f"File {job_index}/{total_jobs_safe}{part_txt}"
         set_activity(
             True,
             f"LETTURA {job_index}/{total_jobs_safe}",
             f"Lettura documento {job_index} di {total_jobs_safe}: {filename}{part_txt}",
             pct,
+            job_progress=job_pct,
+            job_started_at=job_started_at,
+            job_label=job_lbl,
         )
 
         if grp.is_duplicate:
@@ -403,10 +427,15 @@ def process_pending_queue_sync(
     """Elabora in sequenza cronologica tutti i job IN_CODA (usato sia dal worker background sia dai test)."""
     processed = 0
     failed = 0
+    stopped = False
     all_doc_ids: List[int] = []
     initial_pending = int(get_queue_counts().get("in_coda") or 0)
     total_expected = max(1, initial_pending)
     while True:
+        if is_queue_stop_requested():
+            stopped = True
+            add_log("INFO", "JOB_QUEUE", f"Coda fermata in sicurezza dall'utente dopo {processed} file elaborati.")
+            break
         job = claim_next_pending_job(batch_id=batch_id)
         if not job:
             break
@@ -417,11 +446,15 @@ def process_pending_queue_sync(
         fname = str(job.get("filename") or f"#{jid}")
         date_tag = f" [{job['doc_date_local']}]" if job.get("doc_date_local") else ""
         start_pct = min(95, max(5, int(5 + ((job_idx - 1) / max(1, total_expected)) * 90)))
+        job_lbl = f"File {job_idx}/{total_expected}"
         set_activity(
             True,
             f"CODA {job_idx}/{total_expected}",
             f"Avvio documento {job_idx} di {total_expected}: {fname}{date_tag}...",
             start_pct,
+            job_progress=0,
+            job_started_at=time.time(),
+            job_label=job_lbl,
         )
         try:
             doc_ids = _process_single_job(
@@ -441,9 +474,14 @@ def process_pending_queue_sync(
             add_log("ERROR", "JOB_QUEUE", f"Errore job #{jid} ({fname}): {exc}")
             failed += 1
 
-    final_msg = f"Coda completata: {processed} file elaborati, {failed} errori."
-    set_activity(False, "COMPLETATO" if failed == 0 else "ERRORE", final_msg, 100 if failed == 0 else 0)
-    return {"processed": processed, "failed": failed, "document_ids": all_doc_ids}
+    if stopped:
+        remaining = int(get_queue_counts(batch_id=batch_id).get("in_coda") or 0)
+        final_msg = f"Coda fermata: {processed} elaborati, {failed} errori, {remaining} rimasti in attesa."
+        set_activity(False, "FERMATA", final_msg, 0)
+    else:
+        final_msg = f"Coda completata: {processed} file elaborati, {failed} errori."
+        set_activity(False, "COMPLETATO" if failed == 0 else "ERRORE", final_msg, 100 if failed == 0 else 0)
+    return {"processed": processed, "failed": failed, "stopped": stopped, "document_ids": all_doc_ids}
 
 
 def start_queue_worker_if_needed(
@@ -457,6 +495,7 @@ def start_queue_worker_if_needed(
     with _WORKER_LOCK:
         if _WORKER_RUNNING:
             return False
+        clear_queue_stop()
         _WORKER_RUNNING = True
 
     def _run() -> None:
@@ -834,8 +873,28 @@ def api_queue_status(
     return {
         "ok": True,
         "worker_running": is_queue_worker_running(),
+        "stop_requested": is_queue_stop_requested(),
         "counts": get_queue_counts(batch_id=batch_id),
         "jobs": list_jobs(batch_id=batch_id, status=status, limit=limit),
+    }
+
+
+@router.post("/queue/stop", dependencies=[Depends(verify_local_mutation)])
+def api_queue_stop() -> Dict[str, Any]:
+    """Chiede lo stop morbido della coda: il file corrente termina pulito, i successivi restano IN_CODA."""
+    running = is_queue_worker_running()
+    request_queue_stop()
+    msg = (
+        "Stop richiesto: la coda si fermerà in sicurezza al termine del file corrente."
+        if running
+        else "Stop registrato: nessun worker attivo al momento."
+    )
+    add_log("INFO", "JOB_QUEUE", msg)
+    return {
+        "ok": True,
+        "worker_running": running,
+        "stop_requested": True,
+        "message": msg,
     }
 
 

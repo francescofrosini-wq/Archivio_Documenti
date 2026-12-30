@@ -115,7 +115,10 @@ export async function renderInboxView(root, ctx) {
     <div class="panel">
       <div class="page-header" style="margin-bottom:8px;">
         <strong>Coda persistente (ordine cronologico)</strong>
-        <span id="workerBadge" class="badge info">IN ATTESA</span>
+        <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnStopQueue" class="warn sm hidden">⏹ Ferma coda</button>
+          <span id="workerBadge" class="badge info">IN ATTESA</span>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -172,6 +175,14 @@ export async function renderInboxView(root, ctx) {
   });
 
   document.getElementById("btnRefreshQueue")?.addEventListener("click", () => refreshInboxQueue(ctx));
+  document.getElementById("btnStopQueue")?.addEventListener("click", (e) =>
+    withBusy(e.currentTarget, async () => {
+      const res = await apiPostJson("/api/queue/stop");
+      toast(res.message || "Stop richiesto: arresto al termine del file corrente.");
+      broadcastEvent("QUEUE_UPDATED");
+      await refreshInboxQueue(ctx);
+    })
+  );
   document.getElementById("btnRetryFailed")?.addEventListener("click", (e) =>
     withBusy(e.currentTarget, async () => {
       const res = await apiPostJson("/api/queue/retry-failed");
@@ -313,9 +324,9 @@ function renderPrecheckPanel(ctx) {
   box.classList.remove("hidden");
   box.innerHTML = `
     <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-      <strong>🔍 Precontrollo locale completato — ${t.files || 0} file · Pagine utili pronte: ${usefulAfterManual}</strong>
+      <strong>🔍 Precontrollo pronto — in attesa di tua conferma (${t.files || 0} file · Pagine utili: ${usefulAfterManual})</strong>
       <div class="inline-row">
-        <button type="button" id="btnCancelPrecheck" class="sm">Annulla</button>
+        <button type="button" id="btnCancelPrecheck" class="sm err">Annulla</button>
         <button type="button" id="btnConfirmUpload" class="${confirmBtnCls}">${confirmLabel}</button>
       </div>
     </div>
@@ -424,8 +435,22 @@ export async function refreshInboxQueue(ctx) {
 
     const wb = document.getElementById("workerBadge");
     if (wb) {
-      wb.textContent = d.worker_running ? "WORKER ATTIVO" : "IN ATTESA";
-      wb.className = `badge ${d.worker_running ? "info" : "ok"}`;
+      if (d.worker_running && d.stop_requested) {
+        wb.textContent = "ARRESTO DOPO FILE CORRENTE";
+        wb.className = "badge warn";
+      } else if (d.worker_running) {
+        wb.textContent = "WORKER ATTIVO";
+        wb.className = "badge info";
+      } else {
+        wb.textContent = "CODA IN ATTESA";
+        wb.className = "badge ok";
+      }
+    }
+    const stopBtn = document.getElementById("btnStopQueue");
+    if (stopBtn) {
+      stopBtn.classList.toggle("hidden", !d.worker_running);
+      stopBtn.disabled = Boolean(d.stop_requested);
+      stopBtn.textContent = d.stop_requested ? "⏳ Arresto in corso..." : "⏹ Ferma coda";
     }
 
     const jobs = d.jobs || [];
@@ -482,6 +507,11 @@ export async function refreshInboxQueue(ctx) {
       const forceBtn = j.can_force_send
         ? `<button type="button" class="sm primary" data-force-job="${j.id}">▶ Forza invio a Gemini</button>`
         : "";
+      const canDiscard = j.status === "IN_CODA" || j.status === "ERRORE";
+      const discardBtn = canDiscard
+        ? `<button type="button" class="sm" data-discard-job="${j.id}" data-discard-name="${esc(j.filename)}" title="Togli questo file dalla coda">🗑️ Togli</button>`
+        : "";
+      const actionsHtml = [forceBtn, discardBtn, docLinks].filter(Boolean).join(" ") || "--";
       const reason = j.error_message ? `Errore: ${j.error_message}` : (j.local_reason || "");
       const kindTxt = j.source_type && j.source_type !== "PDF"
         ? pdfKindLabel(j.source_type)
@@ -496,7 +526,7 @@ export async function refreshInboxQueue(ctx) {
           <td>${esc(kindTxt)}</td>
           <td><span class="badge ${statusBadgeClass(j.status)}">${esc(j.status)}</span></td>
           <td style="max-width:340px;">${esc(reason)}</td>
-          <td>${forceBtn || docLinks || "--"}</td>
+          <td>${actionsHtml}</td>
         </tr>
       `;
     }).join("") || `<tr><td colspan="8" class="hint" style="text-align:center;padding:18px;">Nessun file in coda. Trascina uno o più PDF per iniziare.</td></tr>`;
@@ -512,6 +542,22 @@ export async function refreshInboxQueue(ctx) {
         withBusy(e.currentTarget, async () => {
           const res = await apiPostJson(`/api/jobs/${btn.dataset.forceJob}/force-send`);
           toast(res.message || "Invio forzato avviato");
+          broadcastEvent("QUEUE_UPDATED");
+          await refreshInboxQueue(ctx);
+        })
+      );
+    });
+    tb.querySelectorAll("[data-discard-job]").forEach((btn) => {
+      btn.addEventListener("click", (e) =>
+        withBusy(e.currentTarget, async () => {
+          const fname = btn.dataset.discardName || `#${btn.dataset.discardJob}`;
+          const ok = await showConfirm(
+            "Togli file dalla coda",
+            `Vuoi togliere "${fname}" dalla coda di elaborazione? Il file verrà segnato come scartato in locale.`
+          );
+          if (!ok) return;
+          const res = await apiPostJson(`/api/jobs/${btn.dataset.discardJob}/discard`);
+          toast(res.message || "File tolto dalla coda");
           broadcastEvent("QUEUE_UPDATED");
           await refreshInboxQueue(ctx);
         })

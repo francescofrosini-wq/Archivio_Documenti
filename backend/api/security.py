@@ -17,17 +17,41 @@ _ACTIVITY_STATE: Dict[str, Any] = {
     "phase": "PRONTO",
     "message": "In attesa di documenti",
     "progress": 0,
+    "job_progress": 0,
+    "job_started_at": 0.0,
+    "job_label": "",
     "updated_at": time.time(),
 }
 
 
-def set_activity(active: bool, phase: str, message: str, progress: int = 0) -> None:
+def set_activity(
+    active: bool,
+    phase: str,
+    message: str,
+    progress: int = 0,
+    *,
+    job_progress: Optional[int] = None,
+    job_started_at: Optional[float] = None,
+    job_label: Optional[str] = None,
+) -> None:
     """Aggiorna lo stato operativo live letto dal polling delle finestre aperte."""
     with _ACTIVITY_LOCK:
         _ACTIVITY_STATE["active"] = bool(active)
         _ACTIVITY_STATE["phase"] = str(phase or "PRONTO")
         _ACTIVITY_STATE["message"] = str(message or "")
         _ACTIVITY_STATE["progress"] = max(0, min(100, int(progress)))
+        if job_progress is not None:
+            _ACTIVITY_STATE["job_progress"] = max(0, min(100, int(job_progress)))
+        elif not active:
+            _ACTIVITY_STATE["job_progress"] = 0
+        if job_started_at is not None:
+            _ACTIVITY_STATE["job_started_at"] = max(0.0, float(job_started_at))
+        elif not active:
+            _ACTIVITY_STATE["job_started_at"] = 0.0
+        if job_label is not None:
+            _ACTIVITY_STATE["job_label"] = str(job_label)
+        elif not active:
+            _ACTIVITY_STATE["job_label"] = ""
         _ACTIVITY_STATE["updated_at"] = time.time()
 
 
