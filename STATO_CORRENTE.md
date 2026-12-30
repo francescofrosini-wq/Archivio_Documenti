@@ -7,10 +7,10 @@
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** 2026-12-30 17:40 (PC Ufficio — **Lavoro autonomo sola-lettura: `RIC-04` Bandi & Professionisti, `RIC-02` Provider AI UE, VEX `pillow CVE-2026-137940`, Audit *Avvocato del Diavolo* su `origin/feat/sync-cifrato`**)
+- **Aggiornato:** 2026-12-30 18:22 (PC Ufficio — **Chiusura sessione: `COM-38` Strategia Piano Finanziario, Posizionamento ERP, Pacchetto Commercialista & Incrocio CSV Banca**)
 - **Focus attivo:** L'utente legge stasera da **PC Casa** i `6` documenti in `Lavoro Dropbox\SVILUPPO\DA_LEGGERE\INDICE_LETTURE.html` (Dark + switch Chiaro); **riorganizzazione modelli/governance/documenti parcheggiata fino a dopo la lettura serale (da rendere poi disponibile anche su PC Casa)**.
 - **Regola terminologia PC (richiesta utente 17:44):** interpretare **solo `PC Ufficio` e `PC Casa`** (ignorare trascrizioni/abbreviazioni del microfono come *laptop PC* o *altro PC*); per ogni salvataggio usare sempre **`AUTORIZZO`** esplicito sull'anteprima.
-- **Stato operativo codice:** `fix/v0.1.4` (`b6477ae`, ahead 1 su `origin/fix/v0.1.4`) con modifiche locali non committate: `STATO_CORRENTE.md`, `dev/check_ambiente.py`, `docs/governance/flusso_rilascio_e_sessioni.md`, `docs/idee_e_promemoria.md` (`MIG-17`, **`COM-37`**, **`MIG-18`**), `docs/mappa_moduli.md`. Su GitHub è disponibile `origin/feat/sync-cifrato` (`8057901`, `30` file Sync cifrato già implementati e verificati in sola lettura).
+- **Stato operativo codice:** `fix/v0.1.4` (`0f435fe`, allineato a `origin/fix/v0.1.4`) con **2 file locali aggiornati in attesa di `AUTORIZZO` per commit/push su GitHub**: `docs/idee_e_promemoria.md` (`COM-38`) e `STATO_CORRENTE.md`. Su GitHub è disponibile `origin/feat/sync-cifrato` (`8057901`, `30` file Sync cifrato già implementati e verificati in sola lettura).
 - **Quote rilevate (`17:34`):** Gemini `59%` settimanale (`2g 5h`), `97%` 5h (`2h 58m`) | Claude/GPT `37%` settimanale, `100%` 5h.
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB)*
 - **Stato test & qualità:** `84/84` pytest verdi (incluso guardiano `tests/test_frontend_form_a11y.py`) · `Ruff`: OK · JS frontend: OK (`node --check`) · licenze: `0` GPL/AGPL (`certifi` MPL 2.0) · **`pip-audit`: `pillow 13.0.0` → `CVE-2026-137940` (`NON_SFRUTTABILE` in codice attuale perché `ImageMath` non è usato; fix ufficiale disponibile in `Pillow >= 13.1.0`)**.
@@ -24,6 +24,12 @@
   - **`Gemini Helium (High)`** per audit `pillow CVE-2026-137940` e revisione finale post-Sync.
 
 ---
+
+## ✅ Chiuso / Diagnosi fatta (2026-12-30 18:22 — Strategia Piano Finanziario & Connettori ERP)
+- **Definizione linee guida commerciali (`COM-38` salvata in `docs/idee_e_promemoria.md`):**
+  - **Posizionamento:** partire da **Danea Easyfatt** come ponte nativo, ma vendere la "torre di controllo acquisti/DDT/prezzi/cantieri" e **non** un semplice "connettore per Danea" (evita ancoraggio al prezzo base `216–360 €/anno`).
+  - **Altri ERP senza vincoli 3–5 anni:** escluso il vincolo pluriennale in cambio di integrazioni custom; servire gli altri ERP con export universale Excel/CSV/XML configurabile, nuovi ponti standard solo con `≥10–15` clienti, eventuali integrazioni dedicate quotate a parte *una tantum*.
+  - **Pacchetto Commercialista + Incrocio Banca (`MOD-06`):** file mensili impacchettati per lo studio + incrocio CSV/Excel bancari (doppi pagamenti, addebiti senza fattura, importi discordanti) con segnali non bloccanti *"Da verificare"* e **zero collegamenti diretti PSD2**; validazione soglia cliente tipo (`~40–50+` doc/mese o `~300–500+` righe/mese, `2–10` addetti) rimandata ai test Beta (`COM-35`).
 
 ## ✅ Chiuso / Diagnosi fatta (2026-12-30 17:40 — Lavoro Autonomo Sola-Lettura)
 - **Ricerche sola-lettura completate (bozze salvate in `scratch/`, in attesa di `AUTORIZZO` per copia in `docs/` o Dropbox per laptop PC):**
