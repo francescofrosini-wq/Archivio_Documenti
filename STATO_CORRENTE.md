@@ -7,9 +7,9 @@
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** 2026-12-29 19:33 (PC Casa — **spacchettamento `GEMINI.md` + specifica Sync cifrato v2 completati**)
-- **Stato operativo:** **`v0.1.4` CHIUSA, COLLAUDATA SU `DEV 8766`, COMMITTATA, TAGGATA (`v0.1.4`) E PUSHATA SU `fix/v0.1.4`**
-- **Branch attivo:** `fix/v0.1.4`
+- **Aggiornato:** 2026-12-30 13:09 (PC Ufficio — **Priorità attiva: contabilità autofatture 2026 in corso**)
+- **Focus attivo (vincolo utente):** **SOLO contabilità** finché l'utente non dice *"abbiamo finito con la contabilità"* (non proporre ripresa `feat/sync-cifrato` prima di allora).
+- **Stato operativo codice:** `fix/v0.1.4` (`7b314fe`, con 3 file modificati non committati: `dev/check_ambiente.py`, `docs/governance/flusso_rilascio_e_sessioni.md`, `docs/idee_e_promemoria.md` con **`MIG-17`**); su GitHub è disponibile `origin/feat/sync-cifrato` (`8057901`).
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB)*
 - **Stato test & qualità:** `84/84` pytest verdi (incluso guardiano `tests/test_frontend_form_a11y.py`) · `Ruff`: OK · JS frontend: OK (`node --check`) · licenze: `0` GPL/AGPL (`certifi` MPL 2.0) · **⚠️ `pip-audit`: `pillow 13.0.0` → `CVE-2026-137940` (nessuna fix version pubblicata)**
 - **Server DEV (`8766`):** **spento** per chiusura sessione. DB `%LOCALAPPDATA%\ArchivioDocumentiPro_DEV` (`23` doc, `PLICO_21_27_test_4.pdf`) e reale `ArchivioDocumentiPro` (`34` doc) **esportati su Dropbox in 2 sottocartelle separate**:
@@ -22,6 +22,23 @@
   - **`Gemini Helium (High)`** per audit `pillow CVE-2026-137940` e revisione finale post-Sync.
 
 ---
+
+## ✅ Chiuso / Diagnosi fatta (2026-12-30 — Contabilità Autofatture 2026)
+- **Invio autofatture Danea `9/RC` → `26/RC` eseguito (in attesa esito SdI):**
+  - Riverifica a doppio cieco su `Reg fatture fornitore.xlsx` + `Integrazioni e autofatture elettroniche acquisti.xlsx`: scoperte `3/RC` → `8/RC` già inviate il `15/05/2026` (`Dropbox`, `HONG KONG UGREEN`, `Sporrer Thomas/Triton`, `Shenzhen Yilike`, `BATNA`, `Novatech`). Eliminate le `6` reinserite oggi, spostate `6→14`, `7→17`, `8→18` e inviato in blocco **`9/RC` → `26/RC`** (`18` autofatture).
+  - Cronometraggi reali: `11 click/autofattura` con `Duplica`; `TD17` ~`2–2,5 min` netti; `TD19` `6 min 29 sec` (con calma).
+- **Scansione `Downloads`/`Documenti` + copie autorizzate (`AUTORIZZO`):**
+  - Trovato e copiato il 2° PDF mancante Amazon (`19,99 €`, `HSNF LIMITED`, `INV2612130448`) in `01_Da_Caricare_Prot_3_RC_plus\20261213_Tax Invoice_403-2903752-5552300_HSNF_19.99.pdf`.
+  - Copiati in `04_Altri_Documenti_Commercialista`: `ACCONTO TARI 2026` (`379,08 €` + PagoPA) e `SALDO TARI 2025` (`130,32 €`). Dagli estratti conto `documenti (2).zip` (Nov 2026) risultano anche `36,90 €` (Comune Pistoia, prob. multa) e `129,52 €` (prob. Saldo TARI 2026), i cui PDF non sono in `Downloads`/`Documenti`. *(I 4 originali in `Downloads` non sono ancora stati eliminati.)*
+- **Promemoria `MIG-17` arricchito (9 punti reali)** in `docs/idee_e_promemoria.md` (incluso menu Danea `Fatture elettroniche → Integrazioni e autofatture → Utilità → Carica integrazioni autofatture d'acquisto da file`, codice IVA `22U`/`22X` in checklist, evidenziazione giallo al clic, link diretto PDF, `Ctrl+V` immediato su `Duplica`).
+- **Importazione fornitori mancanti in Danea COMPLETATA E VERIFICATA (`212/212` PASS):**
+  - Analizzato export `Z:\Lavoro Dropbox\Francesco Frosini\Fornitori_attuale.xlsx` (`194` fornitori, `0` toccati) + verifica live API **VIES** ufficiale + lettura PDF originali (`Dilanur TANIK` Turchia, `Xinan Dianzi`).
+  - Creato `Z:\Lavoro Dropbox\AVR\Autofatture_2026_COMPLETO\FORNITORI_NUOVI_IMPORT_DANEA.xlsx` (`18` nuovi fornitori `0225`–`0242`, incluse P.IVA reali per residenti UE `DE`/`AT`/`PL`/`RO`/`NL`, `Partita Iva` vuota per `6` cinesi `TD19` + `HSNF LIMITED` UK `0242` con `IT00195869995` VIES `VALID` in `Note`, e correzione sede `LinXian PengXin` → `Shanxi`).
+  - Riverifica *round-trip* su `Fornitori_aggregati.xlsx`: **`194 + 18 = 212`**, `0` duplicati, `0` vecchi modificati/mancanti. **Unico micro-ritocco manuale in Danea:** `0225 MACROKEY S.R.L.` → `Città` `Timi?oara` → `Timisoara`.
+- **Checklist operativa inserimento autofatture creata e aperta:**
+  - `Z:\Lavoro Dropbox\AVR\Autofatture_2026_COMPLETO\CHECKLIST_DANEA_2026.html` (`24` registrazioni `3/RC`→`26/RC`, **totale `2.286,75 €`**, `ES62XAIHAEUI` unificata, raggruppata per **`TD18` → `TD17` → `TD19` → `VERIFICA`** pronta per **`Duplica`**, bottoni copia 1-clic per ogni campo inclusa `Causale`, spunte `[ ] Registrata` salvate in `localStorage`).
+- **Promemoria salvato in repo:** aggiunto **`MIG-17`** in `docs/idee_e_promemoria.md` (7 passi verifica/import Danea, traslitterazione ASCII, *round-trip check*, passi UI Danea senza screenshot/loghi di terzi, *Poka-Yoke* non-bloccante `COM-27`, strategia a 2 binari XML SdI diretto vs import Danea). *(Usato ID `MIG-17` per evitare collisioni con `MIG-15`/`MIG-16` su `origin/feat/sync-cifrato`.)*
+- **Lezione tecnica Windows:** per aprire file/cartelle locali usare `Invoke-Item "<percorso>"` fuori sandbox; per URL web usare `Start-Process msedge.exe -ArgumentList "<url>"` fuori sandbox.
 
 ## ✅ Chiuso / Diagnosi fatta (2026-12-29)
 - **Spacchettamento `GEMINI.md` & Specifica Sync Cifrato v2 (PC Casa, post-audit *Avvocato del Diavolo*):**
@@ -52,7 +69,13 @@
 
 ---
 
-## ⏳ Da fare ora (nuova chat / prossimo accesso in Ufficio)
+## ⏳ Da fare ora (priorità assoluta: chiusura contabilità 2026)
+1. **Completare inserimento autofatture in Danea (`3/RC` → `26/RC`)** usando `Z:\Lavoro Dropbox\AVR\Autofatture_2026_COMPLETO\CHECKLIST_DANEA_2026.html` (e correggere `Timi?oara` → `Timisoara` su `0225 MACROKEY S.R.L.`).
+2. **Recuperare il 2° PDF mancante (`19,99 €`)** dell'ordine Amazon Business **`403-2903752-5552300`** (`HSNF LIMITED`) e salvarlo in `01_Da_Caricare_Prot_3_RC_plus`.
+3. **Confermare col commercialista** solo le 2 ricevute in `VERIFICA`: `Assurant Europe Ins.` (`14,49 €`, `25/RC`) e `Dilanur TANIK` (`355,89 €`, `26/RC`).
+4. **Solo dopo *"abbiamo finito con la contabilità"*:** riprendere il piano di sviluppo sotto (allineamento PC Ufficio su `feat/sync-cifrato`, collaudo Sync cifrato `DEV 8766`, ecc.).
+
+### Piano sviluppo (in pausa fino a fine contabilità)
 1. **Allineamento PC Ufficio (dopo `git pull` su `fix/v0.1.4`):**
    - **Governance globale:** copiare **una sola volta** `docs\governance\GLOBAL_GEMINI.md` → `C:\Users\franc\.gemini\GEMINI.md` *(sta fuori da Git: appena apri la chat in Ufficio, l'assistente ti guiderà passo-passo per sistemarla)*.
    - In **Impostazioni → Sync** puntare una sola volta:
