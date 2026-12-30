@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.api import documents_routes, rules_routes, settings_routes, sync_routes, upload_routes
 from backend.api.security import LOCAL_SESSION_TOKEN
-from backend.config import FRONTEND_DIR
+from backend.config import FRONTEND_DIR, get_port
 from backend.pipeline.job_queue import get_queue_counts, reset_interrupted_jobs
 from backend.storage import database as db
 from backend.version import APP_NAME, APP_VERSION
@@ -22,12 +22,14 @@ from backend.version import APP_NAME, APP_VERSION
 INDEX_HTML_PATH = FRONTEND_DIR / "index.html"
 
 
-def _open_browser_when_ready(url: str = "http://127.0.0.1:8765/documenti") -> None:
+def _open_browser_when_ready(url: str = "") -> None:
     """Apre il browser predefinito quando il server locale risponde (sostituisce PowerShell nascosto in avvia.bat)."""
+    port = get_port()
+    target_url = url or f"http://127.0.0.1:{port}/documenti"
     for _ in range(50):
         try:
-            with socket.create_connection(("127.0.0.1", 8765), timeout=0.5):
-                webbrowser.open(url)
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                webbrowser.open(target_url)
                 return
         except OSError:
             time.sleep(0.25)

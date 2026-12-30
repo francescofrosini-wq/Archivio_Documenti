@@ -47,9 +47,35 @@
 
 ---
 
-## 4. Principio del Doppio Controllo (Occhio Esterno)
+## 4. Principio del Doppio Controllo (Occhio Esterno — `COM-21`)
 
 Regola: **chi costruisce ≠ chi controlla.**
-1. **Livello 1 — Audit automatico indipendente (prima di ogni rilascio principale `v0.2.0`, `v0.3.0`, ..., `v1.0.0`):** affiancare a test automatici, `Ruff`, `pip-audit` e collaudo reale una revisione *Avvocato del Diavolo* eseguita da un **subagent indipendente in contesto fresco** (in `Archivio_Documenti`: `COM-21`).
+1. **Livello 1 — Audit automatico indipendente (prima di ogni rilascio principale `v0.2.0`, `v0.3.0`, ..., `v1.0.0`, merge ad alto impatto o modifiche su aree critiche):** revisione *Avvocato del Diavolo* eseguita da un **subagent indipendente in contesto fresco e sola-lettura**, lavorando su **diff mirato + file modificati**. Facoltativa sui micro-fix isolati già coperti da test verdi.
+   - **Formato e limite giri:** semaforo obbligatorio **`🔴 CRITICO`** (blocca rilascio) / **`🟡 MEDIO`** (da risolvere o pianificare con scadenza) / **`🟢 BASSO`**; ogni rilievo deve citare **file + riga + scenario concreto di rottura**. **Massimo 1 ricontrollo** dopo le correzioni.
+   - **Le 7 verifiche fisse:**
+     1. **Integrità Dati, Migrazioni & Concorrenza:** backup automatico pre-migrazione/reset, script idempotenti, transazioni atomiche, nessun DB live/WAL in cartelle cloud, assenza di race condition su coda/file.
+     2. **Sicurezza, Segreti & Limiti Input:** zero segreti in log/Git/Sync (uso DPAPI su Windows), validazione path/estensioni/dimensioni **prima** di allocare RAM (`MAX_PDF_MB`, `MAX_IMAGE_PIXELS`), zero SQL/XSS/command injection, bind su `127.0.0.1` + token mutazioni, zero porte/percorsi hardcoded.
+     3. **Crittografia & Anti-Rollback (se presente):** algoritmi standard (`AES-256-GCM`, `Argon2id`, `HKDF`), `AAD` vincolante su ogni payload, verifica anti-downgrade/anti-rollback di manifest e versioni chiave.
+     4. **Calcoli Deterministici & Casi Limite Dominio:** regole critiche applicate in codice (mai solo nel prompt AI), arrotondamenti/tolleranze testati sui bordi, nessun fallback silenzioso su stati ambigui (`DA_REVISIONARE` al posto di falsi `OK`).
+     5. ***Poka-Yoke* & Accessibilità UI:** azioni distruttive protette da conferma chiara, spunte `[✓]` **disattivate di default** su eliminazioni/invii esterni/privacy, ogni campo form con `id`/`name` + `<label for>`/`aria-label`, testi comprensibili in ufficio.
+     6. **Script Operativi, Batch & Dipendenze:** `--dry-run` di default + `--write` esplicito su script di manutenzione/migrazione, test anti-regressione `.bat`/`.cmd`, `requirements.txt` esplicito + check `pip-audit`/VEX e licenze (zero GPL/AGPL).
+     7. **Modularità & Copertura Test d'Errore:** rispetto della soglia righe sui nuovi file applicativi, presenza di test sui **percorsi di fallimento** (file corrotti, chiave errata, conflitto, timeout) e non solo sul caso felice.
 2. **Livello 2 — Audit umano esterno (prima di Beta esterna e vendita):** revisione tecnica/sicurezza (Senior Developer/Security) + verifica contrattuale/privacy (Avvocato IT).
 3. **Livello 3 — Collaudo sul campo:** test reali utente / aziende pilota con verbale tracciato.
+
+---
+
+## 5. Ordine Documentale ("4 Cassetti") & Controllo Silenzioso Scadenze
+
+**Regola anti-dispersione:** *ciò che resta solo in una chat, alla chat successiva non esiste.* Ogni documento o decisione deve stare in **uno solo** di questi 4 cassetti, senza duplicati:
+
+| Cassetto | Cosa contiene | Regola anti-confusione |
+| :--- | :--- | :--- |
+| **1. Cruscotto & Tempi** | `STATO_CORRENTE.md` (singolo progetto) + `CRUSCOTTO_GLOBALE` (tutti i progetti e scadenze trasversali) | Letti rapidamente all'avvio chat; **se tutto è in regola non si stampa nulla di lungo**. |
+| **2. Coda Idee & Lavori** | `CODA_LAVORI.md` (lavori approvati per la versione) + `docs/idee_e_promemoria.md` (Prossime / Parcheggiate / Chiuse) | Niente muri di testo in una cella: se un'idea cresce, nella tabella resta titolo + link al file dedicato. |
+| **3. Archivio Approfondimenti** | `docs/business/`, `docs/ricerche/` (1 file per `RIC-xx`), `docs/specifiche/`, `docs/collaudi/` | Ogni ricerca completata genera il proprio file e aggiorna stato + link in `coda_ricerche.md`. |
+| **4. Regole & Telaio Comune** | `docs/governance/` (regole standard, checklist 7 controlli `COM-21`, flusso sessioni) | Identico per tutti i progetti. |
+
+**Controllo silenzioso ("gestione per eccezioni"):** all'apertura di una nuova chat l'assistente controlla data odierna, stato e scadenze del progetto (più `CRUSCOTTO_GLOBALE` se presente):
+- Se è tutto verde → al massimo 1 riga (*"Tutto in linea"*) e si passa subito al lavoro richiesto.
+- Se c'è un allarme → segnalarlo in **2 righe essenziali** solo per: (a) **data superata o vicina**, (b) **bozza/discussione rimasta a metà**, (c) **blocco esterno in attesa**.

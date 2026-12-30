@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 from backend.api.security import set_activity, verify_local_mutation
-from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, SQUARING_TOLERANCE_EUR
+from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, MAX_PDF_MB, SQUARING_TOLERANCE_EUR
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.smart_merge import save_extracted_document
 from backend.domain.validators import norm_doc_num_key, norm_vendor_key, normalize_tipo_doc
@@ -477,6 +477,21 @@ def start_queue_worker_if_needed(
     return True
 
 
+_UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
+
+
+async def _read_upload_limited(upload: UploadFile, max_bytes: int) -> tuple[bytes, bool]:
+    """Legge un file caricato a blocchi fermandosi appena supera max_bytes (anti-RAM exhaustion)."""
+    buf = bytearray()
+    while True:
+        chunk = await upload.read(_UPLOAD_READ_CHUNK_BYTES)
+        if not chunk:
+            return bytes(buf), False
+        if len(buf) + len(chunk) > max_bytes:
+            return b"", True
+        buf.extend(chunk)
+
+
 def is_queue_worker_running() -> bool:
     with _WORKER_LOCK:
         return _WORKER_RUNNING
@@ -499,9 +514,23 @@ async def api_precheck_batch(
     total_poor_pages = 0
     any_large_batch = False
 
+    max_upload_bytes = MAX_PDF_MB * 1024 * 1024
     for f in files:
         fname = f.filename or "documento.pdf"
-        content = await f.read()
+        content, too_large = await _read_upload_limited(f, max_upload_bytes)
+        if too_large:
+            has_warnings = True
+            items_out.append(
+                {
+                    "filename": fname,
+                    "ok": False,
+                    "error": f"{fname}: file troppo grande (limite {MAX_PDF_MB} MB).",
+                    "size_mb": round(float(MAX_PDF_MB), 2),
+                    "pdf_kind": "NON_VALIDO",
+                    "recommended_mode": "SINGOLO",
+                }
+            )
+            continue
         sha = compute_bytes_sha256(content) if content else ""
         integrity = validate_pdf_integrity(content, filename=fname)
 
@@ -592,9 +621,16 @@ async def api_upload_batch(
 
     incoming: List[IncomingFile] = []
     chunked_notices: List[str] = []
+    max_upload_bytes = MAX_PDF_MB * 1024 * 1024
     for f in files:
         fname = f.filename or "documento.pdf"
-        content = await f.read()
+        content, too_large = await _read_upload_limited(f, max_upload_bytes)
+        if too_large:
+            set_activity(False, "ERRORE", f"{fname}: file troppo grande (limite {MAX_PDF_MB} MB).", 0)
+            raise HTTPException(
+                status_code=413,
+                detail=f"{fname}: file troppo grande (oltre il limite di {MAX_PDF_MB} MB).",
+            )
         integrity = validate_pdf_integrity(content, filename=fname)
         if not integrity["ok"]:
             incoming.append(IncomingFile(filename=fname, content=content, source_channel="UPLOAD"))
@@ -742,8 +778,13 @@ async def api_upload_single(
     discard_blank: bool = Query(default=True),
 ) -> Dict[str, Any]:
     """Compatibilità upload singolo: applica comunque scrematura locale completa prima di Gemini Flash."""
-    content = await file.read()
     filename = file.filename or "upload.pdf"
+    content, too_large = await _read_upload_limited(file, MAX_PDF_MB * 1024 * 1024)
+    if too_large:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{filename}: file troppo grande (oltre il limite di {MAX_PDF_MB} MB).",
+        )
     batch_res = screen_and_sort_batch(
         [IncomingFile(filename=filename, content=content)],
         check_db_duplicate=True,

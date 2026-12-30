@@ -16,6 +16,8 @@ BLANK_STD_MAX = 8.0
 DARK_LUMA_MAX = 35.0
 FADED_STD_MAX = 12.0
 TEXT_PAGE_MIN_CHARS = 30
+_MAX_SAFE_IMAGE_PIXELS = 40_000_000  # 40 MP anti-decompression-bomb per immagini estratte da PDF
+Image.MAX_IMAGE_PIXELS = _MAX_SAFE_IMAGE_PIXELS
 
 
 @dataclass
@@ -127,7 +129,7 @@ def _extract_primary_image_metrics(page: Any) -> Optional[Tuple[int, int, float,
             with Image.open(io.BytesIO(raw)) as im:
                 w, h = im.size
                 area = w * h
-                if area <= best_area:
+                if area <= 0 or area > _MAX_SAFE_IMAGE_PIXELS or area <= best_area:
                     continue
                 gray = im.convert("L")
                 stat = ImageStat.Stat(gray)
@@ -135,7 +137,7 @@ def _extract_primary_image_metrics(page: Any) -> Optional[Tuple[int, int, float,
                 std_luma = float(stat.stddev[0]) if stat.stddev else 0.0
                 best_area = area
                 best_metrics = (int(w), int(h), round(mean_luma, 2), round(std_luma, 2))
-        except Exception:
+        except (Image.DecompressionBombError, Exception):
             continue
     return best_metrics
 

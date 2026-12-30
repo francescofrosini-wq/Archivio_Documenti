@@ -7,36 +7,39 @@
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** 2026-12-30 (PC Casa — **merge `origin/fix/v0.1.4` dentro `feat/sync-cifrato` completato**)
+- **Aggiornato:** 2026-12-30 (PC Casa — **Passi 1–3, mappa moduli `0 errori / 0 avvisi` e test protezioni completati e pushati su `origin/feat/sync-cifrato`**)
 - **Regola terminologia PC:** interpretare **solo `PC Ufficio` e `PC Casa`**; per ogni salvataggio usare sempre **`AUTORIZZO`** esplicito sull'anteprima puntuale dei file.
-- **Branch attivo:** `feat/sync-cifrato` *(integra Sync cifrato `8057901` + documenti/note PC Ufficio `eb1c906`)*
+- **Branch attivo:** `feat/sync-cifrato` *(integra Sync cifrato + documenti/note PC Ufficio `eb1c906` + governance `COM-21` / `4 Cassetti` + protezioni risorse)*
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
-- **Stato test & qualità:** `123 passed` (suite Sync/base) + `8 passed` (`test_migrate_legacy_sync.py`) · `Ruff` pulito · **`pip-audit`: `pillow 13.0.0` → `CVE-2026-137940` (`NON_SFRUTTABILE` oggi, `ImageMath` non usato; fix disponibile in `Pillow >= 13.1.0`)**.
+- **Stato test & qualità:** **`129 passed`** (`125` suite base/Sync + `4` nuovi in `tests/test_resource_limits.py`) · `Ruff`: **All checks passed** · `dev/verifica_moduli.py`: **`0 errori, 0 avvisi`** (`--dry-run` di default) · **`C:\Users\franc\.gemini\GEMINI.md` su PC Casa allineato** (`SHA-256: 2d49f6e29364...`) · **`pip-audit`: `pillow 13.0.0` → `CVE-2026-137940` (`NON_SFRUTTABILE` oggi; fix in `Pillow >= 13.1.0`)**.
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
-- **Modello consigliato per il prossimo blocco:**
-  - **`Gemini Helium (Medium)`** per **Passo 2**: riorganizzazione **4 Cassetti** (`docs/business/`, `docs/ricerche/`, `docs/specifiche/`, `docs/collaudi/`) + checklist **`COM-21`** (7 controlli con semaforo) in `docs/governance/flusso_rilascio_e_sessioni.md` e `GLOBAL_GEMINI.md`.
-  - **`Gemini Helium (High)`** per **Passo 3** (piccole protezioni codice: limite upload `upload_routes.py`, `Image.MAX_IMAGE_PIXELS`, `get_port()` in `server.py`, `bundle.py` RAM cap, `--dry-run` in `verifica_moduli.py`) e collaudo reale Sync su **PC Ufficio**.
+- **Modello consigliato per la prossima sessione:**
+  - **`Gemini Helium (High)`** per collaudo reale Sync cifrato su **PC Ufficio** (`Collega PC esistente` → `Ricevi aggiornamenti` → `CONFLITTO REALE` → cambio chiave) e successivo **Doppio Controllo (`COM-21`)** sull'intero ramo prima del merge finale.
+  - **`Gemini Helium (Medium)`** per riorganizzazione cartelle `docs/` (`business/`, `ricerche/`, `specifiche/`, `collaudi/`) o apertura `fix/v0.1.5` (`MIG-14`).
 
 ---
 
-## ✅ Chiuso / Diagnosi fatta (2026-12-30)
-- **Merge `origin/fix/v0.1.4` (`eb1c906`) → `feat/sync-cifrato` (PC Casa):**
-  - Portati senza conflitti sul codice: `COM-37` (modalità accesso AI), `COM-38` (strategia piano finanziario & ERP), `MIG-17` (verifica fornitori/autofatture Danea), `MIG-18` (igiene campi UI/paste/tab), nota carico magazzino `MOD-05`, `flusso_rilascio_e_sessioni.md`, `mappa_moduli.md` e `dev/check_ambiente.py` (aggiunto `except OSError` su `check_global_governance()`).
-  - Mantenuti `MIG-15` e `MIG-16` già presenti su `feat/sync-cifrato`.
-- **Sync Cifrato Zero-Knowledge (PC Casa):** split 5 moduli lunghi (`82ef05e`), micro-rifiniture (`3118111`), collaudo reale `DEV` OK su `D:\Lavoro Dropbox\SyncApps\ArchivioDocumentiPro\DEV`.
-- **Letture e diagnosi PC Ufficio (`D:\Lavoro Dropbox\SVILUPPO\DA_LEGGERE\`):** `01..06` pronti; audit sola lettura su `feat/sync-cifrato` = `0 CRITICO`, `4 MEDIO` (`server.py` porta `8765` hardcoded, `bundle.py` cap RAM ZIP, checkbox DPAPI preselezionate, `verifica_moduli.py` senza `--dry-run`).
-- **Contabilità autofatture 2026 (PC Ufficio):** `194 + 18 = 212` fornitori verificati in Danea, invio `9/RC → 26/RC` eseguito (in attesa esito SdI).
+## ✅ Chiuso / Diagnosi fatta (2026-12-30 — PC Casa)
+- **Passo 1 — Merge `origin/fix/v0.1.4` (`eb1c906`) → `feat/sync-cifrato` (`199f142`):** uniti `COM-37`, `COM-38`, `MIG-17`, `MIG-18`, nota carico magazzino `MOD-05`, `flusso_rilascio_e_sessioni.md`, `mappa_moduli.md` e fix `except OSError` in `dev/check_ambiente.py`.
+- **Passo 2 — Governance `COM-21` & `4 Cassetti`:** aggiornati `docs/governance/flusso_rilascio_e_sessioni.md` (7 controlli con semaforo `🔴/🟡/🟢`, struttura 4 cassetti, controllo silenzioso) e `docs/governance/GLOBAL_GEMINI.md`; riallineato anche `C:\Users\franc\.gemini\GEMINI.md` su **PC Casa** (con backup `.bak`).
+- **Passo 3 — Protezioni tecniche & chiusura mappa moduli:**
+  - `backend/api/upload_routes.py`: lettura a blocchi `_read_upload_limited` con tetto `MAX_PDF_MB` su tutte e 3 le rotte upload.
+  - `backend/pipeline/scan_quality.py`: tetto `_MAX_SAFE_IMAGE_PIXELS = 40_000_000` + gestione `Image.DecompressionBombError`.
+  - `backend/server.py`: `_open_browser_when_ready()` usa `get_port()` da `config.py`.
+  - `backend/storage/sync/bundle.py`: decompressione limitata a blocchi `_read_zip_member_limited`.
+  - `dev/verifica_moduli.py`: `--dry-run` di default, scrittura solo con `--write`.
+  - `dev/moduli_manifest.json` + `docs/mappa_moduli.md`: mappati tutti i 21 file Sync/migrazioni/UI (`cryptography` aggiunta a `core-sync`) → **`0 errori, 0 avvisi`**.
+  - `tests/test_resource_limits.py`: 4 nuovi test verdi (`129 passed` totali).
 
 ---
 
 ## ⏳ Da fare ora
-1. **Passo 2 — Ordine documenti (`4 Cassetti`) & Checklist 7 controlli (`COM-21`):** formalizzare in `docs/governance/flusso_rilascio_e_sessioni.md` (richiamata in `GLOBAL_GEMINI.md`) e organizzare `docs/` in `business/`, `ricerche/`, `specifiche/`, `collaudi/` + `CRUSCOTTO_GLOBALE`.
-2. **Passo 3 — Piccole protezioni tecniche (4 rilievi `MEDIO` + `doc 06`):** `upload_routes.py` (limite dimensione prima di `await f.read()`), `scan_quality.py` (`MAX_IMAGE_PIXELS`), `server.py` (`get_port()`), `bundle.py` (cap decompressione ZIP), `dev/verifica_moduli.py` (`--dry-run` di default).
-3. **Collaudo reale sul 2° PC (`PC Ufficio` — `DEV 8766`):** `Collega PC esistente` → `Ricevi aggiornamenti` → `🟢 ALLINEATO` → test `CONFLITTO REALE` → `🔁 Cambia chiave`.
-4. **Allineamenti futuri:** `v0.1.5` (`MIG-14` + rifiniture `PLICO_21_27_test_4.pdf`), aggiornamento `Pillow >= 13.1.0`, verifica `TC-02`/`TC-03`, `TC-50`, allineamento `GLOBAL_GEMINI.md` su PC Ufficio.
+1. **Su PC Ufficio:** `git checkout feat/sync-cifrato` + `git pull`, copiare `docs\governance\GLOBAL_GEMINI.md` in `%USERPROFILE%\.gemini\GEMINI.md` (`check_ambiente.py --verifica`), poi collaudo reale `DEV 8766` (`Collega PC esistente` → `Ricevi aggiornamenti` → `🟢 ALLINEATO` → `CONFLITTO REALE` → `🔁 Cambia chiave`).
+2. **Riordino fisico cartelle `docs/` (4 cassetti):** `docs/business/`, `docs/ricerche/`, `docs/specifiche/`, `docs/collaudi/` + `CRUSCOTTO_GLOBALE`.
+3. **Allineamenti futuri:** `fix/v0.1.5` (`MIG-14` + rifiniture `PLICO_21_27_test_4.pdf`), aggiornamento `Pillow >= 13.1.0`, verifica `TC-02`/`TC-03` e `TC-50`, revisione checkbox DPAPI preselezionate su PC condivisi.
 
 ---
 
 ## ❓ Decisioni aperte
 1. Dopo il collaudo sul **2° PC (`PC Ufficio`)** e il passaggio `COM-21`: merge finale di `feat/sync-cifrato` verso la linea principale, oppure aprire prima la migrazione controllata su `PROD`?
-2. Confermare se spuntare (o tenere deselezionate di default) le caselle *"Ricorda chiave in DPAPI locale"* su PC condivisi.
+2. Confermare se lasciare deselezionate di default le caselle *"Ricorda chiave in DPAPI locale"* su PC condivisi.

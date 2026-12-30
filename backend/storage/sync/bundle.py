@@ -29,6 +29,20 @@ BUNDLE_META_NAME = "sync_meta.json"
 BUNDLE_DB_NAME = "snapshot.db"
 _MAX_META_BYTES = 32 * 1024 * 1024
 _MAX_DB_BYTES = 1024 * 1024 * 1024  # 1 GiB anti-ZIP-bomb
+_ZIP_READ_CHUNK_BYTES = 1024 * 1024
+
+
+def _read_zip_member_limited(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes:
+    """Decomprime un membro ZIP controllando i byte reali letti (non solo l'header dichiarato)."""
+    buf = bytearray()
+    with zf.open(name, mode="r") as stream:
+        while True:
+            chunk = stream.read(_ZIP_READ_CHUNK_BYTES)
+            if not chunk:
+                return bytes(buf)
+            if len(buf) + len(chunk) > max_bytes:
+                raise IntegrityError(f"{name} supera la dimensione massima consentita durante la decompressione.")
+            buf.extend(chunk)
 
 
 def snapshot_local_only_settings() -> Dict[str, str]:
@@ -109,10 +123,12 @@ def unpack_snapshot_bundle(bundle_bytes: bytes) -> Tuple[Dict[str, Any], bytes]:
             db_info = zf.getinfo(BUNDLE_DB_NAME)
             if db_info.file_size > _MAX_DB_BYTES:
                 raise IntegrityError("snapshot.db supera la dimensione massima consentita.")
-            sync_meta = json.loads(zf.read(BUNDLE_META_NAME).decode("utf-8"))
+            meta_raw = _read_zip_member_limited(zf, BUNDLE_META_NAME, _MAX_META_BYTES)
+            sync_meta = json.loads(meta_raw.decode("utf-8"))
             if not isinstance(sync_meta, dict):
                 raise IntegrityError("sync_meta.json non valido.")
-            return sync_meta, zf.read(BUNDLE_DB_NAME)
+            db_bytes = _read_zip_member_limited(zf, BUNDLE_DB_NAME, _MAX_DB_BYTES)
+            return sync_meta, db_bytes
     except IntegrityError:
         raise
     except Exception as exc:

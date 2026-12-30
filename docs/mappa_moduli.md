@@ -1,6 +1,6 @@
 # Mappa Moduli, Dipendenze, Compatibilità & Salute — Archivio Documenti Pro
 
-> **Aggiornato il:** `2026-12-30 15:52` · **App:** `v0.1.4` · **Schema DB:** `v6` · **Stadio attivo:** `v0.1.1 (collaudo QA pre-v0.2.0)`
+> **Aggiornato il:** `2026-12-30 21:27` · **App:** `v0.1.4` · **Schema DB:** `v6` · **Stadio attivo:** `v0.1.1 (collaudo QA pre-v0.2.0)`
 > **Audit vulnerabilità (`pip-audit`):** `non richiesto (usa --with-audit)` · **Moduli attivi:** `8` · **Pianificati:** `9` · **Errori architetturali:** `0` · **Moduli con vulnerabilità:** `0`
 > *(Generato automaticamente da `dev/verifica_moduli.py` — strumento interno di officina, mai incluso nell'installer distribuito ai clienti.)*
 
@@ -103,4 +103,4 @@ flowchart LR
 
 ## 4. Esito Verifiche Automatiche (AST Import, Cicli & CVE)
 
-- ⚠️ **AVVISO:** File codice non ancora assegnati ad alcun modulo: backend/storage/migrations/m004_fix_regole_versioni_fk.py, backend/storage/migrations/m005_v012_schema.py, backend/storage/migrations/m006_v013_ddt_key_partial_unique.py, frontend/js/formatters.js, frontend/js/pdf_viewer.js, frontend/js/views/trash_view.js
+- ✅ **Tutto pulito:** zero dipendenze nascoste, zero dipendenze circolari, zero file non mappati e zero vulnerabilità rilevate.

@@ -45,7 +45,10 @@
         "backend/storage/migrations/runner.py",
         "backend/storage/migrations/m001_initial_schema.py",
         "backend/storage/migrations/m002_job_queue.py",
-        "backend/storage/migrations/m003_v011_schema.py"
+        "backend/storage/migrations/m003_v011_schema.py",
+        "backend/storage/migrations/m004_fix_regole_versioni_fk.py",
+        "backend/storage/migrations/m005_v012_schema.py",
+        "backend/storage/migrations/m006_v013_ddt_key_partial_unique.py"
       ],
       "test": [
         "tests/test_local_pipeline.py",
@@ -134,12 +137,29 @@
         "core-storage": ">=0.1.0",
         "core-accounting": ">=0.1.0"
       },
-      "librerie": [],
+      "librerie": [
+        "cryptography"
+      ],
       "file": [
-        "backend/storage/sync_manager.py"
+        "backend/storage/sync_manager.py",
+        "backend/storage/sync/bundle.py",
+        "backend/storage/sync/crypto.py",
+        "backend/storage/sync/crypto_vault.py",
+        "backend/storage/sync/manager.py",
+        "backend/storage/sync/manager_helpers.py",
+        "backend/storage/sync/manager_import.py",
+        "backend/storage/sync/manager_maintenance.py",
+        "backend/storage/sync/state.py",
+        "backend/storage/sync/state_hash.py",
+        "backend/storage/sync/transport.py"
       ],
       "test": [
-        "tests/test_sync_manager.py"
+        "tests/test_sync_manager.py",
+        "tests/test_sync_crypto.py",
+        "tests/test_sync_transport_state.py",
+        "tests/test_sync_api.py",
+        "tests/test_migrate_legacy_sync.py",
+        "tests/test_resource_limits.py"
       ],
       "note": "Esclude sempre segreti DPAPI; verifica SHA-256 e versione schema prima dell'import."
     },
@@ -172,12 +192,16 @@
         "backend/api/documents_routes.py",
         "backend/api/upload_routes.py",
         "backend/api/rules_routes.py",
-        "backend/api/settings_routes.py"
+        "backend/api/settings_routes.py",
+        "backend/api/sync_routes.py",
+        "backend/api/sync_schemas.py",
+        "backend/api/sync_session.py"
       ],
       "test": [
         "tests/test_api_multiwindow.py",
         "tests/test_v011_level4_merge_review.py",
-        "tests/test_v011_level5_settings_copy.py"
+        "tests/test_v011_level5_settings_copy.py",
+        "tests/test_resource_limits.py"
       ],
       "note": "Espone REST API locali (127.0.0.1:8765) e rotte multi-finestra."
     },
@@ -201,6 +225,8 @@
         "frontend/css/layout.css",
         "frontend/js/api.js",
         "frontend/js/app.js",
+        "frontend/js/formatters.js",
+        "frontend/js/pdf_viewer.js",
         "frontend/js/router.js",
         "frontend/js/ui_helpers.js",
         "frontend/js/window_sync.js",
@@ -210,7 +236,10 @@
         "frontend/js/views/inbox_view.js",
         "frontend/js/views/reconcile_view.js",
         "frontend/js/views/rules_templates_view.js",
-        "frontend/js/views/settings_view.js"
+        "frontend/js/views/settings_view.js",
+        "frontend/js/views/sync_encrypted_panel.js",
+        "frontend/js/views/sync_encrypted_templates.js",
+        "frontend/js/views/trash_view.js"
       ],
       "test": [
         "tests/test_api_multiwindow.py",
