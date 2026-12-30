@@ -36,13 +36,15 @@
 ## 3. Routine Apertura e Chiusura Sessione
 
 - **Prima apertura del giorno (`apri sessione`):**
-  1. Allineare Git (branch e pull) e verificare ambiente/postazione speculare (`dev/check_ambiente.py --verifica`, incluso il controllo SHA-256 in sola lettura tra `docs/governance/GLOBAL_GEMINI.md` e `%USERPROFILE%\.gemini\GEMINI.md`).
+  1. Rilevare automaticamente il PC reale (`$env:COMPUTERNAME`: `CASA` o `UFFICIO`) e confrontarlo con il riquadro **`Passaggio PC`** di `STATO_CORRENTE.md`.
+     - **Stesso PC:** proseguire normalmente senza lunghe liste di riallineamento.
+     - **PC diverso:** eseguire `git fetch`/verifica branch + `dev/check_ambiente.py --verifica` (incluso SHA-256 tra `docs/governance/GLOBAL_GEMINI.md` e `%USERPROFILE%\.gemini\GEMINI.md`) e mostrare subito la mini-lista esatta delle azioni extra annotate dall'altro PC.
   2. Leggere `STATO_CORRENTE.md` e presentare riepilogo breve.
   3. Mostrare un **Promemoria Obiettivo del Giorno** confrontato con la tabella di marcia del progetto (in `Archivio_Documenti`: riferimento `COM-07` in `docs/idee_e_promemoria.md`).
-- **Pausa (`pausa`):** aggiornare `STATO_CORRENTE.md` (eccezione consentita) lasciando pulito il punto di ripresa.
+- **Pausa (`pausa`):** aggiornare `STATO_CORRENTE.md` (eccezione consentita) lasciando pulito il punto di ripresa e il riquadro **`Passaggio PC`**.
 - **Chiusura serale (`chiudi sessione`):**
   1. Verificare stato Git, test e backup; eseguire push su GitHub solo dopo esito positivo e conferma.
-  2. Aggiornare `STATO_CORRENTE.md`.
+  2. Aggiornare `STATO_CORRENTE.md` compilando sempre il riquadro **`Passaggio PC`**: ultimo PC (`$env:COMPUTERNAME`), branch/commit esatto pushato, e **azioni locali fuori da Git** da fare sull'altro PC (o *"Nessuna"*).
   3. Chiedere sempre se l'utente desidera affidare un **lavoro notturno di ricerca/approfondimento** (rigorosamente sola lettura / zero modifiche ai file di progetto, salvo esplicito `AUTORIZZO`).
 
 ---

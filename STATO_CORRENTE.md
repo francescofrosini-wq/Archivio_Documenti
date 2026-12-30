@@ -6,6 +6,15 @@
 
 ---
 
+## 🔁 Passaggio PC
+- **Ultimo PC:** `CASA` (`D:\Lavoro Dropbox`)
+- **Branch / Commit:** `feat/sync-cifrato` @ `7b02fd0` *(aggiornamento regole Passaggio PC salvato localmente)*
+- **Azioni extra fuori da Git per `PC Ufficio`:**
+  1. Copiare `docs\governance\GLOBAL_GEMINI.md` in `%USERPROFILE%\.gemini\GEMINI.md` (verificare con `python dev/check_ambiente.py --verifica`).
+  2. Se si avvia il collaudo Sync cifrato `DEV 8766`, usare la cartella `Z:\Lavoro Dropbox\SyncApps\ArchivioDocumentiPro\DEV`.
+
+---
+
 ## 📍 Dove siamo
 - **Aggiornato:** 2026-12-30 (PC Casa — **Passi 1–3, mappa moduli `0 errori / 0 avvisi` e test protezioni completati e pushati su `origin/feat/sync-cifrato`**)
 - **Regola terminologia PC:** interpretare **solo `PC Ufficio` e `PC Casa`**; per ogni salvataggio usare sempre **`AUTORIZZO`** esplicito sull'anteprima puntuale dei file.
