@@ -797,3 +797,195 @@ class TestEncryptedSyncEndToEnd(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertEqual(res["state"], STATE_INCOMPATIBLE)
         self.assertIn("allegato", res["message"].lower())
+
+    def test_blocco1_security_and_resilience_fixes(self) -> None:
+        from backend.storage.file_archive import compute_file_sha256
+        from backend.storage.sync.bundle import create_sanitized_db_bytes
+        from backend.storage.sync.crypto import SyncCryptoError
+        from backend.storage.sync.manager import SYNC_OP_LOCK, _validate_strict_archive_rel_path
+        from backend.storage.sync.transport import MAX_SNAPSHOT_ENC_BYTES, copy_file_atomic
+
+        # A-M3: NTFS ADS, char vietati Win32, spazio prima del punto
+        for bad_rel in (
+            "DDT/2026/12/doc.pdf:hidden",
+            "DDT/2026/12/CON .pdf",
+            "DDT/2026/12/bad<name>.pdf",
+            "DDT/2026/12/bad\x01name.pdf",
+        ):
+            self.assertIsNone(_validate_strict_archive_rel_path(bad_rel), f"Rel path pericoloso accettato: {bad_rel!r}")
+
+        # A-C4: streaming compute_file_sha256 e limite max_bytes in copy_file_atomic
+        src_bin = Path(self._tmp.name) / "stream_test.bin"
+        payload = b"ABCD" * 300000
+        src_bin.write_bytes(payload)
+        import hashlib
+        self.assertEqual(compute_file_sha256(src_bin), hashlib.sha256(payload).hexdigest())
+        dst_bin = Path(self._tmp.name) / "stream_copy.bin"
+        with self.assertRaises(TransportError):
+            copy_file_atomic(src_bin, dst_bin, max_bytes=1024)
+        self.assertFalse(dst_bin.exists())
+        with mock.patch("backend.storage.sync.transport.MAX_SNAPSHOT_ENC_BYTES", 10):
+            oversized = Path(self._tmp.name) / "big_snap.enc"
+            oversized.write_bytes(b"0" * 50)
+            with self.assertRaises(TransportError):
+                self.transport_pc1.write_snapshot(oversized)
+        self.assertGreater(MAX_SNAPSHOT_ENC_BYTES, 10)
+
+        # A-M5: stato remoto sparito con last_revision>0, last_db_content_hash vuoto, remote_vault_id mancante
+        r_gone = evaluate_alignment(
+            local_state=LocalSyncState(vault_id="v1", last_snapshot_id="s1", last_revision=4, last_db_content_hash="h1"),
+            local_content_hash="h1", local_schema_version=6, local_env="DEV", remote_manifest=None,
+        )
+        self.assertEqual(r_gone.state, STATE_PUSH_AVAILABLE)
+        self.assertIn("revisione #4", r_gone.message.lower())
+
+        r_empty_hash = evaluate_alignment(
+            local_state=LocalSyncState(vault_id="v1", last_snapshot_id="s1", last_revision=1, last_db_content_hash=""),
+            local_content_hash="h1", local_schema_version=6, local_env="DEV",
+            remote_manifest={"env": "DEV", "vault_id": "v1", "schema_version": 6, "snapshot_id": "s1", "parent_snapshot_id": None, "revision": 1, "db_content_hash": ""},
+        )
+        self.assertEqual(r_empty_hash.state, STATE_PUSH_AVAILABLE)
+
+        r_no_vid = evaluate_alignment(
+            local_state=LocalSyncState(vault_id="v1", last_snapshot_id="s1", last_revision=1, last_db_content_hash="h1"),
+            local_content_hash="h1", local_schema_version=6, local_env="DEV",
+            remote_manifest={"env": "DEV", "vault_id": "", "schema_version": 6, "snapshot_id": "s1", "parent_snapshot_id": None, "revision": 1, "db_content_hash": "h1"},
+        )
+        self.assertEqual(r_no_vid.state, STATE_INCOMPATIBLE)
+
+        # A-M1: logs, job_queue e impostazioni non in allowlist esclusi dall'export e preservati in import
+        vault, vk, _rk = create_vault(app_id=APP_ID, env="DEV", kdf_mode=KDF_MODE_RECOVERY)
+        self.transport_pc1.write_vault(vault)
+        set_paths(self.pc1_paths)
+        init_db()
+        add_log("INFO", "PC1_SECRET", "percorso-locale-pc1")
+        set_setting("ui_local_only_theme", "dark_pc1")
+        conn = sqlite3.connect(str(self.pc1_paths.db_path))
+        try:
+            conn.execute(
+                "INSERT INTO job_queue (batch_id, filename, stored_path, status) VALUES (?, ?, ?, ?)",
+                ("b1", "pc1.pdf", r"C:\local\pc1.pdf", "IN_CODA"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        sanitized_bytes = create_sanitized_db_bytes(self.pc1_paths.db_path)
+        self.assertNotIn(b"percorso-locale-pc1", sanitized_bytes)
+        self.assertNotIn(b"dark_pc1", sanitized_bytes)
+        self.assertNotIn(b"pc1.pdf", sanitized_bytes)
+        exp1 = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertTrue(exp1["ok"], exp1["message"])
+
+        set_paths(self.pc2_paths)
+        init_db()
+        add_log("INFO", "PC2_KEEP", "log-locale-pc2")
+        set_setting("ui_local_only_theme", "light_pc2")
+        conn2 = sqlite3.connect(str(self.pc2_paths.db_path))
+        try:
+            conn2.execute(
+                "INSERT INTO job_queue (batch_id, filename, stored_path, status) VALUES (?, ?, ?, ?)",
+                ("b2", "pc2.pdf", r"C:\local\pc2.pdf", "IN_CODA"),
+            )
+            conn2.commit()
+        finally:
+            conn2.close()
+        imp1 = import_encrypted_snapshot(self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV")
+        self.assertTrue(imp1["ok"], imp1["message"])
+        self.assertEqual(get_setting("ui_local_only_theme"), "light_pc2")
+        conn2 = sqlite3.connect(str(self.pc2_paths.db_path))
+        try:
+            logs_pc2 = [r[0] for r in conn2.execute("SELECT messaggio FROM logs").fetchall()]
+            jobs_pc2 = [r[0] for r in conn2.execute("SELECT filename FROM job_queue").fetchall()]
+        finally:
+            conn2.close()
+        self.assertTrue(any("log-locale-pc2" in m for m in logs_pc2))
+        self.assertFalse(any("percorso-locale-pc1" in m for m in logs_pc2))
+        self.assertEqual(jobs_pc2, ["pc2.pdf"])
+
+        # A-C2: GC bloccata su stato asimmetrico manifest/snapshot e se SYNC_OP_LOCK è occupato
+        saved_manifest = (self.sync_dir / MANIFEST_FILENAME).read_bytes()
+        (self.sync_dir / MANIFEST_FILENAME).unlink()
+        with self.assertRaises(SyncCryptoError):
+            garbage_collect_blobs(self.transport_pc1, vk, env="DEV", dry_run=True, min_age_seconds=0)
+        (self.sync_dir / MANIFEST_FILENAME).write_bytes(saved_manifest)
+        self.assertTrue(SYNC_OP_LOCK.acquire(blocking=False))
+        try:
+            with self.assertRaises(SyncCryptoError):
+                garbage_collect_blobs(self.transport_pc1, vk, env="DEV", dry_run=True, min_age_seconds=0)
+        finally:
+            SYNC_OP_LOCK.release()
+
+        # A-C3: rollback automatico su errore write_manifest + recupero con force_on_conflict=True
+        set_paths(self.pc1_paths)
+        self._add_sample_doc(self.pc1_paths, "9101", "RBEXP")
+        with mock.patch.object(FolderTransport, "write_manifest", side_effect=TransportError("simula crash")):
+            r_crash = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertFalse(r_crash["ok"])
+        # Grazie al rollback best-effort dello snapshot precedente, il remoto non va in deadlock!
+        st_post_crash = check_encrypted_sync_status(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertEqual(st_post_crash["state"], STATE_PUSH_AVAILABLE)
+        # Simula deadlock vero (crash di corrente: snapshot sovrascritto ma manifest vecchio)
+        (self.sync_dir / SNAPSHOT_FILENAME).write_bytes(b"corrupted-incomplete-upload")
+        st_dead = check_encrypted_sync_status(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertEqual(st_dead["state"], STATE_INCOMPATIBLE)
+        self.assertTrue(st_dead.get("snapshot_mismatch_recoverable"))
+        r_recover = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV", force_on_conflict=True)
+        self.assertTrue(r_recover["ok"], r_recover["message"])
+
+        # A-C1: rotate_vault_secret salva backup locale del vecchio sync_vault.json
+        before_baks = set(self.pc1_paths.backup_dir.glob("sync_vault_pre_rotate_*.json"))
+        rotate_vault_secret(
+            self.transport_pc1, vk,
+            new_kdf_mode=KDF_MODE_ARGON2ID,
+            new_secret_value="nuova-passphrase-rotazione-sicura-2026",
+            env="DEV",
+        )
+        after_baks = set(self.pc1_paths.backup_dir.glob("sync_vault_pre_rotate_*.json"))
+        self.assertEqual(len(after_baks - before_baks), 1)
+
+        # A-M4: export abortisce se il manifest remoto cambia prima della pubblicazione finale
+        self._add_sample_doc(self.pc1_paths, "9102", "RACE")
+        orig_read_manifest = FolderTransport.read_manifest
+        calls = {"n": 0}
+
+        def shifting_manifest(self_tr):
+            m = orig_read_manifest(self_tr)
+            calls["n"] += 1
+            if calls["n"] >= 2 and isinstance(m, dict):
+                return dict(m, snapshot_id="snap-altro-pc-concorrente")
+            return m
+
+        with mock.patch.object(FolderTransport, "read_manifest", shifting_manifest):
+            r_race = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertFalse(r_race["ok"])
+        self.assertEqual(r_race["state"], STATE_CONFLICT)
+
+        # A-M2: rollback file live se scrittura allegato fallisce a metà ciclo
+        from backend.storage.sync.manager_helpers import _apply_staged_files_with_rollback
+        tmp_rb = Path(self._tmp.name) / "rb_test"
+        tmp_rb.mkdir(parents=True, exist_ok=True)
+        f1 = tmp_rb / "f1.bin"
+        f2 = tmp_rb / "f2.bin"
+        f1.write_bytes(b"NUOVO-1")
+        f2.write_bytes(b"NUOVO-2")
+        target1 = self.pc1_paths.archive_dir / "DDT" / "2026" / "12" / "rb1.pdf"
+        target1.parent.mkdir(parents=True, exist_ok=True)
+        target1.write_bytes(b"ORIGINALE-1")
+        from backend.storage.sync.transport import write_bytes_atomic as real_wba
+        w_calls = {"n": 0}
+
+        def flaky_wba(dest, data, device_tag="local"):
+            w_calls["n"] += 1
+            if w_calls["n"] == 2:
+                raise TransportError("disco pieno")
+            return real_wba(dest, data, device_tag=device_tag)
+
+        with mock.patch("backend.storage.sync.manager_helpers.write_bytes_atomic", side_effect=flaky_wba):
+            with self.assertRaises(TransportError):
+                _apply_staged_files_with_rollback(
+                    self.pc1_paths.archive_dir,
+                    [("DDT/2026/12/rb1.pdf", f1), ("DDT/2026/12/rb2.pdf", f2)],
+                    tmp_rb,
+                    "PC-CASA",
+                )
+        self.assertEqual(target1.read_bytes(), b"ORIGINALE-1")

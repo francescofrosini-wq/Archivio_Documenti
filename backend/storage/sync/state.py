@@ -97,6 +97,15 @@ def evaluate_alignment(
             incompatible=True,
         )
     if remote_manifest is None:
+        if local_state.last_revision > 0:
+            return AlignmentResult(
+                state=STATE_PUSH_AVAILABLE,
+                message=(
+                    f"Attenzione: nessuno snapshot remoto trovato nella cartella Sync, ma questo PC risultava "
+                    f"alla revisione #{local_state.last_revision}. Verifica la cartella cloud prima di reinviare."
+                ),
+                can_push=True,
+            )
         return AlignmentResult(
             state=STATE_PUSH_AVAILABLE,
             message="Nessuno snapshot remoto presente: pronto per il primo invio cifrato.",
@@ -132,11 +141,11 @@ def evaluate_alignment(
             incompatible=True,
         )
     remote_vault_id = str(remote_manifest.get("vault_id") or "").strip()
-    if local_state.vault_id and remote_vault_id and local_state.vault_id != remote_vault_id:
+    if local_state.vault_id and (not remote_vault_id or local_state.vault_id != remote_vault_id):
         return AlignmentResult(
             state=STATE_INCOMPATIBLE,
             message=(
-                "Il vault remoto ha un identificativo diverso da quello collegato a questo PC. "
+                "Il vault remoto ha un identificativo mancante o diverso da quello collegato a questo PC. "
                 "Verifica la cartella Sync o ricollega esplicitamente il nuovo vault."
             ),
             incompatible=True,
@@ -171,7 +180,7 @@ def evaluate_alignment(
             can_pull=True,
         )
 
-    local_dirty = bool(local_state.last_db_content_hash and local_hash != local_state.last_db_content_hash)
+    local_dirty = (not local_state.last_db_content_hash) or (local_hash != local_state.last_db_content_hash)
 
     # Identità esatta senza modifiche locali, oppure stesso identico contenuto aziendale canonico
     if (local_hash and remote_hash and local_hash == remote_hash) or (

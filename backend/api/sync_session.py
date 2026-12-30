@@ -27,6 +27,7 @@ _CACHE_LOCK = threading.Lock()
 _UNLOCK_LOCK = threading.Lock()
 _PICK_FOLDER_LOCK = threading.Lock()
 _STATUS_CACHE_TTL_SECONDS = 45.0
+_CACHE_EPOCH = 0
 
 _VAULT_CACHE: Dict[str, Any] = {
     "folder": "",
@@ -68,8 +69,16 @@ def _clear_auto_unlock_failed() -> None:
         _AUTO_UNLOCK_FAILED["reason"] = ""
 
 
-def _clear_vault_cache(*, clear_manual_lock: bool = True) -> None:
+def get_cache_epoch() -> int:
+    """Restituisce l'epoca corrente della cache vault (incrementata da lock/cambio cartella/set)."""
     with _CACHE_LOCK:
+        return _CACHE_EPOCH
+
+
+def _clear_vault_cache(*, clear_manual_lock: bool = True) -> None:
+    global _CACHE_EPOCH
+    with _CACHE_LOCK:
+        _CACHE_EPOCH += 1
         _VAULT_CACHE["folder"] = ""
         _VAULT_CACHE["vault_id"] = ""
         _VAULT_CACHE["vault_key"] = None
@@ -84,8 +93,18 @@ def _clear_vault_cache(*, clear_manual_lock: bool = True) -> None:
             _MANUAL_LOCKED["vault_id"] = ""
 
 
-def _set_vault_cache(folder: str, vault_id: str, vault_key: bytes) -> None:
+def _set_vault_cache(
+    folder: str,
+    vault_id: str,
+    vault_key: bytes,
+    *,
+    expected_epoch: Optional[int] = None,
+) -> bool:
+    global _CACHE_EPOCH
     with _CACHE_LOCK:
+        if expected_epoch is not None and _CACHE_EPOCH != expected_epoch:
+            return False
+        _CACHE_EPOCH += 1
         _VAULT_CACHE["folder"] = folder
         _VAULT_CACHE["vault_id"] = vault_id
         _VAULT_CACHE["vault_key"] = vault_key
@@ -97,6 +116,7 @@ def _set_vault_cache(folder: str, vault_id: str, vault_key: bytes) -> None:
         _AUTO_UNLOCK_FAILED["reason"] = ""
         _MANUAL_LOCKED["folder"] = ""
         _MANUAL_LOCKED["vault_id"] = ""
+        return True
 
 
 def _paths_overlap(a: Path, b: Path) -> bool:
@@ -171,17 +191,42 @@ def _resolve_unlocked_key(
     if not saved_secret:
         return None, vault, "Vault bloccato: inserisci la Recovery Key o la passphrase per sbloccarlo."
     do_unlock = unlock_fn or unlock_vault
-    try:
-        vk = do_unlock(vault, saved_secret, expected_app_id=APP_ID, expected_env=active_env)
-    except (WrongKeyError, VaultValidationError, SyncCryptoError) as exc:
-        reason = f"Impossibile sbloccare automaticamente il vault: {exc}"
+    with _UNLOCK_LOCK:
         with _CACHE_LOCK:
-            _AUTO_UNLOCK_FAILED["folder"] = folder
-            _AUTO_UNLOCK_FAILED["vault_id"] = vault_id
-            _AUTO_UNLOCK_FAILED["reason"] = reason
-        return None, vault, reason
-    _set_vault_cache(folder, vault_id, vk)
-    return vk, vault, ""
+            if (
+                _VAULT_CACHE["folder"] == folder
+                and _VAULT_CACHE["vault_id"] == vault_id
+                and isinstance(_VAULT_CACHE["vault_key"], (bytes, bytearray))
+            ):
+                return bytes(_VAULT_CACHE["vault_key"]), vault, ""
+            if _MANUAL_LOCKED["folder"] == folder and _MANUAL_LOCKED["vault_id"] == vault_id:
+                return None, vault, "Vault bloccato manualmente: inserisci la Recovery Key o la passphrase per sbloccarlo."
+            if (
+                _AUTO_UNLOCK_FAILED["folder"] == folder
+                and _AUTO_UNLOCK_FAILED["vault_id"] == vault_id
+                and _AUTO_UNLOCK_FAILED["reason"]
+            ):
+                return None, vault, _AUTO_UNLOCK_FAILED["reason"]
+            epoch_before = _CACHE_EPOCH
+        # Rilegge segreto e cartella corrente dopo aver acquisito _UNLOCK_LOCK (anti-Argon2id paralleli / anti-TOCTOU)
+        if get_sync_enc_folder() != folder:
+            return None, vault, "Operazione annullata: cartella Sync modificata durante lo sblocco."
+        saved_secret = get_sync_vault_secret()
+        if not saved_secret:
+            return None, vault, "Vault bloccato: inserisci la Recovery Key o la passphrase per sbloccarlo."
+        try:
+            vk = do_unlock(vault, saved_secret, expected_app_id=APP_ID, expected_env=active_env)
+        except (WrongKeyError, VaultValidationError, SyncCryptoError) as exc:
+            reason = f"Impossibile sbloccare automaticamente il vault: {exc}"
+            with _CACHE_LOCK:
+                if _CACHE_EPOCH == epoch_before:
+                    _AUTO_UNLOCK_FAILED["folder"] = folder
+                    _AUTO_UNLOCK_FAILED["vault_id"] = vault_id
+                    _AUTO_UNLOCK_FAILED["reason"] = reason
+            return None, vault, reason
+        if get_sync_enc_folder() != folder or not _set_vault_cache(folder, vault_id, vk, expected_epoch=epoch_before):
+            return None, vault, "Operazione annullata: vault bloccato o cartella modificata durante lo sblocco."
+        return vk, vault, ""
 
 
 def _parse_history_entries(history_ids: List[str]) -> List[Dict[str, Any]]:

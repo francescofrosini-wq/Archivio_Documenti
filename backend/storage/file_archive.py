@@ -21,8 +21,15 @@ def compute_bytes_sha256(data: bytes) -> str:
 
 
 def compute_file_sha256(path: Path) -> str:
-    """Calcola l'impronta SHA-256 di un file su disco."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """Calcola l'impronta SHA-256 di un file su disco in streaming (zero allocazione completa in RAM)."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def parse_doc_date(data_str: Optional[str]) -> Tuple[int, int, str]:

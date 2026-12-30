@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import time
 import uuid
 from abc import ABC, abstractmethod
@@ -22,6 +21,8 @@ BLOBS_DIRNAME = "blobs"
 HISTORY_DIRNAME = "history"
 MAX_VAULT_JSON_BYTES = 256 * 1024
 MAX_MANIFEST_JSON_BYTES = 1024 * 1024
+MAX_SNAPSHOT_ENC_BYTES = 300 * 1024 * 1024  # 300 MiB anti-DoS OOM/disco
+MAX_BLOB_ENC_BYTES = 100 * 1024 * 1024  # 100 MiB anti-DoS OOM/disco
 
 _BLOB_ID_RE = re.compile(r"^[a-f0-9]{64}$")
 _SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-_]{7,83}$")
@@ -120,15 +121,35 @@ def write_bytes_atomic(dest: Path, data: bytes, *, device_tag: str = "local") ->
     atomic_replace_with_retry(tmp, dest)
 
 
-def copy_file_atomic(src: Path, dest: Path, *, device_tag: str = "local") -> None:
-    """Copia src in dest via .tmp univoco + fsync + replace atomico con retry."""
+def copy_file_atomic(
+    src: Path,
+    dest: Path,
+    *,
+    device_tag: str = "local",
+    max_bytes: Optional[int] = None,
+) -> None:
+    """Copia src in dest via .tmp univoco + fsync + replace atomico con retry e limite byte opzionale."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.parent / f".{dest.name}.{_safe_device_tag(device_tag)}.{uuid.uuid4().hex[:8]}.tmp"
+    copied = 0
     try:
         with open(src, "rb") as fin, open(tmp, "wb") as fout:
-            shutil.copyfileobj(fin, fout, length=1024 * 1024)
+            while True:
+                chunk = fin.read(1024 * 1024)
+                if not chunk:
+                    break
+                copied += len(chunk)
+                if max_bytes is not None and copied > max_bytes:
+                    raise TransportError(f"Il file {src.name} supera la dimensione massima consentita ({max_bytes} B).")
+                fout.write(chunk)
             fout.flush()
             os.fsync(fout.fileno())
+    except TransportError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     except Exception as exc:
         try:
             tmp.unlink(missing_ok=True)
@@ -215,13 +236,38 @@ class FolderTransport(SyncTransport):
         self.blobs_dir = self.root_dir / BLOBS_DIRNAME
         self.history_dir = self.root_dir / HISTORY_DIRNAME
 
+    @staticmethod
+    def _is_link_or_junction(path: Path) -> bool:
+        try:
+            return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+        except OSError:
+            return True
+
     def _ensure_contained(self, path: Path) -> Path:
-        if path.is_symlink():
-            raise TransportError(f"Symlink non consentito nella cartella Sync: {path.name}.")
-        resolved = path.resolve()
+        cur = path
+        while cur != self.root_dir and cur != cur.parent:
+            if self._is_link_or_junction(cur):
+                raise TransportError(f"Symlink/junction non consentito nella cartella Sync: {cur.name}.")
+            cur = cur.parent
+        try:
+            resolved = path.resolve()
+        except OSError as exc:
+            raise TransportError(f"Percorso Sync non risolvibile: {path.name}: {exc}") from exc
         if not resolved.is_relative_to(self.root_dir):
             raise TransportError(f"Percorso fuori dalla cartella Sync: {path}.")
         return resolved
+
+    def _ensure_size_within(self, path: Path, max_bytes: int, label: str) -> None:
+        try:
+            if not path.is_file():
+                raise TransportError(f"{label} non è un file regolare.")
+            size = path.stat().st_size
+        except TransportError:
+            raise
+        except OSError as exc:
+            raise TransportError(f"Impossibile verificare dimensione di {label}: {exc}") from exc
+        if size > max_bytes:
+            raise TransportError(f"{label} supera la dimensione massima consentita ({size} B > {max_bytes} B).")
 
     def _vault_path(self) -> Path:
         return self._ensure_contained(self.root_dir / VAULT_FILENAME)
@@ -244,15 +290,19 @@ class FolderTransport(SyncTransport):
         if not path.exists():
             return None
         try:
+            if not path.is_file():
+                raise TransportError(f"{label} non è un file regolare.")
             size = path.stat().st_size
+            if size > max_bytes:
+                raise TransportError(
+                    f"{label} supera la dimensione massima consentita ({size} B > {max_bytes} B)."
+                )
+            with open(path, "rb") as fh:
+                raw = fh.read(max_bytes + 1)
+        except TransportError:
+            raise
         except OSError as exc:
             raise TransportError(f"Impossibile leggere {label}: {exc}") from exc
-        if size > max_bytes:
-            raise TransportError(
-                f"{label} supera la dimensione massima consentita ({size} B > {max_bytes} B)."
-            )
-        with open(path, "rb") as fh:
-            raw = fh.read(max_bytes + 1)
         if len(raw) > max_bytes:
             raise TransportError(f"{label} supera la dimensione massima consentita ({max_bytes} B).")
         try:
@@ -287,18 +337,23 @@ class FolderTransport(SyncTransport):
         src = self._snapshot_path()
         if not src.exists():
             raise TransportError("Snapshot cifrato remoto non trovato.")
-        copy_file_atomic(src, dest_path, device_tag=self.device_tag)
+        self._ensure_size_within(src, MAX_SNAPSHOT_ENC_BYTES, SNAPSHOT_FILENAME)
+        copy_file_atomic(src, dest_path, device_tag=self.device_tag, max_bytes=MAX_SNAPSHOT_ENC_BYTES)
 
     def write_snapshot(self, src_path: Path) -> None:
         self.root_dir.mkdir(parents=True, exist_ok=True)
-        copy_file_atomic(src_path, self._snapshot_path(), device_tag=self.device_tag)
+        self._ensure_size_within(src_path, MAX_SNAPSHOT_ENC_BYTES, SNAPSHOT_FILENAME)
+        copy_file_atomic(src_path, self._snapshot_path(), device_tag=self.device_tag, max_bytes=MAX_SNAPSHOT_ENC_BYTES)
 
     def list_blobs(self) -> Set[str]:
         if not self.blobs_dir.exists():
             return set()
+        safe_dir = self._ensure_contained(self.blobs_dir)
+        if not safe_dir.is_dir():
+            raise TransportError("Cartella blobs/ non valida nella cartella Sync.")
         found: Set[str] = set()
-        for entry in self.blobs_dir.iterdir():
-            if not entry.is_file() or entry.is_symlink() or entry.suffix != ".enc":
+        for entry in safe_dir.iterdir():
+            if not entry.is_file() or self._is_link_or_junction(entry) or entry.suffix != ".enc":
                 continue
             stem = entry.stem.lower()
             if _BLOB_ID_RE.fullmatch(stem):
@@ -309,11 +364,14 @@ class FolderTransport(SyncTransport):
         src = self._blob_path(blob_id)
         if not src.exists():
             raise TransportError(f"Blob cifrato mancante sul trasporto: {blob_id}.")
-        copy_file_atomic(src, dest_path, device_tag=self.device_tag)
+        self._ensure_size_within(src, MAX_BLOB_ENC_BYTES, f"blob {blob_id}")
+        copy_file_atomic(src, dest_path, device_tag=self.device_tag, max_bytes=MAX_BLOB_ENC_BYTES)
 
     def write_blob(self, blob_id: str, src_path: Path) -> None:
-        self.blobs_dir.mkdir(parents=True, exist_ok=True)
-        copy_file_atomic(src_path, self._blob_path(blob_id), device_tag=self.device_tag)
+        safe_dir = self._ensure_contained(self.blobs_dir)
+        safe_dir.mkdir(parents=True, exist_ok=True)
+        self._ensure_size_within(src_path, MAX_BLOB_ENC_BYTES, f"blob {blob_id}")
+        copy_file_atomic(src_path, self._blob_path(blob_id), device_tag=self.device_tag, max_bytes=MAX_BLOB_ENC_BYTES)
 
     def delete_blob(self, blob_id: str) -> None:
         path = self._blob_path(blob_id)
@@ -329,9 +387,12 @@ class FolderTransport(SyncTransport):
     def list_history(self) -> List[str]:
         if not self.history_dir.exists():
             return []
+        safe_dir = self._ensure_contained(self.history_dir)
+        if not safe_dir.is_dir():
+            raise TransportError("Cartella history/ non valida nella cartella Sync.")
         entries = []
-        for p in self.history_dir.iterdir():
-            if p.is_file() and not p.is_symlink() and p.suffix == ".enc" and _SNAPSHOT_ID_RE.fullmatch(p.stem):
+        for p in safe_dir.iterdir():
+            if p.is_file() and not self._is_link_or_junction(p) and p.suffix == ".enc" and _SNAPSHOT_ID_RE.fullmatch(p.stem):
                 m = _HISTORY_REV_RE.fullmatch(p.stem)
                 rev_key = int(m.group(1)) if m else -1
                 entries.append((rev_key, p.stem))
@@ -339,14 +400,17 @@ class FolderTransport(SyncTransport):
         return [stem for _, stem in entries]
 
     def archive_snapshot_history(self, snapshot_id: str, src_path: Path) -> None:
-        self.history_dir.mkdir(parents=True, exist_ok=True)
-        copy_file_atomic(src_path, self._history_path(snapshot_id), device_tag=self.device_tag)
+        safe_dir = self._ensure_contained(self.history_dir)
+        safe_dir.mkdir(parents=True, exist_ok=True)
+        self._ensure_size_within(src_path, MAX_SNAPSHOT_ENC_BYTES, f"history {snapshot_id}")
+        copy_file_atomic(src_path, self._history_path(snapshot_id), device_tag=self.device_tag, max_bytes=MAX_SNAPSHOT_ENC_BYTES)
 
     def read_history_snapshot(self, snapshot_id: str, dest_path: Path) -> None:
         src = self._history_path(snapshot_id)
         if not src.exists():
             raise TransportError(f"Snapshot storico non trovato: {snapshot_id}.")
-        copy_file_atomic(src, dest_path, device_tag=self.device_tag)
+        self._ensure_size_within(src, MAX_SNAPSHOT_ENC_BYTES, f"history {snapshot_id}")
+        copy_file_atomic(src, dest_path, device_tag=self.device_tag, max_bytes=MAX_SNAPSHOT_ENC_BYTES)
 
     def prune_history(self, keep: int = 10) -> List[str]:
         removed: List[str] = []
@@ -360,7 +424,7 @@ class FolderTransport(SyncTransport):
         return removed
 
     def cleanup_stale_tmp(self, max_age_seconds: int = 3600) -> List[str]:
-        """Elimina file .tmp orfani più vecchi di max_age_seconds senza toccare trasferimenti attivi."""
+        """Elimina file .tmp orfani più vecchi di max_age_seconds senza toccare trasferimenti attivi o symlink."""
         if not self.root_dir.exists():
             return []
         now = time.time()
@@ -368,9 +432,22 @@ class FolderTransport(SyncTransport):
         for base in (self.root_dir, self.blobs_dir, self.history_dir):
             if not base.exists():
                 continue
-            for p in base.iterdir():
-                if p.is_file() and not p.is_symlink() and p.name.startswith(".") and p.suffix == ".tmp":
-                    if now - p.stat().st_mtime >= max_age_seconds:
-                        p.unlink(missing_ok=True)
-                        removed.append(p.name)
+            try:
+                safe_base = self._ensure_contained(base)
+            except TransportError:
+                continue
+            if not safe_base.is_dir():
+                continue
+            try:
+                entries = list(safe_base.iterdir())
+            except OSError:
+                continue
+            for p in entries:
+                try:
+                    if p.is_file() and not self._is_link_or_junction(p) and p.name.startswith(".") and p.suffix == ".tmp":
+                        if now - p.stat().st_mtime >= max_age_seconds:
+                            p.unlink(missing_ok=True)
+                            removed.append(p.name)
+                except OSError:
+                    continue
         return removed

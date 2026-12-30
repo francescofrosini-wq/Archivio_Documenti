@@ -525,3 +525,99 @@ class TestSyncEncryptedApi(unittest.TestCase):
         self.assertEqual(r_cancel.status_code, 200)
         self.assertEqual(r_cancel.json()["path"], "")
         self.assertTrue(r_cancel.json()["cancelled"])
+
+    def test_blocco1_api_poka_yoke_locks_epoch_and_dpapi_api_key(self) -> None:
+        from backend.api import sync_session
+        from backend.api.sync_schemas import (
+            EncGcPayload,
+            EncInitPayload,
+            EncLinkPayload,
+            EncRotatePayload,
+            EncUnlockPayload,
+        )
+        from backend.storage.secrets_dpapi import get_effective_api_key
+
+        # B-M1: tutti i payload DPAPI hanno remember_local=False di default
+        self.assertFalse(EncInitPayload().remember_local)
+        self.assertFalse(EncLinkPayload().remember_local)
+        self.assertFalse(EncUnlockPayload().remember_local)
+        self.assertFalse(EncRotatePayload().remember_local)
+        self.assertFalse(EncGcPayload().confirm_delete)
+
+        set_paths(self.pc1_paths)
+        init_db()
+        enc_dir = Path(self._tmp.name) / "cloud_enc_blocco1_DEV"
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir)}, headers=self.headers)
+
+        # B-M1: omettendo remember_local su /init il segreto NON viene salvato in DPAPI
+        r_init = self.client.post(
+            "/api/sync-enc/init",
+            json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_init.status_code, 200)
+        self.assertEqual(get_setting("sync_vault_secret_enc"), "")
+
+        # B-M5/B-M6: /init e /rotate restituiscono 409 se _UNLOCK_LOCK è occupato
+        self.assertTrue(sync_routes._UNLOCK_LOCK.acquire(blocking=False))
+        try:
+            r_init_busy = self.client.post(
+                "/api/sync-enc/init",
+                json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True},
+                headers=self.headers,
+            )
+            self.assertEqual(r_init_busy.status_code, 409)
+            r_rot_busy = self.client.post(
+                "/api/sync-enc/rotate",
+                json={"new_kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True},
+                headers=self.headers,
+            )
+            self.assertEqual(r_rot_busy.status_code, 409)
+        finally:
+            sync_routes._UNLOCK_LOCK.release()
+
+        # B-M6: _CACHE_EPOCH impedisce a un _set_vault_cache stantio di ri-popolare la cache dopo lock/clear
+        stale_epoch = sync_session.get_cache_epoch()
+        sync_session._clear_vault_cache()
+        applied = sync_session._set_vault_cache(str(enc_dir), "v-stale", b"\x01" * 32, expected_epoch=stale_epoch)
+        self.assertFalse(applied)
+        self.assertIsNone(sync_session._VAULT_CACHE["vault_key"])
+
+        # Risblocca con la Recovery Key (remember_local omesso -> resta solo in RAM, DPAPI vuoto)
+        rk = r_init.json()["recovery_key"]
+        r_unl = self.client.post(
+            "/api/sync-enc/unlock",
+            json={"secret_value": rk},
+            headers=self.headers,
+        )
+        self.assertEqual(r_unl.status_code, 200)
+        self.assertEqual(get_setting("sync_vault_secret_enc"), "")
+
+        # B-M11: /gc con dry_run=False richiede confirm_delete=True e min_age_seconds >= 3600
+        r_gc_no_conf = self.client.post(
+            "/api/sync-enc/gc",
+            json={"dry_run": False, "min_age_seconds": 86400},
+            headers=self.headers,
+        )
+        self.assertEqual(r_gc_no_conf.status_code, 400)
+        r_gc_low_age = self.client.post(
+            "/api/sync-enc/gc",
+            json={"dry_run": False, "confirm_delete": True, "min_age_seconds": 10},
+            headers=self.headers,
+        )
+        self.assertEqual(r_gc_low_age.status_code, 400)
+        r_gc_ok = self.client.post(
+            "/api/sync-enc/gc",
+            json={"dry_run": False, "confirm_delete": True, "min_age_seconds": 3600},
+            headers=self.headers,
+        )
+        self.assertEqual(r_gc_ok.status_code, 200)
+        self.assertFalse(r_gc_ok.json()["dry_run"])
+
+        # B-M9: get_effective_api_key rifiuta valori in chiaro (e b64: su Windows)
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""}, clear=False):
+            set_setting("gemini_api_key_enc", "AIza-in-chiaro")
+            self.assertEqual(get_effective_api_key(), ("", "NONE"))
+            if os.name == "nt":
+                set_setting("gemini_api_key_enc", "b64:QUl6YS10ZXN0")
+                self.assertEqual(get_effective_api_key(), ("", "NONE"))

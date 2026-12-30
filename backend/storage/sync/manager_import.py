@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -19,6 +20,7 @@ from backend.storage.sync.bundle import (
 )
 from backend.storage.sync.crypto import (
     IntegrityError,
+    SyncCryptoError,
     VaultValidationError,
     compute_blob_id,
     decrypt_bytes,
@@ -26,6 +28,11 @@ from backend.storage.sync.crypto import (
 )
 from backend.storage.sync.manager_helpers import (
     _SYNC_META_MATCH_FIELDS,
+    ENC_OVERHEAD_BYTES,
+    _apply_staged_files_with_rollback,
+    _is_valid_hex64,
+    _resolve_safe_archive_target,
+    _rollback_applied_files,
     _validate_manifest_basics,
     _validate_strict_archive_rel_path,
 )
@@ -40,7 +47,13 @@ from backend.storage.sync.state import (
     load_local_sync_state,
     save_local_sync_state,
 )
-from backend.storage.sync.transport import SyncTransport, TransportError, write_bytes_atomic
+from backend.storage.sync.transport import (
+    MAX_BLOB_ENC_BYTES,
+    MAX_SNAPSHOT_ENC_BYTES,
+    SyncTransport,
+    TransportError,
+    validate_blob_id,
+)
 from backend.version import SCHEMA_VERSION
 
 
@@ -105,7 +118,10 @@ def _import_encrypted_snapshot_locked(
         tmp_snap = tmp_root / "sync_snapshot.enc"
         try:
             transport.read_snapshot(tmp_snap)
-        except TransportError as exc:
+            snap_size = tmp_snap.stat().st_size
+            if snap_size > MAX_SNAPSHOT_ENC_BYTES:
+                return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Snapshot cifrato remoto supera il limite massimo consentito."}
+        except (TransportError, OSError) as exc:
             return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Errore lettura snapshot remoto: {exc}"}
         if compute_file_sha256(tmp_snap).lower() != str(manifest.get("snapshot_sha256") or "").lower():
             return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Checksum snapshot cifrato non corrispondente al manifest."}
@@ -116,7 +132,7 @@ def _import_encrypted_snapshot_locked(
                 app_id=app_id, env=active_env, vault_id=vault_id, kind="snapshot", object_id=snapshot_id,
             )
             sync_meta, db_bytes = unpack_snapshot_bundle(bundle)
-        except IntegrityError as exc:
+        except (IntegrityError, SyncCryptoError, OSError, ValueError) as exc:
             return {"ok": False, "state": STATE_INCOMPATIBLE, "message": str(exc)}
 
         for field in _SYNC_META_MATCH_FIELDS:
@@ -128,7 +144,10 @@ def _import_encrypted_snapshot_locked(
         staged_db = tmp_root / BUNDLE_DB_NAME
         staged_db.write_bytes(db_bytes)
         if int(sync_meta.get("schema_version") or 0) == SCHEMA_VERSION:
-            actual_db_hash = compute_db_content_hash(staged_db).lower()
+            try:
+                actual_db_hash = compute_db_content_hash(staged_db).lower()
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Database nello snapshot non valido: {exc}"}
             if actual_db_hash != str(sync_meta.get("db_content_hash") or "").lower():
                 return {
                     "ok": False,
@@ -148,22 +167,25 @@ def _import_encrypted_snapshot_locked(
                 "message": "Numero allegati (blobs_count) incoerente tra manifest e sync_meta cifrato.",
             }
 
-        archive_root = paths.archive_dir.resolve()
         for entry in files_list:
             if not isinstance(entry, dict):
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Voce allegato non valida in sync_meta."}
             rel = _validate_strict_archive_rel_path(entry.get("rel_path"))
-            blob_id = str(entry.get("blob_id") or "").lower()
-            exp_sha = str(entry.get("plaintext_sha256") or "").lower()
+            exp_sha = str(entry.get("plaintext_sha256") or "").strip().lower()
             exp_size = entry.get("size_bytes")
             if exp_size is not None and (isinstance(exp_size, bool) or not isinstance(exp_size, int) or exp_size < 0):
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Dimensione allegato non valida in sync_meta: {rel or '?'}."}
-            if not rel or not blob_id or not exp_sha:
+            if not rel or not _is_valid_hex64(exp_sha):
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Voce allegato o percorso non sicuro in sync_meta."}
-            if blob_id != compute_blob_id(vault_key, exp_sha):
+            try:
+                blob_id = validate_blob_id(str(entry.get("blob_id") or ""))
+                expected_blob_id = compute_blob_id(vault_key, exp_sha)
+            except (TransportError, SyncCryptoError, ValueError):
+                return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"blob_id non valido in sync_meta: {rel}."}
+            if blob_id != expected_blob_id:
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"blob_id incoerente con HMAC del file: {rel}."}
-            target_check = (paths.archive_dir / rel).resolve()
-            if not target_check.is_relative_to(archive_root):
+            target_check = _resolve_safe_archive_target(paths.archive_dir, rel)
+            if target_check is None:
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Percorso allegato non sicuro: {rel}."}
             if target_check.exists():
                 if not target_check.is_file():
@@ -173,11 +195,16 @@ def _import_encrypted_snapshot_locked(
             tmp_enc = tmp_root / f"{blob_id}.enc"
             try:
                 transport.read_blob(blob_id, tmp_enc)
+                enc_size = tmp_enc.stat().st_size
+                if enc_size > MAX_BLOB_ENC_BYTES:
+                    return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Allegato cifrato troppo grande: {rel}."}
+                if exp_size is not None and enc_size != exp_size + ENC_OVERHEAD_BYTES:
+                    return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Dimensione allegato cifrato incoerente prima della decrittazione: {rel}."}
                 plain = decrypt_bytes(
                     tmp_enc.read_bytes(), vault_key,
                     app_id=app_id, env=active_env, vault_id=vault_id, kind="blob", object_id=blob_id,
                 )
-            except (TransportError, IntegrityError) as exc:
+            except (TransportError, IntegrityError, SyncCryptoError, OSError) as exc:
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Errore lettura/decrittazione allegato '{rel}': {exc}"}
             if exp_size is not None and len(plain) != exp_size:
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Dimensione allegato incoerente dopo decrittazione: {rel}."}
@@ -206,12 +233,19 @@ def _import_encrypted_snapshot_locked(
         if paths.db_path.exists():
             export_rules_snapshot_file(reason="pre_enc_sync_import", keep=30)
 
-        restored_files = 0
-        for rel, tmp_plain in staged_files:
-            write_bytes_atomic((paths.archive_dir / rel).resolve(), tmp_plain.read_bytes(), device_tag=device_id)
-            restored_files += 1
-
-        merge_res = commit_staged_db_and_merge(staged_db, local_rules, local_templates, local_settings)
+        applied_files: List[Tuple[Path, Optional[Path]]] = []
+        try:
+            restored_files, applied_files = _apply_staged_files_with_rollback(
+                paths.archive_dir, staged_files, tmp_root, device_id
+            )
+            merge_res = commit_staged_db_and_merge(staged_db, local_rules, local_templates, local_settings)
+        except (TransportError, OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+            _rollback_applied_files(applied_files)
+            return {
+                "ok": False,
+                "state": STATE_INCOMPATIBLE,
+                "message": f"Applicazione snapshot fallita (file live ripristinati): {exc}",
+            }
 
     save_local_sync_state(LocalSyncState(
         vault_id=vault_id, env=active_env, last_snapshot_id=snapshot_id,

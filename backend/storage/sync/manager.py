@@ -28,6 +28,7 @@ from backend.storage.sync.crypto import (
 from backend.storage.sync.manager_helpers import (  # noqa: F401
     _BUSY_MESSAGE,
     _SYNC_META_MATCH_FIELDS,
+    ENC_OVERHEAD_BYTES,
     MANIFEST_VERSION,
     SYNC_OP_LOCK,
     _extract_blob_ids_from_snapshot,
@@ -54,6 +55,8 @@ from backend.storage.sync.state import (
     utc_now_iso,
 )
 from backend.storage.sync.transport import (
+    MAX_BLOB_ENC_BYTES,
+    MAX_SNAPSHOT_ENC_BYTES,
     SyncTransport,
     TransportError,
     format_history_id,
@@ -139,9 +142,18 @@ def check_encrypted_sync_status(
 
         expected_sha = str(manifest.get("snapshot_sha256") or "").strip().lower()
         if not expected_sha or actual_sha != expected_sha:
+            rem_rev = int(manifest.get("revision") or 0)
+            rem_schema = int(manifest.get("schema_version") or 0)
+            recoverable = (
+                rem_schema <= SCHEMA_VERSION
+                and (local_state.last_revision == 0 or rem_rev <= local_state.last_revision)
+            )
             return {
                 "configured": True, "vault_present": True, "vault_id": vault_id, "env": active_env,
                 "state": STATE_INCOMPATIBLE, "incompatible": True,
+                "snapshot_mismatch_recoverable": recoverable,
+                "remote_revision": manifest.get("revision"),
+                "remote_snapshot_id": manifest.get("snapshot_id"),
                 "message": "Trasferimento cloud in corso o snapshot modificato (checksum diverso dal manifest). Attendi fine sincronizzazione.",
             }
 
@@ -209,7 +221,8 @@ def _export_encrypted_snapshot_locked(
     vault_id = vault["vault_id"]
 
     status = check_encrypted_sync_status(transport, vault_key, device_id=device_id, app_id=app_id, env=active_env)
-    if status["state"] == STATE_INCOMPATIBLE:
+    recovering_mismatch = bool(status.get("snapshot_mismatch_recoverable") and force_on_conflict)
+    if status["state"] == STATE_INCOMPATIBLE and not recovering_mismatch:
         return {"ok": False, "state": STATE_INCOMPATIBLE, "message": status["message"]}
     if status["state"] in (STATE_CONFLICT, STATE_PULL_AVAILABLE) and not force_on_conflict:
         return {
@@ -223,7 +236,8 @@ def _export_encrypted_snapshot_locked(
     export_rules_snapshot_file(reason="enc_sync_export", keep=30)
 
     local_state = load_local_sync_state()
-    parent_id = status.get("remote_snapshot_id") or (local_state.last_snapshot_id or None)
+    initial_remote_snap_id = status.get("remote_snapshot_id")
+    parent_id = initial_remote_snap_id or (local_state.last_snapshot_id or None)
     remote_rev = int(status.get("remote_revision") or 0)
     revision = max(remote_rev, local_state.last_revision) + 1
 
@@ -238,12 +252,19 @@ def _export_encrypted_snapshot_locked(
             staged_exp_db.write_bytes(db_bytes)
             ref_files, missing_files = collect_referenced_files(db_path=staged_exp_db)
             existing_blobs = transport.list_blobs()
+            max_plain_blob_bytes = max(0, MAX_BLOB_ENC_BYTES - ENC_OVERHEAD_BYTES)
 
             for item in ref_files:
                 blob_id = compute_blob_id(vault_key, item["plaintext_sha256"])
                 if blob_id not in existing_blobs:
+                    src_size = item["src_path"].stat().st_size
+                    if src_size > max_plain_blob_bytes:
+                        raise RuntimeError(f"Allegato troppo grande per export cifrato: {item['rel_path']} ({src_size} B).")
+                    plain_bytes = item["src_path"].read_bytes()
+                    if compute_bytes_sha256(plain_bytes).lower() != item["plaintext_sha256"]:
+                        raise RuntimeError(f"Allegato modificato durante l'export (TOCTOU): {item['rel_path']}. Riprova.")
                     enc_bytes = encrypt_bytes(
-                        item["src_path"].read_bytes(), vault_key,
+                        plain_bytes, vault_key,
                         app_id=app_id, env=active_env, vault_id=vault_id, kind="blob", object_id=blob_id,
                     )
                     tmp_blob = tmp_root / f"{blob_id}.enc"
@@ -255,6 +276,17 @@ def _export_encrypted_snapshot_locked(
                     "rel_path": item["rel_path"], "plaintext_sha256": item["plaintext_sha256"],
                     "blob_id": blob_id, "size_bytes": item["size_bytes"],
                 })
+
+            # Ricontrollo anti-race multi-PC prima di sovrascrivere snapshot e manifest
+            latest_manifest = transport.read_manifest()
+            latest_snap_id = latest_manifest.get("snapshot_id") if isinstance(latest_manifest, dict) else None
+            if latest_snap_id != initial_remote_snap_id and not recovering_mismatch:
+                return {
+                    "ok": False,
+                    "state": STATE_CONFLICT,
+                    "conflict": True,
+                    "message": "Export annullato: l'altro PC ha pubblicato un nuovo aggiornamento durante il caricamento. Esegui prima 'Verifica ora' / 'Ricevi aggiornamenti'.",
+                }
 
             snapshot_id = str(uuid.uuid4())
             created_utc = utc_now_iso()
@@ -269,22 +301,42 @@ def _export_encrypted_snapshot_locked(
                 bundle_bytes, vault_key,
                 app_id=app_id, env=active_env, vault_id=vault_id, kind="snapshot", object_id=snapshot_id,
             )
+            if len(enc_snapshot) > MAX_SNAPSHOT_ENC_BYTES:
+                raise RuntimeError("Snapshot cifrato supera la dimensione massima consentita.")
             tmp_snap = tmp_root / "sync_snapshot.enc"
             tmp_snap.write_bytes(enc_snapshot)
             snap_sha = compute_bytes_sha256(enc_snapshot).lower()
 
-            transport.write_snapshot(tmp_snap)
-            transport.archive_snapshot_history(format_history_id(revision, snapshot_id), tmp_snap)
+            prev_snap_backup: Optional[Path] = None
+            if not recovering_mismatch and transport.snapshot_exists():
+                candidate_prev = tmp_root / "prev_remote_snapshot.enc"
+                try:
+                    transport.read_snapshot(candidate_prev)
+                    prev_snap_backup = candidate_prev
+                except TransportError:
+                    prev_snap_backup = None
 
-        manifest_body: Dict[str, Any] = {
-            "manifest_version": MANIFEST_VERSION, "app_id": app_id, "app_version": APP_VERSION,
-            "schema_version": SCHEMA_VERSION, "env": active_env, "vault_id": vault_id,
-            "device_id": device_id, "snapshot_id": snapshot_id, "parent_snapshot_id": parent_id,
-            "revision": revision, "created_at_utc": created_utc, "snapshot_sha256": snap_sha,
-            "db_content_hash": db_content_hash, "blobs_count": len(meta_files),
-        }
-        manifest_body["manifest_mac"] = compute_manifest_mac(manifest_body, vault_key)
-        transport.write_manifest(manifest_body)
+            manifest_body: Dict[str, Any] = {
+                "manifest_version": MANIFEST_VERSION, "app_id": app_id, "app_version": APP_VERSION,
+                "schema_version": SCHEMA_VERSION, "env": active_env, "vault_id": vault_id,
+                "device_id": device_id, "snapshot_id": snapshot_id, "parent_snapshot_id": parent_id,
+                "revision": revision, "created_at_utc": created_utc, "snapshot_sha256": snap_sha,
+                "db_content_hash": db_content_hash, "blobs_count": len(meta_files),
+            }
+            manifest_body["manifest_mac"] = compute_manifest_mac(manifest_body, vault_key)
+
+            transport.write_snapshot(tmp_snap)
+            try:
+                transport.archive_snapshot_history(format_history_id(revision, snapshot_id), tmp_snap)
+                transport.write_manifest(manifest_body)
+            except Exception:
+                # Rollback best-effort del vecchio snapshot remoto per prevenire deadlock manifest/snapshot
+                if prev_snap_backup is not None and prev_snap_backup.exists():
+                    try:
+                        transport.write_snapshot(prev_snap_backup)
+                    except TransportError:
+                        pass
+                raise
     except (TransportError, VaultValidationError, SyncCryptoError, RuntimeError, OSError) as exc:
         return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Export cifrato fallito: {exc}"}
 

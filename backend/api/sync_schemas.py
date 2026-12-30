@@ -20,20 +20,20 @@ class EncInitPayload(BaseModel):
     secret_value: str = ""
     confirm_secret: str = ""
     acknowledge_loss: bool = False
-    remember_local: bool = True
+    remember_local: bool = False
     reset_local_link: bool = False
 
 
 class EncLinkPayload(BaseModel):
     secret_value: str = ""
     acknowledge_loss: bool = False
-    remember_local: bool = True
+    remember_local: bool = False
     reset_local_link: bool = False
 
 
 class EncUnlockPayload(BaseModel):
     secret_value: str = ""
-    remember_local: bool = True
+    remember_local: bool = False
 
 
 class EncLockPayload(BaseModel):
@@ -55,12 +55,13 @@ class EncRotatePayload(BaseModel):
     new_secret_value: str = ""
     confirm_secret: str = ""
     acknowledge_loss: bool = False
-    remember_local: bool = True
+    remember_local: bool = False
 
 
 class EncGcPayload(BaseModel):
     dry_run: bool = True
     min_age_seconds: int = 86400
+    confirm_delete: bool = False
 
 
 class EncHistoryRestorePayload(BaseModel):

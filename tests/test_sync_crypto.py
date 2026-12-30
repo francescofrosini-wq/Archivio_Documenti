@@ -188,3 +188,52 @@ class TestSyncCrypto(unittest.TestCase):
         bad_app = dict(vault, app_id="x" * 200)
         with self.assertRaises(VaultValidationError):
             validate_vault_dict(bad_app, expected_env="DEV")
+
+    def test_rewrap_rejects_wrong_current_vault_key_and_bool_version(self) -> None:
+        vault, _vk, _rk = create_vault(app_id=self.APP_ID, env="DEV", kdf_mode=KDF_MODE_RECOVERY)
+        wrong_vk = b"\x42" * 32
+        with self.assertRaises(WrongKeyError):
+            rewrap_vault_key(
+                vault,
+                wrong_vk,
+                new_kdf_mode=KDF_MODE_ARGON2ID,
+                new_secret_value="faro-nuvola-tavolo-libro-strada-2026",
+            )
+        bool_ver = dict(vault, vault_format_version=True)
+        with self.assertRaises(VaultValidationError):
+            validate_vault_dict(bool_ver, expected_app_id=self.APP_ID, expected_env="DEV")
+        huge_salt = dict(vault, kdf_salt_b64="A" * 5000)
+        with self.assertRaises(VaultValidationError):
+            validate_vault_dict(huge_salt, expected_app_id=self.APP_ID, expected_env="DEV")
+
+    def test_decrypt_truncated_magic_nonce_vault_swap_and_malformed_mac(self) -> None:
+        vault, vk, _rk = create_vault(app_id=self.APP_ID, env="DEV", kdf_mode=KDF_MODE_RECOVERY)
+        vid = vault["vault_id"]
+        enc = bytearray(encrypt_bytes(b"dati", vk, app_id=self.APP_ID, env="DEV", vault_id=vid, kind="blob", object_id="o1"))
+
+        for bad_blob in (b"", b"ADPS", bytes(enc[:20])):
+            with self.assertRaises(IntegrityError):
+                decrypt_bytes(bad_blob, vk, app_id=self.APP_ID, env="DEV", vault_id=vid, kind="blob", object_id="o1")
+
+        bad_magic = bytearray(enc)
+        bad_magic[0] ^= 0x01
+        with self.assertRaises(IntegrityError):
+            decrypt_bytes(bytes(bad_magic), vk, app_id=self.APP_ID, env="DEV", vault_id=vid, kind="blob", object_id="o1")
+
+        bad_nonce = bytearray(enc)
+        bad_nonce[25] ^= 0x01
+        with self.assertRaises(IntegrityError):
+            decrypt_bytes(bytes(bad_nonce), vk, app_id=self.APP_ID, env="DEV", vault_id=vid, kind="blob", object_id="o1")
+
+        with self.assertRaises(IntegrityError):
+            decrypt_bytes(bytes(enc), vk, app_id=self.APP_ID, env="DEV", vault_id="altro-vault", kind="blob", object_id="o1")
+        with self.assertRaises(IntegrityError):
+            decrypt_bytes(bytes(enc), vk, app_id="altra-app", env="DEV", vault_id=vid, kind="blob", object_id="o1")
+
+        with self.assertRaises(WrongKeyError):
+            parse_recovery_key("CORTO")
+        with self.assertRaises(WrongKeyError):
+            parse_recovery_key("0" * 56)
+
+        self.assertFalse(verify_manifest_mac({"revision": 1}, vk))
+        self.assertFalse(verify_manifest_mac({"revision": 1, "manifest_mac": "zz" * 32}, vk))

@@ -23,13 +23,18 @@ from backend.storage.database import (
 from backend.storage.file_archive import compute_file_sha256, resolve_archived_path
 from backend.storage.secrets_dpapi import LOCAL_ONLY_SETTING_KEYS
 from backend.storage.sync.crypto import IntegrityError
-from backend.storage.sync.state import compute_db_content_hash, normalize_archive_rel_path
+from backend.storage.sync.state import (
+    SYNC_ALLOWED_COMPANY_SETTINGS,
+    compute_db_content_hash,
+    normalize_archive_rel_path,
+)
 
 BUNDLE_META_NAME = "sync_meta.json"
 BUNDLE_DB_NAME = "snapshot.db"
 _MAX_META_BYTES = 32 * 1024 * 1024
-_MAX_DB_BYTES = 1024 * 1024 * 1024  # 1 GiB anti-ZIP-bomb
+_MAX_DB_BYTES = 256 * 1024 * 1024  # 256 MiB anti-ZIP-bomb / anti-amplificazione RAM
 _ZIP_READ_CHUNK_BYTES = 1024 * 1024
+_LOCAL_ONLY_TABLES = ("logs", "job_queue")
 
 
 def _read_zip_member_limited(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes:
@@ -45,13 +50,63 @@ def _read_zip_member_limited(zf: zipfile.ZipFile, name: str, max_bytes: int) -> 
             buf.extend(chunk)
 
 
+def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def _preserve_local_tables(live_db: Path, staged_db: Path) -> None:
+    """Copia le tabelle strettamente locali (logs, job_queue) dal DB live nello staging prima del backup()."""
+    if not live_db.exists():
+        return
+    src = sqlite3.connect(str(live_db), timeout=10.0)
+    dst = sqlite3.connect(str(staged_db), timeout=10.0)
+    try:
+        has_seq = _table_exists(dst, "sqlite_sequence")
+        for tbl in _LOCAL_ONLY_TABLES:
+            if not _table_exists(dst, tbl):
+                continue
+            dst.execute(f"DELETE FROM {tbl}")
+            if has_seq:
+                dst.execute("DELETE FROM sqlite_sequence WHERE name = ?", (tbl,))
+            if not _table_exists(src, tbl):
+                continue
+            src_cols = [r[1] for r in src.execute(f"PRAGMA table_info({tbl})").fetchall()]
+            dst_cols = {r[1] for r in dst.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            common_cols = [c for c in src_cols if c in dst_cols]
+            if not common_cols:
+                continue
+            col_list = ", ".join(f'"{c}"' for c in common_cols)
+            ph = ", ".join("?" for _ in common_cols)
+            rows = src.execute(f"SELECT {col_list} FROM {tbl}").fetchall()
+            if rows:
+                dst.executemany(f"INSERT INTO {tbl} ({col_list}) VALUES ({ph})", rows)
+        dst.commit()
+    finally:
+        dst.close()
+        src.close()
+
+
 def snapshot_local_only_settings() -> Dict[str, str]:
-    """Legge tutte le chiavi locali (DPAPI e metadati Sync) da preservare durante l'import."""
+    """Legge tutte le chiavi locali (DPAPI, metadati Sync e ogni chiave fuori allowlist aziendale)."""
     saved: Dict[str, str] = {}
     for key in LOCAL_ONLY_SETTING_KEYS:
         val = get_setting(key)
         if val:
             saved[key] = val
+    paths = get_paths()
+    if paths.db_path.exists():
+        allow_set = set(SYNC_ALLOWED_COMPANY_SETTINGS)
+        with get_conn() as conn:
+            if _table_exists(conn, "impostazioni"):
+                for row in conn.execute("SELECT chiave, valore FROM impostazioni").fetchall():
+                    k = str(row["chiave"] or "")
+                    v = "" if row["valore"] is None else str(row["valore"])
+                    if k and k not in allow_set and v:
+                        saved[k] = v
     return saved
 
 
@@ -79,11 +134,18 @@ def create_sanitized_db_and_hash(src_db: Path) -> Tuple[bytes, str]:
         try:
             conn.execute("PRAGMA secure_delete = ON;")
             conn.execute("BEGIN IMMEDIATE;")
-            ph = ",".join("?" for _ in LOCAL_ONLY_SETTING_KEYS)
-            conn.execute(
-                f"DELETE FROM impostazioni WHERE chiave IN ({ph})",
-                tuple(LOCAL_ONLY_SETTING_KEYS),
-            )
+            if _table_exists(conn, "impostazioni"):
+                allow_ph = ",".join("?" for _ in SYNC_ALLOWED_COMPANY_SETTINGS)
+                conn.execute(
+                    f"DELETE FROM impostazioni WHERE chiave NOT IN ({allow_ph})",
+                    tuple(SYNC_ALLOWED_COMPANY_SETTINGS),
+                )
+            has_seq = _table_exists(conn, "sqlite_sequence")
+            for tbl in _LOCAL_ONLY_TABLES:
+                if _table_exists(conn, tbl):
+                    conn.execute(f"DELETE FROM {tbl}")
+                    if has_seq:
+                        conn.execute("DELETE FROM sqlite_sequence WHERE name = ?", (tbl,))
             conn.execute("COMMIT;")
             conn.execute("VACUUM;")
             ic = conn.execute("PRAGMA integrity_check;").fetchall()
@@ -91,6 +153,8 @@ def create_sanitized_db_and_hash(src_db: Path) -> Tuple[bytes, str]:
                 raise RuntimeError(f"Snapshot export non integro in staging: {ic}")
         finally:
             conn.close()
+        if staged.stat().st_size > _MAX_DB_BYTES:
+            raise RuntimeError("Snapshot DB supera la dimensione massima consentita per l'export cifrato.")
         content_hash = compute_db_content_hash(staged)
         return staged.read_bytes(), content_hash
 
@@ -196,8 +260,9 @@ def commit_staged_db_and_merge(
     local_templates: List[Dict[str, Any]],
     local_settings: Dict[str, str],
 ) -> Dict[str, int]:
-    """Applica sul DB live uno snapshot già validato in staging preservando segreti/regole/template locali."""
+    """Applica sul DB live uno snapshot già validato in staging preservando segreti/tabelle locali/regole/template."""
     paths = ensure_data_dirs()
+    _preserve_local_tables(paths.db_path, staged_db)
     src_staged = sqlite3.connect(str(staged_db), timeout=10.0)
     dst_live = sqlite3.connect(str(paths.db_path), timeout=10.0)
     try:

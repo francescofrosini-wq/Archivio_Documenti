@@ -63,8 +63,8 @@ Applicare `Argon2id` (64 MiB) a ogni singolo allegato bloccherebbe il PC con cen
    - Se `ARGON2ID_V1`: `KEK = Argon2id(passphrase_utf8, salt=kdf_salt, params=kdf_params)` (eseguito **una sola volta** allo sblocco o alla configurazione).
 2. **Vault Key / DEK (32 byte casuali):**
    - Generata una sola volta alla creazione del vault (`os.urandom(32)`).
-   - Salvata in `sync_vault.json` **unicamente cifrata** (`wrapped_vault_key`) con `AES-256-GCM` sotto la `KEK` e `AAD` di tipo `vault_wrap`.
-   - **Vantaggio:** cambiare passphrase / passare da Recovery Key a Passphrase richiede solo di ricifrare i pochi byte di `wrapped_vault_key`, **senza ricifrare gigabyte di `blobs/*.enc`**.
+   - Salvata in `sync_vault.json` **unicamente cifrata** (`wrapped_vault_key`) con `AES-256-GCM` sotto chiave derivata `wrap_key = HKDF-SHA256(KEK, salt=wrap_salt_16B, info="ADPS1|wrap")` e `AAD` di tipo `vault_wrap` (vincolata a `kdf_context`).
+   - **Vantaggio:** cambiare passphrase / passare da Recovery Key a Passphrase verifica prima `key_check`, salva un backup locale del vecchio `sync_vault.json` e ricifra solo i pochi byte di `wrapped_vault_key`, **senza ricifrare gigabyte di `blobs/*.enc`**.
 3. **Sub-key derivate in microsecondi dalla `vault_key`:**
    - `file_key` per ogni file `.enc`: `HKDF-SHA256(vault_key, salt=file_salt_16B, info="ADPS1|file|" + kind)`.
    - `blob_id_key`: `HKDF-SHA256(vault_key, salt=b"", info="ADPS1|blob_id")`.
@@ -93,9 +93,9 @@ Ogni file `.enc` (snapshot DB, history e allegati `blobs/<blob_id>.enc`) usa il 
 - **Algoritmo:** `AES-256-GCM` con `Nonce = os.urandom(12)` sempre nuovo per ogni operazione e `FileSalt = os.urandom(16)` sempre nuovo.
 - **`AAD` obbligatorio (autenticato dal GCM Tag):**
   ```text
-  ADPS1|<app_id>|<env>|<vault_id>|<kind>|<object_id>
+  ADPS1|<app_id>|<env>|<vault_id>|<kind>|<object_id>[|<kdf_context>]
   ```
-  dove `kind` ∈ `{vault_wrap, key_check, snapshot, blob, history}` e `object_id` è rispettivamente `vault_id`, `vault_id`, `snapshot_id`, `blob_id` o `snapshot_id`.
+  dove `kind` ∈ `{vault_wrap, key_check, snapshot, blob, history}` e `object_id` è rispettivamente `vault_id`, `vault_id`, `snapshot_id`, `blob_id` o `snapshot_id`. Per `vault_wrap` e `key_check` si aggiunge il suffisso `|<kdf_context>` (`RECOVERY_KEY_256` oppure `ARGON2ID_V1:<memory_kib>:<iterations>:<lanes>`) come difesa anti-downgrade dei parametri KDF. *(Nota implementativa: i file in `history/` usano nome ordinabile `r######_<snapshot_id>.enc` e sono cifrati con `kind="snapshot"` e `object_id=<snapshot_id>`; `kind="history"` è riservato.)*
 - **Effetto di sicurezza:** impedisce swap tra due file `.enc`, riuso di vecchi blob/snapshot sotto altro nome, e incrocio tra vault diversi o tra `PROD` e `DEV`.
 
 ### 3.5 Allegati Opachi (`blobs/<blob_id>.enc`) — Zero Leak di Presenza
@@ -180,9 +180,9 @@ Confronto basato esclusivamente su `snapshot_id`, `parent_snapshot_id`, `revisio
 
 ## 6. Recupero Sicuro, Garbage Collection Blob, Refactor & Migrazione
 
-- **Staging obbligatorio:** ogni import decritta il DB e i blob in una cartella temporanea dentro `backups/`, verifica `plaintext_sha256` dei blob, verifica `sync_meta` anti-rollback, esegue eventuali migrazioni e `PRAGMA integrity_check` **prima** di sostituire il DB attivo e i file in `archivio_documenti/`.
-- **Rotazione storica (`history/`):** conserva gli ultimi `N` snapshot cifrati (default `10`) per rollback controllato.
-- **Garbage Collection (GC) sicura dei `blobs/`:** un blob remoto orfano è cancellabile **solo** se non referenziato né da `sync_snapshot.enc` né da alcuno degli snapshot conservati in `history/`, tramite comando esplicito con **`--dry-run` di default** (mai cancellazioni silenziose durante un normale export).
+- **Staging obbligatorio & sanificazione:** ogni export include solo `impostazioni` in allowlist (`SYNC_ALLOWED_COMPANY_SETTINGS`) ed esclude sempre `logs` e `job_queue` (preservati localmente durante ogni import). Ogni import decritta DB e blob (con limiti `st_size` pre-copia) in una cartella temporanea dentro `backups/`, verifica `plaintext_sha256`, verifica `sync_meta` anti-rollback, esegue eventuali migrazioni e `PRAGMA integrity_check` **prima** di sostituire il DB attivo e i file in `archivio_documenti/` (con backup/rollback dei file live sovrascritti).
+- **Rotazione storica (`history/`):** conserva gli ultimi `N` snapshot cifrati (default `10`) nominati `r######_<snapshot_id>.enc` (ordinati per revisione, immuni dal `mtime` cloud) per rollback controllato.
+- **Garbage Collection (GC) sicura dei `blobs/`:** un blob remoto orfano è cancellabile **solo** sotto `SYNC_OP_LOCK`, con `manifest` e `sync_snapshot.enc` entrambi presenti e coerenti, se non referenziato né da `sync_snapshot.enc` né da alcuno degli snapshot conservati in `history/`, tramite comando esplicito con **`--dry-run` di default** e conferma esplicita (`confirm_delete=True`, età minima ≥ `3600s` via API).
 - **Backup locale pre-operazione:** automatico prima di ogni export, import, cambio passphrase o migrazione schema.
 - **Refactor modulare (`backend/storage/sync/`):** implementato su `feat/sync-cifrato` suddividendo il trasporto/sync cifrato in moduli piccoli (`crypto.py`, `crypto_vault.py`, `transport.py`, `bundle.py`, `state.py`, `state_hash.py`, `manager.py`, `manager_helpers.py`, `manager_import.py`, `manager_maintenance.py`), mantenendo `backend/storage/sync_manager.py` come compatibilità legacy durante la transizione.
 - **Migrazione controllata dal vecchio Sync in chiaro:**

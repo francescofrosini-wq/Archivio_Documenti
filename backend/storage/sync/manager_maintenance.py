@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -25,13 +28,17 @@ from backend.storage.sync.crypto import (
     decrypt_bytes,
     rewrap_vault_key,
     validate_vault_dict,
-    verify_manifest_mac,
 )
 from backend.storage.sync.manager_helpers import (
     _BUSY_MESSAGE,
+    ENC_OVERHEAD_BYTES,
     SYNC_OP_LOCK,
+    _apply_staged_files_with_rollback,
     _extract_blob_ids_from_snapshot,
     _is_positive_int,
+    _is_valid_hex64,
+    _resolve_safe_archive_target,
+    _rollback_applied_files,
     _validate_manifest_basics,
     _validate_strict_archive_rel_path,
 )
@@ -44,9 +51,12 @@ from backend.storage.sync.state import (
     save_local_sync_state,
 )
 from backend.storage.sync.transport import (
+    MAX_BLOB_ENC_BYTES,
+    MAX_SNAPSHOT_ENC_BYTES,
     SyncTransport,
     TransportError,
     history_object_id,
+    validate_blob_id,
     write_bytes_atomic,
 )
 from backend.version import SCHEMA_VERSION
@@ -75,6 +85,8 @@ def restore_history_snapshot(
             tmp_root = Path(tmp_dir)
             tmp_snap = tmp_root / "history.enc"
             transport.read_history_snapshot(history_id, tmp_snap)
+            if tmp_snap.stat().st_size > MAX_SNAPSHOT_ENC_BYTES:
+                return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Snapshot storico supera la dimensione massima consentita."}
             bundle = decrypt_bytes(
                 tmp_snap.read_bytes(), vault_key,
                 app_id=app_id, env=active_env, vault_id=vault_id, kind="snapshot", object_id=obj_id,
@@ -99,25 +111,31 @@ def restore_history_snapshot(
                     return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Hash contenuto storico non valido."}
 
             staged_files: List[Tuple[str, Path]] = []
-            archive_root = paths.archive_dir.resolve()
             for entry in files_list:
                 if not isinstance(entry, dict):
                     return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Voce allegato storica non valida."}
                 rel = _validate_strict_archive_rel_path(entry.get("rel_path"))
-                blob_id = str(entry.get("blob_id") or "").lower()
-                exp_sha = str(entry.get("plaintext_sha256") or "").lower()
+                exp_sha = str(entry.get("plaintext_sha256") or "").strip().lower()
                 exp_size = entry.get("size_bytes")
                 if exp_size is not None and (isinstance(exp_size, bool) or not isinstance(exp_size, int) or exp_size < 0):
                     return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Dimensione allegato storico non valida: {rel or '?'}."}
-                if not rel or not blob_id or not exp_sha or blob_id != compute_blob_id(vault_key, exp_sha):
+                if not rel or not _is_valid_hex64(exp_sha):
                     return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Allegato storico non valido: {rel or '?'}."}
-                target = (paths.archive_dir / rel).resolve()
-                if not target.is_relative_to(archive_root) or (target.exists() and not target.is_file()):
+                blob_id = validate_blob_id(str(entry.get("blob_id") or ""))
+                if blob_id != compute_blob_id(vault_key, exp_sha):
+                    return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Allegato storico non valido: {rel}."}
+                target = _resolve_safe_archive_target(paths.archive_dir, rel)
+                if target is None or (target.exists() and not target.is_file()):
                     return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Percorso allegato storico non sicuro: {rel}."}
                 if target.exists() and compute_file_sha256(target).lower() == exp_sha:
                     continue
                 tmp_enc = tmp_root / f"{blob_id}.enc"
                 transport.read_blob(blob_id, tmp_enc)
+                enc_size = tmp_enc.stat().st_size
+                if enc_size > MAX_BLOB_ENC_BYTES:
+                    return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Allegato storico cifrato troppo grande: {rel}."}
+                if exp_size is not None and enc_size != exp_size + ENC_OVERHEAD_BYTES:
+                    return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Dimensione allegato storico cifrato incoerente: {rel}."}
                 plain = decrypt_bytes(
                     tmp_enc.read_bytes(), vault_key,
                     app_id=app_id, env=active_env, vault_id=vault_id, kind="blob", object_id=blob_id,
@@ -137,9 +155,15 @@ def restore_history_snapshot(
             backup = create_db_backup(keep=15, reason="pre_enc_sync_history_restore")
             if paths.db_path.exists():
                 export_rules_snapshot_file(reason="pre_enc_sync_history_restore", keep=30)
-            for rel, tmp_plain in staged_files:
-                write_bytes_atomic((paths.archive_dir / rel).resolve(), tmp_plain.read_bytes(), device_tag=device_id)
-            merge_res = commit_staged_db_and_merge(staged_db, local_rules, local_templates, local_settings)
+            applied_files: List[Tuple[Path, Optional[Path]]] = []
+            try:
+                _cnt, applied_files = _apply_staged_files_with_rollback(
+                    paths.archive_dir, staged_files, tmp_root, device_id
+                )
+                merge_res = commit_staged_db_and_merge(staged_db, local_rules, local_templates, local_settings)
+            except Exception:
+                _rollback_applied_files(applied_files)
+                raise
 
         new_local_state = LocalSyncState(
             vault_id=vault_id, env=active_env, last_snapshot_id=obj_id,
@@ -162,7 +186,7 @@ def restore_history_snapshot(
                     local_env=active_env,
                     remote_manifest=remote_manifest,
                 ).state
-        except (TransportError, ValueError):
+        except (TransportError, ValueError, sqlite3.Error, OSError):
             post_state = STATE_PULL_AVAILABLE
         msg = (
             f"Rollback locale completato allo snapshot storico rev #{sync_meta['revision']} "
@@ -175,7 +199,7 @@ def restore_history_snapshot(
             "restored_files": len(staged_files), "rules_preserved": merge_res["rules_preserved"],
             "templates_preserved": merge_res["templates_preserved"], "message": msg,
         }
-    except (VaultValidationError, TransportError, IntegrityError, SyncCryptoError, RuntimeError, ValueError) as exc:
+    except (VaultValidationError, TransportError, IntegrityError, SyncCryptoError, RuntimeError, ValueError, OSError, sqlite3.Error) as exc:
         return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Rollback storico fallito: {exc}"}
     finally:
         SYNC_OP_LOCK.release()
@@ -189,60 +213,80 @@ def garbage_collect_blobs(
     env: Optional[str] = None,
     dry_run: bool = True,
     min_age_seconds: int = 86400,
+    lock_already_held: bool = False,
 ) -> Dict[str, Any]:
     """Individua (e rimuove solo con dry_run=False) blob orfani non usati né da snapshot né da history/."""
-    paths = ensure_data_dirs()
-    active_env = env or get_env(paths)
-    vault = validate_vault_dict(transport.read_vault(), expected_app_id=app_id, expected_env=active_env)
-    vault_id = vault["vault_id"]
-    manifest = transport.read_manifest()
-    referenced: Set[str] = set()
+    acquired = False
+    if not lock_already_held:
+        if not SYNC_OP_LOCK.acquire(blocking=False):
+            raise SyncCryptoError(_BUSY_MESSAGE)
+        acquired = True
+    try:
+        paths = ensure_data_dirs()
+        active_env = env or get_env(paths)
+        vault = validate_vault_dict(transport.read_vault(), expected_app_id=app_id, expected_env=active_env)
+        vault_id = vault["vault_id"]
+        manifest = transport.read_manifest()
+        snap_exists = transport.snapshot_exists()
+        if bool(manifest is not None) != snap_exists:
+            raise SyncCryptoError(
+                "GC bloccata: stato remoto incoerente (manifest e sync_snapshot.enc disallineati). "
+                "Attendi la fine della sincronizzazione cloud."
+            )
+        referenced: Set[str] = set()
 
-    with tempfile.TemporaryDirectory(prefix="enc_sync_gc_", dir=str(paths.backup_dir)) as tmp_dir:
-        tmp_root = Path(tmp_dir)
-        try:
-            if manifest and transport.snapshot_exists():
-                if not verify_manifest_mac(manifest, vault_key):
-                    raise SyncCryptoError("GC bloccata: manifest corrente non autentico.")
-                cur_snap = tmp_root / "current.enc"
-                transport.read_snapshot(cur_snap)
-                exp_sha = str(manifest.get("snapshot_sha256") or "").strip().lower()
-                if not exp_sha or compute_file_sha256(cur_snap).lower() != exp_sha:
-                    raise SyncCryptoError("GC bloccata: checksum snapshot corrente diverso dal manifest.")
-                referenced.update(_extract_blob_ids_from_snapshot(
-                    cur_snap, vault_key, app_id=app_id, env=active_env, vault_id=vault_id,
-                    snapshot_id=str(manifest["snapshot_id"]),
-                ))
-            for hist_id in transport.list_history():
-                hist_path = tmp_root / f"hist_{hist_id}.enc"
-                transport.read_history_snapshot(hist_id, hist_path)
-                referenced.update(_extract_blob_ids_from_snapshot(
-                    hist_path, vault_key, app_id=app_id, env=active_env, vault_id=vault_id,
-                    snapshot_id=history_object_id(hist_id),
-                ))
-        except (IntegrityError, TransportError) as exc:
-            raise SyncCryptoError(f"GC bloccata per errore integrità/trasporto: {exc}") from exc
+        with tempfile.TemporaryDirectory(prefix="enc_sync_gc_", dir=str(paths.backup_dir)) as tmp_dir:
+            tmp_root = Path(tmp_dir)
+            try:
+                if manifest is not None and snap_exists:
+                    manifest_err = _validate_manifest_basics(
+                        manifest, vault_id=vault_id, env=active_env, app_id=app_id, vault_key=vault_key
+                    )
+                    if manifest_err:
+                        raise SyncCryptoError(f"GC bloccata: {manifest_err}")
+                    cur_snap = tmp_root / "current.enc"
+                    transport.read_snapshot(cur_snap)
+                    exp_sha = str(manifest.get("snapshot_sha256") or "").strip().lower()
+                    if not exp_sha or compute_file_sha256(cur_snap).lower() != exp_sha:
+                        raise SyncCryptoError("GC bloccata: checksum snapshot corrente diverso dal manifest.")
+                    referenced.update(_extract_blob_ids_from_snapshot(
+                        cur_snap, vault_key, app_id=app_id, env=active_env, vault_id=vault_id,
+                        snapshot_id=str(manifest["snapshot_id"]),
+                    ))
+                for hist_id in transport.list_history():
+                    hist_path = tmp_root / f"hist_{hist_id}.enc"
+                    transport.read_history_snapshot(hist_id, hist_path)
+                    referenced.update(_extract_blob_ids_from_snapshot(
+                        hist_path, vault_key, app_id=app_id, env=active_env, vault_id=vault_id,
+                        snapshot_id=history_object_id(hist_id),
+                    ))
+            except (IntegrityError, TransportError, OSError) as exc:
+                raise SyncCryptoError(f"GC bloccata per errore integrità/trasporto: {exc}") from exc
 
-    all_blobs = transport.list_blobs()
-    orphans: List[str] = []
-    skipped_recent: List[str] = []
-    for blob_id in sorted(all_blobs - referenced):
-        age = transport.get_blob_age_seconds(blob_id)
-        if age is not None and age < min_age_seconds:
-            skipped_recent.append(blob_id)
-            continue
-        orphans.append(blob_id)
+        safe_min_age = max(0, int(min_age_seconds))
+        all_blobs = transport.list_blobs()
+        orphans: List[str] = []
+        skipped_recent: List[str] = []
+        for blob_id in sorted(all_blobs - referenced):
+            age = transport.get_blob_age_seconds(blob_id)
+            if age is not None and age < safe_min_age:
+                skipped_recent.append(blob_id)
+                continue
+            orphans.append(blob_id)
 
-    deleted: List[str] = []
-    if not dry_run:
-        for blob_id in orphans:
-            transport.delete_blob(blob_id)
-            deleted.append(blob_id)
+        deleted: List[str] = []
+        if not dry_run:
+            for blob_id in orphans:
+                transport.delete_blob(blob_id)
+                deleted.append(blob_id)
 
-    return {
-        "dry_run": dry_run, "total_blobs": len(all_blobs), "referenced_blobs": len(referenced),
-        "orphans": orphans, "skipped_recent": skipped_recent, "deleted": deleted,
-    }
+        return {
+            "dry_run": dry_run, "total_blobs": len(all_blobs), "referenced_blobs": len(referenced),
+            "orphans": orphans, "skipped_recent": skipped_recent, "deleted": deleted,
+        }
+    finally:
+        if acquired:
+            SYNC_OP_LOCK.release()
 
 
 def rotate_vault_secret(
@@ -254,13 +298,35 @@ def rotate_vault_secret(
     new_kdf_params: Optional[Dict[str, Any]] = None,
     app_id: str = APP_ID,
     env: Optional[str] = None,
+    lock_already_held: bool = False,
 ) -> Tuple[Dict[str, Any], Optional[str]]:
-    """Ruota passphrase/Recovery Key ricifrando solo sync_vault.json (zero ricifratura blob)."""
-    active_env = env or get_env(ensure_data_dirs())
-    vault = validate_vault_dict(transport.read_vault(), expected_app_id=app_id, expected_env=active_env)
-    updated, new_rk = rewrap_vault_key(
-        vault, current_vault_key,
-        new_kdf_mode=new_kdf_mode, new_secret_value=new_secret_value, new_kdf_params=new_kdf_params,
-    )
-    transport.write_vault(updated)
-    return updated, new_rk
+    """Ruota passphrase/Recovery Key ricifrando solo sync_vault.json (backup locale + lock + verifica key_check)."""
+    acquired = False
+    if not lock_already_held:
+        if not SYNC_OP_LOCK.acquire(blocking=False):
+            raise SyncCryptoError(_BUSY_MESSAGE)
+        acquired = True
+    try:
+        paths = ensure_data_dirs()
+        active_env = env or get_env(paths)
+        vault = validate_vault_dict(transport.read_vault(), expected_app_id=app_id, expected_env=active_env)
+        updated, new_rk = rewrap_vault_key(
+            vault, current_vault_key,
+            new_kdf_mode=new_kdf_mode, new_secret_value=new_secret_value, new_kdf_params=new_kdf_params,
+        )
+        backup_path = paths.backup_dir / f"sync_vault_pre_rotate_{uuid.uuid4().hex[:8]}.json"
+        write_bytes_atomic(
+            backup_path,
+            json.dumps(vault, ensure_ascii=False, indent=2).encode("utf-8"),
+            device_tag="rotate",
+        )
+        transport.write_vault(updated)
+        add_log(
+            "INFO",
+            "SYNC_ENC",
+            f"Chiave vault ruotata ({new_kdf_mode}, backup locale: {backup_path.name}).",
+        )
+        return updated, new_rk
+    finally:
+        if acquired:
+            SYNC_OP_LOCK.release()

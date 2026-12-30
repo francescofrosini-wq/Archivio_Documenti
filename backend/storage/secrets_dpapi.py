@@ -136,13 +136,24 @@ def set_api_key_in_db(api_key: str) -> None:
     set_setting("gemini_api_key_enc", protect_secret(clean) if clean else "")
 
 
+def _expected_protection_prefix() -> str:
+    return "dpapi:" if os.name == "nt" else "b64:"
+
+
 def get_effective_api_key() -> Tuple[str, str]:
-    """Recupera la chiave API attiva (prima dal DB cifrato locale, poi da variabili d'ambiente)."""
+    """Recupera la chiave API attiva (DB cifrato locale con verifica prefisso DPAPI, poi variabili d'ambiente)."""
     enc = get_setting("gemini_api_key_enc")
     if enc:
-        dec = unprotect_secret(enc).strip()
-        if dec:
-            return dec, "DB"
+        if not enc.startswith(_expected_protection_prefix()):
+            add_log(
+                "WARN",
+                "DPAPI",
+                "gemini_api_key_enc ignorato: formato di protezione locale non valido o non cifrato.",
+            )
+        else:
+            dec = unprotect_secret(enc).strip()
+            if dec:
+                return dec, "DB"
     for env_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
         val = (os.environ.get(env_name) or "").strip()
         if val:
@@ -163,8 +174,7 @@ def get_sync_vault_secret() -> str:
     enc = get_setting("sync_vault_secret_enc")
     if not enc:
         return ""
-    expected_prefix = "dpapi:" if os.name == "nt" else "b64:"
-    if not enc.startswith(expected_prefix):
+    if not enc.startswith(_expected_protection_prefix()):
         add_log(
             "WARN",
             "DPAPI",

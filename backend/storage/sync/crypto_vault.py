@@ -91,7 +91,8 @@ def validate_vault_dict(
     """Valida struttura, campi, ambiente e limiti anti-DoS KDF di sync_vault.json."""
     if not isinstance(vault, dict):
         raise _c.VaultValidationError("sync_vault.json non è un oggetto JSON valido.")
-    if vault.get("vault_format_version") != _c.VAULT_FORMAT_VERSION:
+    raw_ver = vault.get("vault_format_version")
+    if isinstance(raw_ver, bool) or raw_ver != _c.VAULT_FORMAT_VERSION:
         raise _c.VaultValidationError("Versione sync_vault.json non supportata.")
     app_id = vault.get("app_id")
     env = vault.get("env")
@@ -112,11 +113,14 @@ def validate_vault_dict(
     norm_params = _c.validate_kdf_params(kdf_mode, vault.get("kdf_params"))
     wrapped_raw = vault.get("wrapped_vault_key")
     key_check_raw = vault.get("key_check")
+    salt_raw = vault.get("kdf_salt_b64")
+    if not isinstance(salt_raw, str) or len(salt_raw) > _c.MAX_VAULT_FIELD_B64_LEN:
+        raise _c.VaultValidationError("Campo kdf_salt_b64 non valido o troppo grande.")
     if not isinstance(wrapped_raw, str) or len(wrapped_raw) > _c.MAX_VAULT_FIELD_B64_LEN:
         raise _c.VaultValidationError("Campo wrapped_vault_key non valido o troppo grande.")
     if not isinstance(key_check_raw, str) or len(key_check_raw) > _c.MAX_VAULT_FIELD_B64_LEN:
         raise _c.VaultValidationError("Campo key_check non valido o troppo grande.")
-    _c._b64d(vault.get("kdf_salt_b64"), field_name="kdf_salt_b64", expected_len=_c.KDF_SALT_LEN)
+    _c._b64d(salt_raw, field_name="kdf_salt_b64", expected_len=_c.KDF_SALT_LEN)
     _c._b64d(wrapped_raw, field_name="wrapped_vault_key")
     _c._b64d(key_check_raw, field_name="key_check")
     cleaned = dict(vault)
@@ -179,6 +183,22 @@ def rewrap_vault_key(
     v = validate_vault_dict(vault)
     if len(current_vault_key) != _c.KEY_LEN:
         raise _c.SyncCryptoError("Chiave vault corrente non valida.")
+    # Verifica obbligatoria contro key_check esistente: impedisce corruzione permanente con chiave errata da 32B
+    cur_kdf_ctx = _c._kdf_context_str(v["kdf_mode"], v["kdf_params"])
+    cur_key_check = _c._b64d(v["key_check"], field_name="key_check")
+    cur_chk_aad = _c.build_aad(
+        v["app_id"], v["env"], v["vault_id"], "key_check", v["vault_id"], kdf_context=cur_kdf_ctx
+    )
+    try:
+        token = _c._decrypt_with_header(
+            cur_key_check,
+            lambda fs: _c.derive_file_key(current_vault_key, fs, "key_check"),
+            cur_chk_aad,
+        )
+    except _c.IntegrityError as exc:
+        raise _c.WrongKeyError("Chiave vault corrente non valida: verifica key_check fallita.") from exc
+    if not hmac.compare_digest(token, _c._KEY_CHECK_TOKEN):
+        raise _c.WrongKeyError("Chiave vault corrente non valida: token key_check non corrispondente.")
     norm_params = _c.validate_kdf_params(new_kdf_mode, new_kdf_params)
     recovery_key: Optional[str] = None
     if new_kdf_mode == _c.KDF_MODE_RECOVERY:
