@@ -1,5 +1,11 @@
 # Procedura Completa: Ambiente di Sviluppo e Continuità Casa ↔ Ufficio
 
+> **⚡ I 3 Gate Esatti (Monouso — mai minuscole, abbreviazioni, refusi, spazio extra o "sì"/"ok"; unica tolleranza: newline finale):**
+> - **`AUTORIZZO`** *(o `AUTORIZZO <elenco file/ID>`)* → modifica/scrittura file (inclusa home utente `~/.gemini/*`).
+> - **`SALTA QUOTE <singolo ID/azione>`** → salta il controllo quote per quel singolo ID/azione (riservato all'utente; non supera `🔴 ROSSO`).
+> - **`ACCETTO AUDIT RIDOTTO <audit/lotto>`** → consente 1 singolo audit o lotto `COM-21` sotto il modello minimo.
+> - Per riprendere la sessione in chat basta scrivere **`ripartiamo`** (escluse domande scollegate). Per mettere in pausa: **`pausa`**.
+
 Questa guida spiega passo dopo passo (senza dare nulla per scontato) come:
 1. **Tenere separati Codice, Dati Aziendali Reali e Dati di Prova (`DEV`)** senza mai far entrare file di sviluppo nel software rilasciato ai clienti;
 2. **Allestire un PC nuovo o allineare Casa e Ufficio** in un clic con la cartella `dev/`;
@@ -8,23 +14,23 @@ Questa guida spiega passo dopo passo (senza dare nulla per scontato) come:
 
 ---
 
-## Regola d'Oro — I "3 Cassetti" Separati (identici su Casa e Ufficio)
+## Regola d'Oro — I "3 Ambienti PC" Separati (da non confondere con i "4 Cassetti" documentali in `docs/`)
 
 > **Mai tenere il codice sorgente Git dentro OneDrive, Dropbox o Google Drive!**
 > Git e i servizi cloud litigano sui file interni di `.git` e possono creare conflitti quando lavori da 2 PC.
 
-| Cassetto | Percorso standard su entrambi i PC | Come si sincronizza | Cosa contiene |
+| Ambiente PC | Percorso standard su entrambi i PC | Come si sincronizza | Cosa contiene |
 | :--- | :--- | :--- | :--- |
 | **1. Codice & Officina** | **`C:\Sviluppo\Archivio_Documenti`** *(fuori da Dropbox/OneDrive!)* | **Solo GitHub** (`git pull` / `git push`) | Codice, test, `GEMINI.md`, `CODA_LAVORI.md`, specifiche, `requirements.lock.txt`, script `dev/` |
-| **2. Dati Aziendali Reali** | `%LOCALAPPDATA%\ArchivioDocumentiPro` | **Cartella Sync su Dropbox Business** (es. `Dropbox\ArchivioDocumenti_Sync`) tramite *Esporta / Importa* | Database SQLite reale, PDF archiviati, backup, chiavi DPAPI (solo locali) |
-| **3. Ambiente di Prova (`DEV`)** | `%LOCALAPPDATA%\ArchivioDocumentiPro_DEV` | **Nessuno** (locale, usa `dev\avvia_dev.bat` su porta `8766`) | Database separato per testare nuove funzioni senza rischiare i dati veri |
+| **2. Dati Aziendali Reali** | `%LOCALAPPDATA%\ArchivioDocumentiPro` | **Cartella Sync su Dropbox Business** (Sync cifrato E2E Zero-Knowledge o *Esporta / Importa* legacy) | Database SQLite reale, PDF archiviati, backup, chiavi DPAPI (solo locali) |
+| **3. Ambiente di Prova (`DEV`)** | `%LOCALAPPDATA%\ArchivioDocumentiPro_DEV` | **Nessuno** *(salvo cartella `DEV` dedicata in collaudo Sync cifrato su porta `8766`)* | Database separato per testare nuove funzioni senza rischiare i dati veri |
 
 > **Ripristino completo da PC vergine (Disaster Recovery):**
 > Per la procedura completa con installazione automatica software (`winget` — RoboForm, Dropbox, Python 3.14, Git, Chrome), ordine esatto dei login e backup offline 3-2-1 su chiavetta USB / NAS, usa il **`Kit_Emergenza_PC`** in **`dev/kit_emergenza_pc/00_MANUALE_RIPRISTINO_EMERGENZA.md`** (da tenere sempre copiato anche su **Dropbox Business** e **chiavetta USB** tramite `dev\kit_emergenza_pc\03_backup_emergenza.bat`).
 
 ### Separazione rigorosa: Prodotto vs Officina di Sviluppo
 Il generatore dell'installer (`installer/build_installer.ps1`) usa una **lista bianca chiusa**: nel software distribuito all'utente finale entrano **solo** `backend/`, `frontend/`, `avvia.bat`, `requirements.txt`, `CHANGELOG.md` e `docs/guida_ufficio.md`.
-Tutta l'officina di progettazione (`dev/`, `tests/`, `GEMINI.md`, `CODA_LAVORI.md`, `docs/roadmap.md`, `docs/specifiche/specifica_*.md`, `docs/procedura_casa_ufficio.md`, `ruff.toml`, `.venv/`, `.git/`) **non entra mai** nel pacchetto rilasciato.
+Tutta l'officina di progettazione (`dev/`, `tests/`, `GEMINI.md`, `CODA_LAVORI.md`, `CRUSCOTTO_GLOBALE.md`, `docs/governance/`, `docs/business/`, `docs/ricerche/`, `docs/collaudi/`, `docs/roadmap.md`, `docs/specifiche/specifica_*.md`, `docs/procedura_casa_ufficio.md`, `ruff.toml`, `.venv/`, `.git/`) **non entra mai** nel pacchetto rilasciato.
 
 ---
 
@@ -33,19 +39,19 @@ Tutta l'officina di progettazione (`dev/`, `tests/`, `GEMINI.md`, `CODA_LAVORI.m
 ### 1.1 Installare i programmi base (automatico in 1 clic con `Kit_Emergenza_PC`)
 Su un PC Windows vergine, apri la copia di `Kit_Emergenza_PC` (da Dropbox Business o dalla chiavetta USB di emergenza) e segui **`00_MANUALE_RIPRISTINO_EMERGENZA.md`**:
 - **`01_installa_software.ps1`** installa via `winget`: **RoboForm** (Login #0), **Dropbox**, **Python 3.14**, **Git per Windows** (aggiungendolo al `PATH`), **Google Chrome** e apre la pagina ufficiale di **Google Antigravity**.
-- **`02_ricostruisci_progetti.bat`** crea `C:\Sviluppo`, clona `Archivio_Documenti` sul branch `sviluppo-v0` e lancia automaticamente `dev\prepara_postazione.bat` (con librerie congelate da `requirements.lock.txt`).
+- **`02_ricostruisci_progetti.bat`** crea `C:\Sviluppo`, clona `Archivio_Documenti` sul branch attivo (es. `feat/sync-cifrato` o `main`) e lancia automaticamente `dev\prepara_postazione.bat` (con librerie congelate da `requirements.lock.txt`).
 
 *(In alternativa, se installi a mano: Python 3.14 con **`[✓] Add python.exe to PATH`**, Git con **`Git from the command line and also from 3rd-party software`**, Dropbox Business, RoboForm e Google Antigravity.)*
 
 ### 1.2 Scaricare il progetto fuori da OneDrive
-Apri **PowerShell** e lancia:
+Apri **PowerShell** e lancia (sostituendo `<branch-attivo>` con il branch in `STATO_CORRENTE.md`, es. `feat/sync-cifrato` o `main`):
 ```powershell
 New-Item -ItemType Directory -Path "C:\Sviluppo" -Force | Out-Null
-git clone -b sviluppo-v0 https://github.com/francescofrosini-wq/Archivio_Documenti.git "C:\Sviluppo\Archivio_Documenti"
+git clone -b <branch-attivo> https://github.com/<account>/Archivio_Documenti.git "C:\Sviluppo\Archivio_Documenti"
 cd "C:\Sviluppo\Archivio_Documenti"
 git fetch --all --tags
-git config --global user.name "Francesco"
-git config --global user.email "francescofrosini@gmail.com"
+git config --global user.name "<Nome>"
+git config --global user.email "<email-git>"
 ```
 
 ### 1.3 Preparare l'ambiente con 1 clic (`dev\prepara_postazione.bat`)
@@ -53,7 +59,7 @@ Fai doppio clic su **`C:\Sviluppo\Archivio_Documenti\dev\prepara_postazione.bat`
 Lo script fa tutto in automatico:
 - verifica Git, Python e che la cartella sia fuori da OneDrive;
 - crea l'ambiente virtuale isolato **`.venv`** (non sporca Windows);
-- installa le versioni esatte congelate da `requirements.lock.txt` (o `requirements.txt`) + `dev\requirements-dev.txt` (`ruff` e `pip-licenses`);
+- installa le versioni esatte congelate da `requirements.lock.txt` (o `requirements.txt`) + `dev\requirements-dev.lock.txt` (`pytest`, `ruff`, `pip-licenses`, `pip-audit`);
 - esegue **tutti i test automatici** (gratis, zero API), il controllo qualità **Ruff** e la **verifica licenze commerciali** (zero GPL/AGPL).
 
 Se alla fine vedi **`[OK] POSTAZIONE PRONTA AL 100%!`**, apri `C:\Sviluppo\Archivio_Documenti` in Antigravity!
@@ -67,51 +73,38 @@ Se alla fine vedi **`[OK] POSTAZIONE PRONTA AL 100%!`**, apri `C:\Sviluppo\Archi
 
 ---
 
-## Parte 2 — Migrazione Una-Tantum del PC di Casa (per allinearlo all'Ufficio in 3 passi)
+## Parte 2 — `[ARCHIVIATA]` Migrazione Una-Tantum del PC di Casa (storico)
 
-Se sul PC di Casa avevi ancora il progetto sul Desktop / dentro OneDrive, bastano **3 passi** (i tuoi dati aziendali reali in `%LOCALAPPDATA%\ArchivioDocumentiPro` e la tua API Key DPAPI **non si perdono e non vanno re-inseriti**!):
-
-1. **Verifica la vecchia cartella di Casa** (solo per sicurezza, che non ci siano modifiche dimenticate):
-   - Apri PowerShell nella vecchia cartella di Casa e lancia `git status`. Se dice `working tree clean`, sei tranquillo al 100%.
-2. **Scarica nella nuova posizione standard fuori da OneDrive:**
-   ```powershell
-   New-Item -ItemType Directory -Path "C:\Sviluppo" -Force | Out-Null
-   git clone -b sviluppo-v0 https://github.com/francescofrosini-wq/Archivio_Documenti.git "C:\Sviluppo\Archivio_Documenti"
-   ```
-   *(Controlla anche `python --version`: se a Casa hai una versione più vecchia di Python 3.12, aggiornala a Python 3.14 come in Ufficio.)*
-3. **Allinea tutto in 1 clic:**
-   - Fai doppio clic su **`C:\Sviluppo\Archivio_Documenti\dev\prepara_postazione.bat`**.
-   - Quando vedi `[OK] POSTAZIONE PRONTA AL 100%!`, apri **`C:\Sviluppo\Archivio_Documenti`** in Antigravity!
-   - *(La vecchia cartella sul Desktop/OneDrive potrai poi eliminarla con calma quando vorrai.)*
+Migrazione completata: entrambi i PC lavorano già fuori da OneDrive in `C:\Sviluppo\Archivio_Documenti`. Per una nuova installazione o ripristino usa esclusivamente la **Parte 1** (con il branch attivo indicato in `STATO_CORRENTE.md`).
 
 ---
 
 ## Parte 3 — Routine Giornaliera: Casa ↔ Ufficio (con gli script 1-clic)
 
 ### Quando ARRIVI sul PC (Casa o Ufficio)
-1. Fai doppio clic su **`dev\inizia_sessione.bat`**: scarica le ultime novità da GitHub (`git fetch --all --tags` + `git pull`), aggiorna `.venv` se serve e lancia i test rapidi.
-2. **Dati aziendali:** se avevi esportato dati dall'altro PC, avvia l'app (`avvia.bat`) e clicca **Apri Sync → ⬇️ Importa da Sync**.
-3. **Riprendi la sessione in Antigravity** incollando questo messaggio pronto:
-   > `Leggi @GEMINI.md, @CODA_LAVORI.md e @docs/specifiche/specifica_v0.1.1.md. Dimmi a che punto siamo rimasti e riprendiamo esattamente da lì.`
+1. Fai doppio clic su **`dev\inizia_sessione.bat`**: scarica le ultime novità da GitHub (`git fetch --all --tags` + `git pull`), verifica software e `GLOBAL_GEMINI.md` (`check_ambiente.py --verifica`: si blocca con exit `15` se diverso, mancante, più recente in locale o illeggibile!), allinea `.venv` dai lockfile app/dev e lancia i test rapidi (`pytest`).
+   - Se `check_ambiente.py --verifica` segnala governance da riallineare (non anti-downgrade), segui sempre: **verifica anti-downgrade → backup `.bak` di `%USERPROFILE%\.gemini\GEMINI.md` → `AUTORIZZO` → copia → nuovo `--verifica` (`exit 0`)**.
+2. **Dati aziendali:** se avevi esportato dati dall'altro PC, avvia l'app (`avvia.bat`) e aggiorna dal Sync (cifrato Zero-Knowledge o *Esporta / Importa* legacy).
+3. **Riprendi la sessione in Antigravity** aprendo la cartella del progetto e scrivendo solo:
+   > **`ripartiamo`** *(legge `STATO_CORRENTE.md` + riquadro **`🔁 Passaggio PC`**, rileva `$env:COMPUTERNAME` e chiede lo stato quote salvo **`SALTA QUOTE <singolo ID/azione>`**).*
 
 ### Quando vuoi fare PROVE senza rischiare i dati reali
 - Fai doppio clic su **`dev\avvia_dev.bat`**: apre un'istanza separata su **`http://127.0.0.1:8766/documenti`** con un database tutto suo (`%LOCALAPPDATA%\ArchivioDocumentiPro_DEV`). I dati reali su porta `8765` restano intoccati!
 
 ### Quando FINISCI di lavorare sul PC
-1. **Dati reali (se modificati):** nell'app su porta `8765` vai in **⚙️ Impostazioni & Sync → ⬆️ Esporta verso Sync** e attendi la fine del caricamento cloud.
-2. **Codice & Appunti:** fai doppio clic su **`dev\chiudi_sessione.bat`** per verificare test, Ruff e stato Git; poi chiedi ad Antigravity:
-   > *"Aggiorna lo stato nel file `docs/specifiche/specifica_vX.Y.Z.md`, fai commit e push su GitHub del branch corrente e dei tag."*
+1. **Dati reali (se modificati):** nell'app su porta `8765` vai in **⚙️ Impostazioni & Sync → Invia aggiornamenti / Esporta verso Sync** e attendi la fine del caricamento cloud.
+2. **Codice & Appunti:** fai doppio clic su **`dev\chiudi_sessione.bat`** per verificare segreti (exit `30` blocca backup/snapshot!), `GLOBAL_GEMINI.md` (`--verifica`), `pytest`, Ruff, JS, `verifica_moduli.py` e stato Git; poi scrivi **`chiudi sessione`** ad Antigravity per aggiornare `STATO_CORRENTE.md` (`Passaggio PC`, includendo eventuali azioni fuori Git o file nuovi untracked/governance), valutare eventuali ricerche notturne con controllo quote e fare commit/push dopo **`AUTORIZZO`**.
 
 ---
 
 ## Parte 4 — Struttura dei Branch su GitHub
 
 - **`main`** *(Branch predefinito su GitHub)*: contiene sempre e solo l'ultima **versione stabile rilasciata** (es. `v0.1.0`, poi `v0.1.1`, `v0.2.0`...).
-- **`sviluppo-v0`** *(o branch dedicati `feat/v0.1.1`, `feat/v0.2.0`)*: branch di lavorazione attiva condiviso tra Casa e Ufficio.
+- **Branch dedicati** (es. `feat/sync-cifrato`, `fix/v0.1.4`, `feat/v0.2.0`): un branch separato per ogni blocco o patch condiviso tra Casa e Ufficio (ex `sviluppo-v0`).
 - **Tag Git** (`v0.0.0-archivio-v3.1.6`, `v0.1.0`, ...): fotografie storiche congelate e permanenti di ogni versione.
 
 **Come verificare/impostare `main` come branch predefinito su GitHub (una volta sola dal browser):**
-1. Apri `https://github.com/francescofrosini-wq/Archivio_Documenti/settings/branches`.
+1. Apri le impostazioni branch del repository GitHub (`.../settings/branches`).
 2. Alla voce **Default branch**, clicca le due freccette di cambio branch (`⇄`).
 3. Seleziona **`main`** e conferma con **Update**.
 
@@ -124,4 +117,4 @@ Se sul PC di Casa avevi ancora il progetto sul Desktop / dentro OneDrive, bastan
 2. **Git chiede login o dà errore autenticazione su GitHub:**
    - Lancia `git pull` da una normale finestra PowerShell: si aprirà **GitHub Credential Manager** per autenticarti col browser.
 3. **Ho modificato un file su PC 2 dimenticandomi di lanciare `dev\inizia_sessione.bat` prima:**
-   - Nessun panico! Chiedi ad Antigravity: *"Controlla `git status` e allineami con `origin/sviluppo-v0` senza perdere le mie modifiche"*.
+   - Nessun panico! Chiedi ad Antigravity: *"Controlla `git status` e allineami con `origin/<branch-attivo>` senza perdere le mie modifiche"*.

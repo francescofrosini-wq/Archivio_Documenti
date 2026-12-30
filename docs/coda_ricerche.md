@@ -16,32 +16,31 @@
 | **Fascia secondaria** | `01:30` *(solo su tua richiesta esplicita la sera)* | Se stacchi entro le `23:00` e la mattina dopo non sei al PC |
 | **Modalità attiva** | **`A — Su conferma serale`** | Nessuna ricerca parte alla cieca: decidi tu a chiusura sessione |
 | **Budget settimanale massimo** | **`Max 2 ricerche / settimana`** | Preserva l'80–85% della quota settimanale per lo sviluppo insieme |
-| **Semaforo Quota Settimanale** | **`🔴 ROSSO`** *(aggiornato 28/12/2026: Gemini `0%`, overage `30/5.000`, reset `~02/01/2027`; Claude/GPT `37%`, reset `~04/01/2027`)* | `VERDE` = ok `flash`/`pro` · `GIALLO` = solo `flash` (max 1) · `ROSSO` = **STOP totale** |
+| **Semaforo Quota Settimanale** | **`🟢 VERDE`** *(ultimo valore registrato `2026-12-30`, **ora HH:MM da aggiornare al prossimo screenshot**: Gemini sett. `50%` rinnovo `~01/01/2027`, fascia 5h `87%`; riserva Claude/GPT invariata)* | `VERDE` = ok sviluppo/audit · `GIALLO` = solo `Low`/`Medium` · `ROSSO` = **STOP ricerche e task pesanti** (`SALTA QUOTE <singolo ID/azione>` salta solo la richiesta screenshot, **mai** il blocco `🔴 ROSSO`) |
 
 ---
 
 ## 2. Regole Ferree per Ogni Ricerca Programmata
 1. **100% Sola Lettura:** la ricerca NON crea né modifica mai file applicativi del progetto (rispetta il Gate `AUTORIZZO`).
 2. **Chat Separata Dedicata:** ogni ricerca parte sempre in una nuova chat dedicata, così la chat operativa resta pulita.
-3. **Zero Giri a Vuoto:** se nessuna riga è `IN_CODA` oppure il semaforo è `🔴 ROSSO`, non si avvia nulla (0 token consumati).
-4. **Controllo Stato Quote:** a chiusura sessione puoi indicare il colore del semaforo (`verde`/`giallo`/`rosso`) o incollare uno screenshot della barra quote per calibrare subito la scelta (`flash` vs `pro` vs `stop`).
+3. **Zero Giri a Vuoto:** se nessuna riga è `IN_CODA` oppure il semaforo è `🔴 ROSSO`, non si avvia nulla (0 token consumati; `SALTA QUOTE` non supera `🔴 ROSSO`).
+4. **Controllo Stato Quote:** a chiusura sessione incollare lo screenshot aggiornato della barra quote (settimanale + 5h + crediti, con ora `HH:MM`) per calibrare subito la scelta (`Low`/`Medium`/`High`/`XHigh` vs stop).
 
 ---
 
 ## 2b. Strategia Operativa Token, Chat & Modelli
-- **Modello default quotidiano:** `Gemini Helium Low` (lavoro ordinario, analisi puntuali, modifiche mirate, test, Git).
-- **Riserva Claude/GPT (`37%`):** solo per bug complessi, refactoring delicati o revisione *Avvocato del Diavolo* pre-rilascio.
-- **Modelli `pro` / `High`:** sospesi finché Gemini resta `🔴 ROSSO` (salvo urgenza esplicita coperta da crediti AI).
-- **Igiene chat (`1 chat = 1 obiettivo`):** cambiare chat alla chiusura di ogni blocco logico o quando il contesto cresce troppo; evitare di incollare file interi o log lunghi (indicare solo il percorso).
-- **Segnali proattivi richiesti all'assistente:**
+- **Fonte unica dei livelli modello:** vedi tabella *Single Source of Truth* in [regole_sviluppo_standard.md](governance/regole_sviluppo_standard.md) (`Low`, `Medium`, `High`, `XHigh` — i vecchi tag `flash`/`pro` nella colonna `Modello` sotto si mappano oggi a `Low`/`Medium` e `High`/`XHigh`).
+- **Tenere `Enable AI credit overages` spento manualmente in UI Antigravity** quando non serve (l'assistente non può verificarlo né spegnerlo automaticamente).
+- **Igiene chat (`1 chat = 1 obiettivo`):** cambiare chat alla chiusura di ogni blocco logico o ~25–30 scambi; evitare di incollare file interi o log lunghi (indicare solo il percorso).
+- **Segnali proattivi e gate quote (`DEV-10`):**
   1. Avvisare esplicitamente quando *è il momento di cambiare chat*.
-  2. Consigliare il modello/velocità prima di task impegnativi *(il cambio nel selettore lo fa sempre l'utente)*.
-  3. Chiedere *screenshot quote e residuo crediti* a inizio/fine sessione o prima di ricerche/task pesanti.
+  2. Consigliare il modello esatto prima di task impegnativi (con riga pre-volo obbligatoria prima di ogni `invoke_subagent`).
+  3. Chiedere *screenshot quote e residuo crediti* a `ripartiamo` / `apri sessione` / `chiudi sessione` e prima di ricerche/task pesanti (unica deroga utente: **`SALTA QUOTE <singolo ID/azione>`**).
 - **Blocco `[HANDOFF]` standard (copia-incolla per nuova chat):**
 ```text
-[HANDOFF] branch=sviluppo-v0 | commit=<hash> | modello=Gemini Helium Low
+[HANDOFF] branch=<branch-attivo> | commit=<hash> | modello=Gemini Helium (Low)
 STATO: <cosa è stato chiuso e verificato>
-QUOTE: Gemini=0% (overage 30/5000, reset 02/01) | Claude/GPT=37% (reset 04/01) | Semaforo=ROSSO
+QUOTE: Sett=<X%> (reset <data>) | 5h=<Y%> (rilevato <AAAA-MM-GG HH:MM>) | Crediti=<Z> | Semaforo=<VERDE|GIALLO|ROSSO>
 PROSSIMO: <unico obiettivo preciso della nuova chat>
 ```
 

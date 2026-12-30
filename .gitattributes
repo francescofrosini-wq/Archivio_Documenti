@@ -1,0 +1,5 @@
+# Fine riga coerenti tra PC Casa e PC Ufficio (Windows + core.autocrlf=true)
+# Evita falsi exit 15 su SHA-256 di GLOBAL_GEMINI.md e diff rumorosi.
+*.md text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

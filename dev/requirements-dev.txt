@@ -1,5 +1,6 @@
-# Strumenti SOLO per sviluppo, controllo qualita', licenze e sicurezza vulnerabilita'.
+# Strumenti SOLO per sviluppo, controllo qualita', test, licenze e sicurezza vulnerabilita'.
 # Questo file e la cartella dev/ NON vengono mai inclusi nel pacchetto rilasciato ai clienti.
+pytest>=8.0.0
 ruff>=0.8.0
 pip-licenses>=5.0.0
 pip-audit>=2.7.0

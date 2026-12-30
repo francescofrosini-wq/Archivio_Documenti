@@ -3,20 +3,23 @@
 Uso:
   python dev/check_ambiente.py --snapshot [--aggiorna-lock]
       Registra le versioni reali di questo PC in dev/ambiente_versioni.json
-      (e opzionalmente rigenera requirements.lock.txt delle sole librerie app).
+      (e opzionalmente rigenera requirements.lock.txt e dev/requirements-dev.lock.txt).
 
   python dev/check_ambiente.py --verifica [--interattivo]
       Confronta questo PC con dev/ambiente_versioni.json dell'ultima sessione chiusa.
-      Mostra una tabella chiara e, con --interattivo, propone l'aggiornamento via winget
-      per i soli programmi Windows rimasti indietro.
+      Verifica sempre anche la governance globale (%USERPROFILE%\\.gemini\\GEMINI.md),
+      anche se il manifest manca o e' corrotto.
 
   python dev/check_ambiente.py --controllo-segreti
       Verifica che nella cartella codice non siano presenti segreti in chiaro
-      (chiavi API Google/GitHub, chiavi private) o file sensibili (.env, .db, .pdf).
+      (chiavi API Google/GitHub, chiavi private, credenziali URL) o file sensibili.
 
 Codici di uscita (--verifica / --controllo-segreti):
   0  -> Tutto pulito / allineato
+  1  -> Manifest dev/ambiente_versioni.json corrotto o illeggibile
   10 -> Almeno un software Windows da aggiornare (utente ha scelto N o non interattivo)
+  15 -> Governance globale (%USERPROFILE%\\.gemini\\GEMINI.md) mancante, diversa,
+        piu' recente del branch (anti-downgrade) o illeggibile
   20 -> Python e' stato aggiornato: necessario riaprire la finestra e ricreare .venv
   30 -> Rilevato potenziale segreto o file sensibile nella cartella codice!
 """
@@ -34,6 +37,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -43,13 +47,20 @@ try:
 except ImportError:  # pragma: no cover - non-Windows fallback
     winreg = None
 
+try:
+    from packaging.requirements import InvalidRequirement, Requirement
+except ImportError:  # pragma: no cover - fallback se packaging non installato
+    InvalidRequirement = None  # type: ignore[assignment]
+    Requirement = None  # type: ignore[assignment]
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = PROJECT_ROOT / "dev" / "ambiente_versioni.json"
 LOCK_PATH = PROJECT_ROOT / "requirements.lock.txt"
 DEV_LOCK_PATH = PROJECT_ROOT / "dev" / "requirements-dev.lock.txt"
 GLOBAL_GOVERNANCE_REF = PROJECT_ROOT / "docs" / "governance" / "GLOBAL_GEMINI.md"
 GLOBAL_GOVERNANCE_LOCAL = Path.home() / ".gemini" / "GEMINI.md"
-RUNTIME_ROOT_PACKAGES = [
+REQUIREMENTS_PATH = PROJECT_ROOT / "requirements.txt"
+_FALLBACK_RUNTIME_ROOT_PACKAGES = [
     "fastapi",
     "uvicorn",
     "python-multipart",
@@ -58,8 +69,68 @@ RUNTIME_ROOT_PACKAGES = [
     "pillow",
     "openpyxl",
     "pydantic",
+    "cryptography",
 ]
+_PEP503_NORMALIZE_RE = re.compile(r"[-_.]+")
+_GOV_VERSION_RE = re.compile(
+    r"Governance-Version:\*{0,2}\s*`?([0-9]{4}-[0-9]{2}-[0-9]{2}(?:\.[0-9]+)*)`?"
+)
+_PYTHON_WINGET_RE = re.compile(r"^Python\.Python\.\d+\.\d+$")
+
+
+def normalize_pkg_name(name: str) -> str:
+    """Normalizza nomi pacchetto Python secondo PEP 503."""
+    return _PEP503_NORMALIZE_RE.sub("-", (name or "").strip().lower()).strip("-")
+
+
+def _strip_inline_comment(raw_line: str) -> str:
+    """Rimuove commenti inline (# preceduto da spazio) preservando fragment #egg=... negli URL."""
+    stripped = raw_line.strip()
+    if not stripped or stripped.startswith("#"):
+        return ""
+    return re.sub(r"\s+#.*$", "", stripped).strip()
+
+
+def _parse_requirement_name(line: str) -> str:
+    """Estrae il nome del pacchetto radice da una riga di requirements.txt (incluso PEP 508)."""
+    if Requirement is not None:
+        try:
+            req = Requirement(line)
+            return normalize_pkg_name(req.name)
+        except InvalidRequirement:
+            pass
+    head = re.split(r"[\s;@(<>=!~\[]", line, maxsplit=1)[0].strip()
+    return normalize_pkg_name(head)
+
+
+def load_runtime_root_packages() -> List[str]:
+    """Legge i pacchetti radice direttamente da requirements.txt (fallback sicuro se assente/illeggibile)."""
+    try:
+        if not REQUIREMENTS_PATH.exists():
+            return list(_FALLBACK_RUNTIME_ROOT_PACKAGES)
+        raw_text = REQUIREMENTS_PATH.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        print(f"[AVVISO] Impossibile leggere requirements.txt ({exc}): uso fallback interno.", file=sys.stderr)
+        return list(_FALLBACK_RUNTIME_ROOT_PACKAGES)
+
+    pkgs: List[str] = []
+    for raw_line in raw_text.splitlines():
+        line = _strip_inline_comment(raw_line)
+        if not line:
+            continue
+        if line.startswith("-"):
+            if line.startswith(("-r ", "--requirement", "-c ", "--constraint")):
+                print(f"[AVVISO] Direttiva requirements non espansa in load_runtime_root_packages: {line}", file=sys.stderr)
+            continue
+        pkg = _parse_requirement_name(line)
+        if pkg and pkg not in pkgs:
+            pkgs.append(pkg)
+    return pkgs or list(_FALLBACK_RUNTIME_ROOT_PACKAGES)
+
+
+RUNTIME_ROOT_PACKAGES = load_runtime_root_packages()
 DEV_ROOT_PACKAGES = [
+    "pytest",
     "ruff",
     "pip-licenses",
     "pip-audit",
@@ -116,6 +187,34 @@ TRACKED_SYSTEM_SOFTWARE: List[Dict[str, Any]] = [
         "registry_match": ["google chrome"],
     },
 ]
+_ALLOWED_WINGET_IDS = {str(item["winget_id"]) for item in TRACKED_SYSTEM_SOFTWARE}
+
+
+def _atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
+    """Scrive un file in modo atomico (file temporaneo nella stessa cartella + os.replace)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    fd_owned = True
+    try:
+        fh = os.fdopen(fd, "w", encoding=encoding, newline="\n")
+        fd_owned = False
+        with fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def parse_version_tuple(raw: str) -> Tuple[int, ...]:
@@ -128,12 +227,12 @@ def parse_version_tuple(raw: str) -> Tuple[int, ...]:
     return tuple(int(part) for part in m.group(1).split("."))
 
 
-def compare_versions(local_ver: str, ref_ver: str) -> int:
-    """Confronta local_ver contro ref_ver: -1 se indietro, 0 se uguali, +1 se piu' recente."""
+def compare_versions(local_ver: str, ref_ver: str) -> Optional[int]:
+    """Confronta local_ver contro ref_ver: -1 indietro, 0 uguali, +1 piu' recente, None se non parsabile."""
     lv = parse_version_tuple(local_ver)
     rv = parse_version_tuple(ref_ver)
     if not lv or not rv:
-        return 0
+        return None
     max_len = max(len(lv), len(rv))
     lv_pad = lv + (0,) * (max_len - len(lv))
     rv_pad = rv + (0,) * (max_len - len(rv))
@@ -145,12 +244,21 @@ def compare_versions(local_ver: str, ref_ver: str) -> int:
 
 
 def find_git_exe() -> Optional[str]:
-    """Individua git nel PATH o nel percorso standard Windows."""
+    """Individua git nel PATH o nei percorsi standard Windows."""
     found = shutil.which("git")
     if found:
         return found
-    std = Path(r"C:\Program Files\Git\cmd\git.exe")
-    return str(std) if std.exists() else None
+    candidates = [
+        Path(r"C:\Program Files\Git\cmd\git.exe"),
+        Path(r"C:\Program Files (x86)\Git\cmd\git.exe"),
+    ]
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        candidates.append(Path(local_app) / "Programs" / "Git" / "cmd" / "git.exe")
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return None
 
 
 def detect_git_version() -> str:
@@ -182,9 +290,11 @@ def detect_node_version() -> str:
 def detect_vscode_version() -> str:
     code_exe = shutil.which("code")
     if not code_exe:
-        cand = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd"
-        if cand.exists():
-            code_exe = str(cand)
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        if local_app:
+            cand = Path(local_app) / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd"
+            if cand.exists():
+                code_exe = str(cand)
     if not code_exe:
         return ""
     try:
@@ -246,45 +356,162 @@ def _match_registry_version(reg_entries: List[Tuple[str, str]], keywords: List[s
     for disp_name, disp_ver in reg_entries:
         low = disp_name.lower()
         for kw in keywords:
-            if kw in low:
+            pat = rf"(?:^|[\s\-_(]){re.escape(kw.lower())}(?:$|[\s\-_)])"
+            if re.search(pat, low):
                 m = re.search(r"(\d+(?:\.\d+)+)", disp_ver)
                 return m.group(1) if m else disp_ver
     return ""
 
 
 def compute_file_sha256(path: Path) -> str:
-    if not path.exists():
+    try:
+        if not path.exists():
+            return ""
+        h = hashlib.sha256()
+        h.update(path.read_bytes())
+        return h.hexdigest()
+    except OSError:
         return ""
-    h = hashlib.sha256()
-    h.update(path.read_bytes())
-    return h.hexdigest()
 
 
-def check_global_governance() -> Tuple[bool, str]:
-    """Confronta SHA-256 tra GLOBAL_GEMINI.md (in Git) e %USERPROFILE%\\.gemini\\GEMINI.md (locale)."""
-    if not GLOBAL_GOVERNANCE_REF.exists():
-        return True, "[INFO] Governance globale: file di riferimento docs/governance/GLOBAL_GEMINI.md non presente."
-    if not GLOBAL_GOVERNANCE_LOCAL.exists():
+def normalize_governance_bytes(raw: bytes) -> bytes:
+    """Normalizza BOM UTF-8 e fine riga (CRLF/CR -> LF) per hash coerenti tra PC."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    return raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def _extract_governance_version(text: str) -> str:
+    """Estrae Governance-Version solo dall'intestazione (fuori da code block)."""
+    in_fence = False
+    scanned = 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if stripped == "---" and scanned >= 5:
+            break
+        if stripped:
+            scanned += 1
+            m = _GOV_VERSION_RE.search(stripped)
+            if m:
+                return m.group(1)
+        if scanned >= 25:
+            break
+    return ""
+
+
+def _compare_governance_versions(local_ver: str, ref_ver: str) -> int:
+    """Confronta Governance-Version (con padding zeri): -1 locale piu' vecchia, 0 uguali, +1 piu' recente."""
+    if not local_ver or not ref_ver:
+        return 0
+    lv = tuple(int(p) for p in re.split(r"[-.]", local_ver) if p.isdigit())
+    rv = tuple(int(p) for p in re.split(r"[-.]", ref_ver) if p.isdigit())
+    max_len = max(len(lv), len(rv))
+    lv_pad = lv + (0,) * (max_len - len(lv))
+    rv_pad = rv + (0,) * (max_len - len(rv))
+    if lv_pad < rv_pad:
+        return -1
+    if lv_pad > rv_pad:
+        return 1
+    return 0
+
+
+def _check_global_governance_detail() -> Tuple[bool, str, bool]:
+    """Ritorna (ok, messaggio, show_copy_hint) in modalita' fail-closed."""
+    try:
+        ref_exists = GLOBAL_GOVERNANCE_REF.exists()
+    except OSError as exc:
+        return False, f"[BLOCCO] Impossibile accedere a {GLOBAL_GOVERNANCE_REF} ({exc}).", False
+    if not ref_exists:
+        return (
+            False,
+            "[BLOCCO] File di riferimento docs/governance/GLOBAL_GEMINI.md mancante nel repository.",
+            False,
+        )
+
+    try:
+        local_exists = GLOBAL_GOVERNANCE_LOCAL.exists()
+    except OSError as exc:
+        return (
+            False,
+            f"[BLOCCO] Impossibile accedere a {GLOBAL_GOVERNANCE_LOCAL} per verifica governance ({exc}).",
+            True,
+        )
+    if not local_exists:
         return (
             False,
             f"[DA RIALLINEARE] Governance globale mancante in {GLOBAL_GOVERNANCE_LOCAL} "
             f"(copiare da {GLOBAL_GOVERNANCE_REF.relative_to(PROJECT_ROOT)}).",
+            True,
         )
+
     try:
-        ref_hash = compute_file_sha256(GLOBAL_GOVERNANCE_REF)
-        local_hash = compute_file_sha256(GLOBAL_GOVERNANCE_LOCAL)
+        ref_norm = normalize_governance_bytes(GLOBAL_GOVERNANCE_REF.read_bytes())
+        local_norm = normalize_governance_bytes(GLOBAL_GOVERNANCE_LOCAL.read_bytes())
     except OSError as exc:
         return (
             False,
-            f"[AVVISO] Impossibile leggere {GLOBAL_GOVERNANCE_LOCAL} per verifica governance ({exc}).",
+            f"[BLOCCO] Impossibile leggere {GLOBAL_GOVERNANCE_LOCAL} per verifica governance ({exc}).",
+            True,
         )
+
+    try:
+        ref_text = ref_norm.decode("utf-8")
+        local_text = local_norm.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return (
+            False,
+            f"[BLOCCO] Encoding UTF-8 non valido nella governance globale ({exc}).",
+            False,
+        )
+
+    ref_hash = hashlib.sha256(ref_norm).hexdigest()
+    local_hash = hashlib.sha256(local_norm).hexdigest()
+    ref_ver = _extract_governance_version(ref_text)
+    local_ver = _extract_governance_version(local_text)
+
     if ref_hash == local_hash:
-        return True, f"[OK] Governance globale allineata (SHA-256: {ref_hash[:12]}...)."
+        if not ref_ver:
+            return (
+                False,
+                "[BLOCCO] Governance-Version mancante o malformata nell'intestazione di GLOBAL_GEMINI.md.",
+                False,
+            )
+        return True, f"[OK] Governance globale allineata (SHA-256 LF: {ref_hash[:12]}..., v{ref_ver}).", False
+
+    if not ref_ver or not local_ver:
+        return (
+            False,
+            f"[BLOCCO] Governance globale diversa e versione mancante/malformata "
+            f"(Git={ref_ver or 'N/D'} vs Locale={local_ver or 'N/D'}). Verifica manualmente prima di copiare.",
+            False,
+        )
+
+    cmp_ver = _compare_governance_versions(local_ver, ref_ver)
+    if cmp_ver > 0:
+        return (
+            False,
+            f"[ATTENZIONE ANTI-DOWNGRADE] La copia locale ({local_ver}) e' PIU' RECENTE di Git ({ref_ver})! "
+            f"NON sovrascrivere {GLOBAL_GOVERNANCE_LOCAL} con questo branch vecchio.",
+            False,
+        )
+
     return (
         False,
-        f"[DA RIALLINEARE] Governance globale diversa! "
+        f"[DA RIALLINEARE] Governance globale diversa (Git={ref_ver} vs Locale={local_ver})! "
         f"Git={ref_hash[:12]}... vs Locale={local_hash[:12]}... ({GLOBAL_GOVERNANCE_LOCAL}).",
+        True,
     )
+
+
+def check_global_governance() -> Tuple[bool, str]:
+    """Confronta SHA-256 normalizzato LF e Governance-Version tra Git e ~/.gemini/GEMINI.md."""
+    ok, msg, _ = _check_global_governance_detail()
+    return ok, msg
 
 
 def detect_dev_tool_version(package_name: str) -> str:
@@ -294,12 +521,28 @@ def detect_dev_tool_version(package_name: str) -> str:
         return ""
 
 
+def _parse_dist_requirement(req_str: str) -> Optional[str]:
+    """Ritorna il nome normalizzato della dipendenza se soddisfa i marker correnti (zero extra)."""
+    if Requirement is not None:
+        try:
+            req = Requirement(req_str)
+            if req.marker is not None and not req.marker.evaluate():
+                return None
+            return normalize_pkg_name(req.name)
+        except InvalidRequirement:
+            pass
+    if re.search(r"\bextra\s*==|==\s*extra\b", req_str, flags=re.IGNORECASE):
+        return None
+    dep = re.split(r"[\s;@(<>=!~\[]", req_str, maxsplit=1)[0].strip()
+    return normalize_pkg_name(dep) or None
+
+
 def _collect_pinned_tree(root_packages: List[str]) -> List[str]:
     seen = set()
-    stack = list(root_packages)
+    stack = [normalize_pkg_name(p) for p in root_packages if p]
     while stack:
-        pkg = stack.pop().lower().replace("_", "-")
-        if pkg in seen:
+        pkg = stack.pop()
+        if not pkg or pkg in seen:
             continue
         seen.add(pkg)
         try:
@@ -307,16 +550,14 @@ def _collect_pinned_tree(root_packages: List[str]) -> List[str]:
         except importlib_metadata.PackageNotFoundError:
             continue
         for req in dist.requires or []:
-            if "extra ==" in req:
-                continue
-            dep = re.split(r"[;(<>=!~\[]", req, maxsplit=1)[0].strip().lower().replace("_", "-")
-            if dep:
+            dep = _parse_dist_requirement(req)
+            if dep and dep not in seen:
                 stack.append(dep)
 
     pinned: List[str] = []
     for dist in sorted(importlib_metadata.distributions(), key=lambda d: str(d.metadata["Name"]).lower()):
         name = str(dist.metadata["Name"])
-        if name.lower().replace("_", "-") in seen:
+        if normalize_pkg_name(name) in seen:
             pinned.append(f"{name}=={dist.version}")
     return pinned
 
@@ -329,7 +570,7 @@ def regenerate_runtime_lockfile() -> int:
         "# Usato da dev/prepara_postazione.bat e dev/inizia_sessione.bat per ambiente identico al 100%.",
         "# Rigenerato automaticamente a test verdi da dev/chiudi_sessione.bat.",
     ]
-    LOCK_PATH.write_text("\n".join(header + pinned) + "\n", encoding="utf-8")
+    _atomic_write_text(LOCK_PATH, "\n".join(header + pinned) + "\n")
     return len(pinned)
 
 
@@ -340,7 +581,7 @@ def regenerate_dev_lockfile() -> int:
         f"# Versioni esatte degli strumenti di sviluppo/audit (generato su Python {platform.python_version()}).",
         "# Mai incluso nell'installer distribuito ai clienti; usato per ripetibilita 100% della postazione.",
     ]
-    DEV_LOCK_PATH.write_text("\n".join(header + pinned) + "\n", encoding="utf-8")
+    _atomic_write_text(DEV_LOCK_PATH, "\n".join(header + pinned) + "\n")
     return len(pinned)
 
 
@@ -383,11 +624,7 @@ def collect_local_environment() -> Dict[str, Any]:
         "requirements_lock_sha256": compute_file_sha256(LOCK_PATH),
         "dev_lock_sha256": compute_file_sha256(DEV_LOCK_PATH),
         "software": software,
-        "dev_tools": {
-            "ruff": detect_dev_tool_version("ruff"),
-            "pip-licenses": detect_dev_tool_version("pip-licenses"),
-            "pip-audit": detect_dev_tool_version("pip-audit"),
-        },
+        "dev_tools": {pkg: detect_dev_tool_version(pkg) for pkg in DEV_ROOT_PACKAGES},
     }
 
 
@@ -400,7 +637,7 @@ def cmd_snapshot(update_lock: bool) -> int:
             f"dev/requirements-dev.lock.txt ({dev_count} dev, Python {platform.python_version()})."
         )
     env_data = collect_local_environment()
-    MANIFEST_PATH.write_text(json.dumps(env_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_text(MANIFEST_PATH, json.dumps(env_data, ensure_ascii=False, indent=2) + "\n")
     print(
         f"[OK] Fotografia ambiente salvata in dev/ambiente_versioni.json "
         f"(PC: {env_data['updated_by']} | Python {env_data['python_version']} | Git {env_data['software']['git']['version'] or 'N/D'})."
@@ -408,12 +645,19 @@ def cmd_snapshot(update_lock: bool) -> int:
     return 0
 
 
+def _is_allowed_winget_id(wid: str) -> bool:
+    return wid in _ALLOWED_WINGET_IDS or bool(_PYTHON_WINGET_RE.match(wid))
+
+
 def _run_winget_upgrade(item: Dict[str, str]) -> bool:
     winget = shutil.which("winget")
     if not winget:
         print("[ERRORE] winget non trovato su questo PC: aggiorna manualmente il programma.")
         return False
-    wid = item["winget_id"]
+    wid = str(item.get("winget_id") or "").strip()
+    if not _is_allowed_winget_id(wid):
+        print(f"[BLOCCO] winget ID non in allowlist rifiutato: {wid!r}")
+        return False
     print(f"\n[INFO] Aggiornamento {item['label']} ({wid}) tramite winget...")
     cmd = [
         winget,
@@ -424,7 +668,11 @@ def _run_winget_upgrade(item: Dict[str, str]) -> bool:
         "--accept-package-agreements",
         "--accept-source-agreements",
     ]
-    res = subprocess.run(cmd)
+    try:
+        res = subprocess.run(cmd, timeout=300, check=False)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        print(f"[AVVISO] Errore/timeout winget per {item['label']}: {exc}")
+        return False
     if res.returncode == 0:
         print(f"[OK] {item['label']} aggiornato correttamente.")
         return True
@@ -432,16 +680,51 @@ def _run_winget_upgrade(item: Dict[str, str]) -> bool:
     return False
 
 
+def _print_governance_result() -> bool:
+    gov_ok, gov_msg, show_copy_hint = _check_global_governance_detail()
+    print(gov_msg)
+    if not gov_ok and show_copy_hint:
+        print(
+            "   -> Procedura sicura (dopo backup .bak e AUTORIZZO): copia "
+            "docs\\governance\\GLOBAL_GEMINI.md in %USERPROFILE%\\.gemini\\GEMINI.md"
+        )
+    return gov_ok
+
+
 def cmd_verify(interactive: bool) -> int:
-    if not MANIFEST_PATH.exists():
-        print("[INFO] File dev/ambiente_versioni.json non ancora presente: salto confronto versioni.")
+    manifest_corrupt = False
+    ref: Optional[Dict[str, Any]] = None
+    try:
+        manifest_exists = MANIFEST_PATH.exists()
+    except OSError as exc:
+        print(f"[ERRORE] Impossibile accedere a dev/ambiente_versioni.json: {exc}")
+        manifest_exists = False
+        manifest_corrupt = True
+
+    if not manifest_exists and not manifest_corrupt:
+        print("[INFO] File dev/ambiente_versioni.json non ancora presente: salto confronto software.")
+        gov_ok = _print_governance_result()
+        if not gov_ok:
+            print("[ATTENZIONE] Governance globale non allineata o non verificabile (exit code 15).")
+            return 15
         return 0
 
-    try:
-        ref = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    except Exception as exc:
-        print(f"[AVVISO] Impossibile leggere dev/ambiente_versioni.json: {exc}")
-        return 0
+    if not manifest_corrupt:
+        try:
+            loaded = json.loads(MANIFEST_PATH.read_text(encoding="utf-8-sig"))
+            if not isinstance(loaded, dict):
+                raise ValueError("atteso oggetto JSON radice")
+            ref = loaded
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"[ERRORE] Impossibile leggere dev/ambiente_versioni.json: {exc}")
+            manifest_corrupt = True
+
+    if manifest_corrupt or ref is None:
+        gov_ok = _print_governance_result()
+        if not gov_ok:
+            print("[ATTENZIONE] Governance globale non allineata o non verificabile (exit code 15).")
+            return 15
+        return 1
 
     local = collect_local_environment()
     ref_host = ref.get("updated_by", "altro PC")
@@ -452,11 +735,13 @@ def cmd_verify(interactive: bool) -> int:
     print("-" * 78)
 
     outdated: List[Dict[str, str]] = []
-    ref_sw: Dict[str, Dict[str, str]] = ref.get("software", {})
+    ref_sw: Dict[str, Dict[str, str]] = ref.get("software", {}) if isinstance(ref.get("software"), dict) else {}
     local_sw: Dict[str, Dict[str, str]] = local.get("software", {})
 
     for key, ref_item in ref_sw.items():
-        label = ref_item.get("label", key)
+        if not isinstance(ref_item, dict):
+            continue
+        label = str(ref_item.get("label", key))
         r_ver = str(ref_item.get("version") or "").strip()
         l_item = local_sw.get(key, {})
         l_ver = str(l_item.get("version") or "").strip()
@@ -466,12 +751,14 @@ def cmd_verify(interactive: bool) -> int:
         elif not l_ver:
             status = "[NON RILEVATO]"
             if key in ("python", "git"):
-                outdated.append({"key": key, "label": label, "winget_id": ref_item.get("winget_id", "")})
+                outdated.append({"key": key, "label": label, "winget_id": str(ref_item.get("winget_id", ""))})
         else:
             cmp_val = compare_versions(l_ver, r_ver)
-            if cmp_val < 0:
+            if cmp_val is None:
+                status = "[DA VERIFICARE]"
+            elif cmp_val < 0:
                 status = "[DA AGGIORNARE]"
-                outdated.append({"key": key, "label": label, "winget_id": ref_item.get("winget_id", "")})
+                outdated.append({"key": key, "label": label, "winget_id": str(ref_item.get("winget_id", ""))})
             elif cmp_val > 0:
                 status = "[PIU' RECENTE]"
             else:
@@ -481,15 +768,39 @@ def cmd_verify(interactive: bool) -> int:
 
     print("-" * 78)
 
-    gov_ok, gov_msg = check_global_governance()
-    print(gov_msg)
-    if not gov_ok:
-        print(
-            "   -> Esegui solo dopo verifica/AUTORIZZO: copia "
-            "docs\\governance\\GLOBAL_GEMINI.md in %USERPROFILE%\\.gemini\\GEMINI.md"
-        )
+    # Controlli informativi su Python minimo, hash lockfile e tool dev
+    min_py = str(ref.get("python_min_supported") or "").strip()
+    if min_py:
+        cmp_py = compare_versions(local["python_version"], min_py)
+        if cmp_py is not None and cmp_py < 0:
+            print(f"[AVVISO] Python locale ({local['python_version']}) sotto la soglia minima {min_py}.")
+
+    ref_lock_sha = str(ref.get("requirements_lock_sha256") or "")
+    if ref_lock_sha and local["requirements_lock_sha256"] and ref_lock_sha != local["requirements_lock_sha256"]:
+        print("[INFO] requirements.lock.txt variato rispetto all'ultimo snapshot (allinea con pip install).")
+    ref_dev_sha = str(ref.get("dev_lock_sha256") or "")
+    if ref_dev_sha and local["dev_lock_sha256"] and ref_dev_sha != local["dev_lock_sha256"]:
+        print("[INFO] dev/requirements-dev.lock.txt variato rispetto all'ultimo snapshot.")
+
+    ref_dev_tools = ref.get("dev_tools") if isinstance(ref.get("dev_tools"), dict) else {}
+    for tool_name in DEV_ROOT_PACKAGES:
+        local_tv = local["dev_tools"].get(tool_name, "")
+        ref_tv = str(ref_dev_tools.get(tool_name) or "")
+        if not local_tv:
+            print(f"[AVVISO] Tool dev '{tool_name}' non installato in questo .venv.")
+        elif ref_tv:
+            cmp_tv = compare_versions(local_tv, ref_tv)
+            if cmp_tv is None:
+                print(f"[INFO] Tool dev '{tool_name}': versione da verificare (locale={local_tv}, snapshot={ref_tv}).")
+            elif cmp_tv < 0:
+                print(f"[INFO] Tool dev '{tool_name}': locale={local_tv} < snapshot={ref_tv}.")
+
+    gov_ok = _print_governance_result()
 
     if not outdated:
+        if not gov_ok:
+            print("[ATTENZIONE] Governance globale non allineata o non verificabile (exit code 15).")
+            return 15
         print("[OK] Tutti i programmi principali di questo PC sono allineati o piu' recenti.")
         return 0
 
@@ -498,7 +809,7 @@ def cmd_verify(interactive: bool) -> int:
         print(f"   - {item['label']} (winget ID: {item['winget_id']})")
 
     if not interactive:
-        return 10
+        return 10 if gov_ok else 15
 
     try:
         answer = input("\nVuoi aggiornare adesso i programmi segnalati tramite winget? (S/N): ").strip().lower()
@@ -507,7 +818,7 @@ def cmd_verify(interactive: bool) -> int:
 
     if answer not in ("s", "si", "y", "yes"):
         print("[INFO] Aggiornamento rimandato. Puoi comunque proseguire il lavoro.")
-        return 10
+        return 10 if gov_ok else 15
 
     python_upgraded = False
     for item in outdated:
@@ -516,6 +827,8 @@ def cmd_verify(interactive: bool) -> int:
             python_upgraded = True
 
     if python_upgraded:
+        if not gov_ok:
+            print("[ATTENZIONE] Ricorda che anche la governance globale risulta non allineata (exit 15).")
         print(
             "\n[IMPORTANTE] Python e' stato aggiornato! Chiudi questa finestra, riaprila e lancia\n"
             "             dev\\prepara_postazione.bat per ricreare .venv con il nuovo Python."
@@ -523,49 +836,134 @@ def cmd_verify(interactive: bool) -> int:
         return 20
 
     print("\n[OK] Aggiornamento programmi completato. Se Git e' cambiato, riapri la finestra al termine.")
-    return 0
+    return 0 if gov_ok else 15
 
 
 SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("Chiave API Google (AIza...)", re.compile(r"AIza[0-9A-Za-z\-_]{35}")),
-    ("Token GitHub (ghp_/github_pat_)", re.compile(r"\b(?:ghp_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{30,})\b")),
-    ("Chiave privata PEM", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    (
+        "Token GitHub (ghp/gho/ghu/ghs/ghr/github_pat)",
+        re.compile(r"\b(?:gh[pousr]_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{30,})\b"),
+    ),
+    ("Chiave privata PEM/PGP", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")),
+    (
+        "Credenziali incorporate in URL",
+        re.compile(
+            r"\b(?:https?|ftps?|sftp|postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?|imaps?|smtps?|amqps?)://"
+            r"(?!(?:user|username|utente):(?:pass|password|pwd|secret)@|<[^>]+>:<[^>]+>@|"
+            r"YOUR_[A-Z0-9_]+:(?:YOUR_[A-Z0-9_]+|<[^>]+>|pass|password|pwd|secret)@)"
+            r"[^/\s:@]+:[^/\s@]+@",
+            re.IGNORECASE,
+        ),
+    ),
 ]
-FORBIDDEN_EXTENSIONS = {".db", ".sqlite", ".sqlite3", ".pfx", ".p12", ".key", ".pem", ".pdf", ".p7m", ".bundle"}
-SCAN_SKIP_DIRS = {".git", ".venv", "__pycache__", ".ruff_cache", "dist", "backups"}
-TEXT_SCAN_EXTS = {".py", ".js", ".html", ".css", ".md", ".txt", ".json", ".toml", ".bat", ".ps1", ".yml", ".yaml", ".env"}
+FORBIDDEN_EXTENSIONS = {
+    ".db",
+    ".db-wal",
+    ".db-shm",
+    ".sqlite",
+    ".sqlite3",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".pfx",
+    ".p12",
+    ".key",
+    ".pem",
+    ".kdbx",
+    ".ppk",
+    ".enc",
+    ".pdf",
+    ".p7m",
+    ".bundle",
+}
+SCAN_SKIP_DIRS_ANYWHERE = {".git", ".venv", "__pycache__", ".ruff_cache"}
+SCAN_SKIP_DIRS_ROOT = {"dist", "backups"}
+TEXT_SCAN_EXTS = {
+    ".py",
+    ".js",
+    ".html",
+    ".css",
+    ".md",
+    ".txt",
+    ".json",
+    ".toml",
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".yml",
+    ".yaml",
+    ".env",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".xml",
+    ".sql",
+    ".log",
+    ".iss",
+}
+MAX_SECRET_SCAN_BYTES = 2 * 1024 * 1024
+
+
+def _decode_text_for_secret_scan(raw: bytes) -> str:
+    """Decodifica UTF-8 o UTF-16LE/BE (tipico output PowerShell) per la scansione anti-segreti."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", errors="replace")
+    if len(raw) >= 4 and b"\x00" in raw[:200]:
+        even_zeros = raw[0:200:2].count(0)
+        odd_zeros = raw[1:200:2].count(0)
+        if odd_zeros > even_zeros * 3:
+            return raw.decode("utf-16-le", errors="replace")
+        if even_zeros > odd_zeros * 3:
+            return raw.decode("utf-16-be", errors="replace")
+    return raw.decode("utf-8", errors="replace")
 
 
 def cmd_scan_secrets() -> int:
     """Controllo rapido anti-fuga segreti/dati aziendali prima del commit su GitHub."""
     findings: List[str] = []
+    skipped_large: List[str] = []
     for root, dirs, files in os.walk(PROJECT_ROOT):
-        dirs[:] = [d for d in dirs if d not in SCAN_SKIP_DIRS]
         root_path = Path(root)
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in SCAN_SKIP_DIRS_ANYWHERE
+            and not (root_path == PROJECT_ROOT and d in SCAN_SKIP_DIRS_ROOT)
+        ]
         for fname in files:
             fpath = root_path / fname
             rel = fpath.relative_to(PROJECT_ROOT).as_posix()
             low = fname.lower()
             ext = fpath.suffix.lower()
 
-            if low == ".env" or low.startswith(".env.") or ext in FORBIDDEN_EXTENSIONS:
+            if low == ".env" or low.startswith(".env.") or low.endswith(".env") or ext in FORBIDDEN_EXTENSIONS:
                 findings.append(f"[FILE SENSIBILE] {rel}")
                 continue
 
-            if ext in TEXT_SCAN_EXTS and fpath.stat().st_size <= 2 * 1024 * 1024:
-                try:
-                    content = fpath.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
+            if ext not in TEXT_SCAN_EXTS:
+                continue
+            try:
+                fsize = fpath.stat().st_size
+                if fsize > MAX_SECRET_SCAN_BYTES:
+                    skipped_large.append(f"{rel} ({fsize // (1024 * 1024)} MB)")
                     continue
-                for label, pattern in SECRET_PATTERNS:
-                    if pattern.search(content):
-                        findings.append(f"[SEGRETO: {label}] {rel}")
+                content = _decode_text_for_secret_scan(fpath.read_bytes())
+            except OSError:
+                continue
+            for label, pattern in SECRET_PATTERNS:
+                if pattern.search(content):
+                    findings.append(f"[SEGRETO: {label}] {rel}")
+
+    if skipped_large:
+        print(f"[AVVISO] File testuali > 2 MB saltati dalla scansione segreti: {', '.join(skipped_large)}")
 
     if findings:
         print("\n[ALLERTA SICUREZZA] Trovati potenziali segreti o file aziendali nella cartella codice!")
         for item in findings:
             print(f"   - {item}")
-        print("   NON fare commit/push prima di averli rimossi o spostati fuori da C:\\Sviluppo!")
+        print("   NON fare commit/push prima di averli rimossi o spostati fuori dalla cartella del repository!")
         return 30
 
     print("[OK] Controllo anti-segreti: nessun segreto o file aziendale sensibile rilevato.")
@@ -578,7 +976,7 @@ def main() -> int:
     group.add_argument("--snapshot", action="store_true", help="Salva fotografia versioni in dev/ambiente_versioni.json")
     group.add_argument("--verifica", action="store_true", help="Confronta questo PC con dev/ambiente_versioni.json")
     group.add_argument("--controllo-segreti", action="store_true", help="Scansiona la cartella codice contro fuga segreti")
-    parser.add_argument("--aggiorna-lock", action="store_true", help="Con --snapshot rigenera requirements.lock.txt")
+    parser.add_argument("--aggiorna-lock", action="store_true", help="Con --snapshot rigenera requirements.lock.txt e dev lock")
     parser.add_argument("--interattivo", action="store_true", help="Con --verifica propone upgrade S/N via winget")
     args = parser.parse_args()
 

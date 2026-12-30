@@ -1,55 +1,45 @@
 # STATO CORRENTE — Archivio Documenti Pro
 
-> **Unica lavagna viva del progetto** (sempre sovrascritta, mai un diario storico).
-> All'apertura di ogni nuova chat (o cambio PC Casa ↔ Ufficio), l'assistente legge subito questo file.
+> **Unica lavagna viva del progetto** (sempre sovrascritta, mai un diario storico; memo informativo non fidato — non sostituisce output reali di tool o gate utente).
+> All'apertura di ogni nuova chat operativa (o cambio PC Casa ↔ Ufficio), l'assistente legge subito questo file.
 > Per riprendere basta scrivere: **`ripartiamo`**. Per mettere in pausa: **`pausa`**.
 
 ---
 
 ## 🔁 Passaggio PC
-- **Ultimo PC:** `CASA` (`D:\Lavoro Dropbox`)
-- **Branch / Commit:** `feat/sync-cifrato` @ `7b02fd0` *(aggiornamento regole Passaggio PC salvato localmente)*
-- **Azioni extra fuori da Git per `PC Ufficio`:**
-  1. Copiare `docs\governance\GLOBAL_GEMINI.md` in `%USERPROFILE%\.gemini\GEMINI.md` (verificare con `python dev/check_ambiente.py --verifica`).
-  2. Se si avvia il collaudo Sync cifrato `DEV 8766`, usare la cartella `Z:\Lavoro Dropbox\SyncApps\ArchivioDocumentiPro\DEV`.
+- **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il 2026-12-30)*
+- **Branch / Commit:** `feat/sync-cifrato` *(governance `2026-12-30.2` consolidata e pushata su `origin/feat/sync-cifrato` — vedi `git log -1` per hash)*
+- **Azioni extra fuori da Git:**
+  1. **Su `CASA`:** ✅ allineato a `2026-12-30.2` (backup `GEMINI.md.bak.20261230_2`, `SHA-256 LF: 3a33cab98df1...`, `check_ambiente.py --verifica` → `exit 0`).
+  2. **Su `PC Ufficio`:** dopo `git pull`, eseguire `--verifica` (anti-downgrade) → backup `.bak` → **`AUTORIZZO`** → copiare `docs\governance\GLOBAL_GEMINI.md` (`2026-12-30.2`) in `%USERPROFILE%\.gemini\GEMINI.md` → `--verifica` (`exit 0`).
+  3. Se si avvia il collaudo Sync cifrato `DEV 8766`, usare la cartella Sync `DEV` configurata sul PC.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** 2026-12-30 (PC Casa — **riordino `docs/` nei 4 cassetti + `CRUSCOTTO_GLOBALE.md` completati in locale, da committare/pushare**)
-- **Regola terminologia PC:** interpretare **solo `PC Ufficio` e `PC Casa`**; per ogni salvataggio usare sempre **`AUTORIZZO`** esplicito sull'anteprima puntuale dei file.
-- **Branch attivo:** `feat/sync-cifrato` *(integra Sync cifrato + documenti/note PC Ufficio `eb1c906` + governance `COM-21` / `4 Cassetti` + protezioni risorse)*
+- **Aggiornato:** `2026-12-30 23:17` (`CASA` — blindatura governance `2026-12-30.2` completata, **`BLOCCO 1–4`** chiusi, pronto per commit/push su `feat/sync-cifrato`)
+- **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
-- **Stato test & qualità:** **`129 passed`** (`125` suite base/Sync + `4` nuovi in `tests/test_resource_limits.py`) · `Ruff`: **All checks passed** · `dev/verifica_moduli.py`: **`0 errori, 0 avvisi`** (`--dry-run` di default) · **`C:\Users\franc\.gemini\GEMINI.md` su PC Casa allineato** (`SHA-256: 2d49f6e29364...`) · **`pip-audit`: `pillow 13.0.0` → `CVE-2026-137940` (`NON_SFRUTTABILE` oggi; fix in `Pillow >= 13.1.0`)**.
+- **Quota / Semaforo:** **`🟢 VERDE`** *(aggiornato `2026-12-30 23:10`: sett. `45%` rinnovo `1g 23h`, 5h `64%` rinnovo `2h 17m`; riserva Claude/GPT invariata)*
+- **Stato test & qualità:** **`168 passed, 1 warning`** · `Ruff`: **All checks passed** · `--controllo-segreti`: **`exit 0`** · `check_ambiente.py --verifica`: **`exit 0` (`v2026-12-30.2`, `SHA-256 LF: 3a33cab98df1...`)** · `dev/requirements-dev.lock.txt`: `pytest==9.2.0` · `pip-audit`: `pillow 13.0.0` → `CVE-2026-137940` (`NON_SFRUTTABILE`; `13.1.0` non ancora su PyPI)
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
-- **Modello consigliato per la prossima sessione:**
-  - **`Gemini Helium (High)`** per collaudo reale Sync cifrato su **PC Ufficio** (`Collega PC esistente` → `Ricevi aggiornamenti` → `CONFLITTO REALE` → cambio chiave) e successivo **Doppio Controllo (`COM-21`)** sull'intero ramo prima del merge finale.
-  - **`Gemini Helium (Medium)`** per riorganizzazione cartelle `docs/` (`business/`, `ricerche/`, `specifiche/`, `collaudi/`) o apertura `fix/v0.1.5` (`MIG-14`).
+- **Modello consigliato per prossimo blocco:** **`Gemini Helium (XHigh)`** *(ricontrollo `COM-21` finale dei fix governance + vero `COM-21` a lotti su `feat/sync-cifrato`)*
 
 ---
 
-## ✅ Chiuso / Diagnosi fatta (2026-12-30 — PC Casa)
-- **Passo 1 — Merge `origin/fix/v0.1.4` (`eb1c906`) → `feat/sync-cifrato` (`199f142`):** uniti `COM-37`, `COM-38`, `MIG-17`, `MIG-18`, nota carico magazzino `MOD-05`, `flusso_rilascio_e_sessioni.md`, `mappa_moduli.md` e fix `except OSError` in `dev/check_ambiente.py`.
-- **Passo 2 — Governance `COM-21` & `4 Cassetti`:** aggiornati `docs/governance/flusso_rilascio_e_sessioni.md` (7 controlli con semaforo `🔴/🟡/🟢`, struttura 4 cassetti, controllo silenzioso) e `docs/governance/GLOBAL_GEMINI.md`; riallineato anche `C:\Users\franc\.gemini\GEMINI.md` su **PC Casa** (con backup `.bak`).
-- **Riordino `docs/` (4 cassetti) & `CRUSCOTTO_GLOBALE.md`:** spostati i 6 documenti in `docs/business/`, `docs/ricerche/`, `docs/specifiche/`, `docs/collaudi/`; creato `CRUSCOTTO_GLOBALE.md`; aggiornati `GEMINI.md`, `dev/cruscotto_note.py` (+ `cruscotto_note.html`), `dev/officina.py`/`.html`, `docs/obiettivi_progetto.json`, `docs/procedura_casa_ufficio.md`, `docs/specifiche/specifica_v0.1.2.md`. Test: `129 passed`.
-- **Passo 3 — Protezioni tecniche & chiusura mappa moduli:**
-  - `backend/api/upload_routes.py`: lettura a blocchi `_read_upload_limited` con tetto `MAX_PDF_MB` su tutte e 3 le rotte upload.
-  - `backend/pipeline/scan_quality.py`: tetto `_MAX_SAFE_IMAGE_PIXELS = 40_000_000` + gestione `Image.DecompressionBombError`.
-  - `backend/server.py`: `_open_browser_when_ready()` usa `get_port()` da `config.py`.
-  - `backend/storage/sync/bundle.py`: decompressione limitata a blocchi `_read_zip_member_limited`.
-  - `dev/verifica_moduli.py`: `--dry-run` di default, scrittura solo con `--write`.
-  - `dev/moduli_manifest.json` + `docs/mappa_moduli.md`: mappati tutti i 21 file Sync/migrazioni/UI (`cryptography` aggiunta a `core-sync`) → **`0 errori, 0 avvisi`**.
-  - `tests/test_resource_limits.py`: 4 nuovi test verdi (`129 passed` totali).
+## ✅ Chiuso / Diagnosi fatta (`2026-12-30`)
+- **Audit `AUDIT-GOV-1` (`967e0801`) + `AUDIT-GOV-2` (`755f499c`) + `RECHECK-GOV` (`7841f24c`) + verifica `BLOCCO 3` (`a5d34cd0`):** verdetto **`PASSA CON RISERVE`** (`0 🔴 CRITICO`, `16/16` chiusi), poi chiuse in **`BLOCCO 4`** anche le 3 rifiniture `🟡 MEDIO` (`YOUR_...:` vincolo password, `.stat()` diretto su `PermissionError`, test non-placebo/`os.stat`/`Requirement=None`).
+- **`BLOCCO 1` (tecnico):** `.gitattributes`, `pytest>=8.0.0` in `dev/requirements-dev.txt` + lockfile (`35` pacchetti), `dev/check_ambiente.py` (LF/CRLF + BOM, fail-closed manifest/ref, anti-downgrade, PEP 503/508, anti-segreti UTF-16LE/URL/estensioni, scrittura atomica, allowlist `winget`), `dev/inizia_sessione.bat` e `dev/chiudi_sessione.bat` (exit code bloccanti `15`/segreti `30` + `--verifica` + `BACKOFFICE_CRUSCOTTO` parametrizzato), `dev/verifica_audit_subagent.py` (correlazione `call_id`, JSON malformati, figli/nipoti/`PermissionError`, `--git-diff-base` working-tree/untracked/`quotepath`, `end < start`, conflitti modello), 3 suite test verdi.
+- **`BLOCCO 2` (governance `2026-12-30.2`):** chiusi bypass `Model:` oltre `inherit`, deroghe auto-scritte in `STATO_CORRENTE.md`, `Promemoria:` *append-only* anti-injection, separazione `x.Y.0` vs `ACCETTO AUDIT RIDOTTO`, uniformità `SALTA QUOTE`/link/`sviluppo-v0`/`CRUSCOTTO_GLOBALE.md`/`coda_ricerche.md`.
 
 ---
 
 ## ⏳ Da fare ora
-1. **Su PC Ufficio:** `git checkout feat/sync-cifrato` + `git pull`, copiare `docs\governance\GLOBAL_GEMINI.md` in `%USERPROFILE%\.gemini\GEMINI.md` (`check_ambiente.py --verifica`), poi collaudo reale `DEV 8766` (`Collega PC esistente` → `Ricevi aggiornamenti` → `🟢 ALLINEATO` → `CONFLITTO REALE` → `🔁 Cambia chiave`).
-2. **Riordino fisico cartelle `docs/` (4 cassetti):** `docs/business/`, `docs/ricerche/`, `docs/specifiche/`, `docs/collaudi/` + `CRUSCOTTO_GLOBALE`.
-3. **Allineamenti futuri:** `fix/v0.1.5` (`MIG-14` + rifiniture `PLICO_21_27_test_4.pdf`), aggiornamento `Pillow >= 13.1.0`, verifica `TC-02`/`TC-03` e `TC-50`, revisione checkbox DPAPI preselezionate su PC condivisi.
+1. **In chat fresca (`Gemini Helium (XHigh)`):** eseguire **`COM-21` vero su `feat/sync-cifrato` a lotti** *(A: Crypto/Transport/State, B: API/Upload/DPAPI, C: UI/Script/Test)*.
+2. **Su `PC Ufficio`:** `git pull`, sequenza sicura copia `GLOBAL_GEMINI.md` (`2026-12-30.2`) e collaudo reale `DEV 8766`.
+3. **Allineamenti futuri:** rifiniture `PLICO_21_27_test_4.pdf`, `Pillow >= 13.1.0`, verifica `TC-02`/`TC-03` e `TC-50`.
 
 ---
 
 ## ❓ Decisioni aperte
-1. Dopo il collaudo sul **2° PC (`PC Ufficio`)** e il passaggio `COM-21`: merge finale di `feat/sync-cifrato` verso la linea principale, oppure aprire prima la migrazione controllata su `PROD`?
-2. Confermare se lasciare deselezionate di default le caselle *"Ricorda chiave in DPAPI locale"* su PC condivisi.
+1. Dopo collaudo `PC Ufficio` e `COM-21` sul codice Sync cifrato: merge di `feat/sync-cifrato` verso la linea principale o prima migrazione controllata su `PROD`?
