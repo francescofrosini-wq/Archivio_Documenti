@@ -16,7 +16,7 @@
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** 2026-12-30 (PC Casa — **Passi 1–3, mappa moduli `0 errori / 0 avvisi` e test protezioni completati e pushati su `origin/feat/sync-cifrato`**)
+- **Aggiornato:** 2026-12-30 (PC Casa — **riordino `docs/` nei 4 cassetti + `CRUSCOTTO_GLOBALE.md` completati in locale, da committare/pushare**)
 - **Regola terminologia PC:** interpretare **solo `PC Ufficio` e `PC Casa`**; per ogni salvataggio usare sempre **`AUTORIZZO`** esplicito sull'anteprima puntuale dei file.
 - **Branch attivo:** `feat/sync-cifrato` *(integra Sync cifrato + documenti/note PC Ufficio `eb1c906` + governance `COM-21` / `4 Cassetti` + protezioni risorse)*
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
@@ -31,6 +31,7 @@
 ## ✅ Chiuso / Diagnosi fatta (2026-12-30 — PC Casa)
 - **Passo 1 — Merge `origin/fix/v0.1.4` (`eb1c906`) → `feat/sync-cifrato` (`199f142`):** uniti `COM-37`, `COM-38`, `MIG-17`, `MIG-18`, nota carico magazzino `MOD-05`, `flusso_rilascio_e_sessioni.md`, `mappa_moduli.md` e fix `except OSError` in `dev/check_ambiente.py`.
 - **Passo 2 — Governance `COM-21` & `4 Cassetti`:** aggiornati `docs/governance/flusso_rilascio_e_sessioni.md` (7 controlli con semaforo `🔴/🟡/🟢`, struttura 4 cassetti, controllo silenzioso) e `docs/governance/GLOBAL_GEMINI.md`; riallineato anche `C:\Users\franc\.gemini\GEMINI.md` su **PC Casa** (con backup `.bak`).
+- **Riordino `docs/` (4 cassetti) & `CRUSCOTTO_GLOBALE.md`:** spostati i 6 documenti in `docs/business/`, `docs/ricerche/`, `docs/specifiche/`, `docs/collaudi/`; creato `CRUSCOTTO_GLOBALE.md`; aggiornati `GEMINI.md`, `dev/cruscotto_note.py` (+ `cruscotto_note.html`), `dev/officina.py`/`.html`, `docs/obiettivi_progetto.json`, `docs/procedura_casa_ufficio.md`, `docs/specifiche/specifica_v0.1.2.md`. Test: `129 passed`.
 - **Passo 3 — Protezioni tecniche & chiusura mappa moduli:**
   - `backend/api/upload_routes.py`: lettura a blocchi `_read_upload_limited` con tetto `MAX_PDF_MB` su tutte e 3 le rotte upload.
   - `backend/pipeline/scan_quality.py`: tetto `_MAX_SAFE_IMAGE_PIXELS = 40_000_000` + gestione `Image.DecompressionBombError`.

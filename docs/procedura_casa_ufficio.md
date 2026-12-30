@@ -24,7 +24,7 @@ Questa guida spiega passo dopo passo (senza dare nulla per scontato) come:
 
 ### Separazione rigorosa: Prodotto vs Officina di Sviluppo
 Il generatore dell'installer (`installer/build_installer.ps1`) usa una **lista bianca chiusa**: nel software distribuito all'utente finale entrano **solo** `backend/`, `frontend/`, `avvia.bat`, `requirements.txt`, `CHANGELOG.md` e `docs/guida_ufficio.md`.
-Tutta l'officina di progettazione (`dev/`, `tests/`, `GEMINI.md`, `CODA_LAVORI.md`, `docs/roadmap.md`, `docs/specifica_*.md`, `docs/procedura_casa_ufficio.md`, `ruff.toml`, `.venv/`, `.git/`) **non entra mai** nel pacchetto rilasciato.
+Tutta l'officina di progettazione (`dev/`, `tests/`, `GEMINI.md`, `CODA_LAVORI.md`, `docs/roadmap.md`, `docs/specifiche/specifica_*.md`, `docs/procedura_casa_ufficio.md`, `ruff.toml`, `.venv/`, `.git/`) **non entra mai** nel pacchetto rilasciato.
 
 ---
 
@@ -92,7 +92,7 @@ Se sul PC di Casa avevi ancora il progetto sul Desktop / dentro OneDrive, bastan
 1. Fai doppio clic su **`dev\inizia_sessione.bat`**: scarica le ultime novità da GitHub (`git fetch --all --tags` + `git pull`), aggiorna `.venv` se serve e lancia i test rapidi.
 2. **Dati aziendali:** se avevi esportato dati dall'altro PC, avvia l'app (`avvia.bat`) e clicca **Apri Sync → ⬇️ Importa da Sync**.
 3. **Riprendi la sessione in Antigravity** incollando questo messaggio pronto:
-   > `Leggi @GEMINI.md, @CODA_LAVORI.md e @docs/specifica_v0.1.1.md. Dimmi a che punto siamo rimasti e riprendiamo esattamente da lì.`
+   > `Leggi @GEMINI.md, @CODA_LAVORI.md e @docs/specifiche/specifica_v0.1.1.md. Dimmi a che punto siamo rimasti e riprendiamo esattamente da lì.`
 
 ### Quando vuoi fare PROVE senza rischiare i dati reali
 - Fai doppio clic su **`dev\avvia_dev.bat`**: apre un'istanza separata su **`http://127.0.0.1:8766/documenti`** con un database tutto suo (`%LOCALAPPDATA%\ArchivioDocumentiPro_DEV`). I dati reali su porta `8765` restano intoccati!
@@ -100,7 +100,7 @@ Se sul PC di Casa avevi ancora il progetto sul Desktop / dentro OneDrive, bastan
 ### Quando FINISCI di lavorare sul PC
 1. **Dati reali (se modificati):** nell'app su porta `8765` vai in **⚙️ Impostazioni & Sync → ⬆️ Esporta verso Sync** e attendi la fine del caricamento cloud.
 2. **Codice & Appunti:** fai doppio clic su **`dev\chiudi_sessione.bat`** per verificare test, Ruff e stato Git; poi chiedi ad Antigravity:
-   > *"Aggiorna lo stato nel file `docs/specifica_vX.Y.Z.md`, fai commit e push su GitHub del branch corrente e dei tag."*
+   > *"Aggiorna lo stato nel file `docs/specifiche/specifica_vX.Y.Z.md`, fai commit e push su GitHub del branch corrente e dei tag."*
 
 ---
 

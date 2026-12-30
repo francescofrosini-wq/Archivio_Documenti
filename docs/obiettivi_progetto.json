@@ -2,7 +2,7 @@
   "progetto": "Archivio Documenti Pro",
   "data_inizio": "2026-12-26",
   "obiettivo_finale": "Rilascio commerciale v1.0.0 Italia e primi incassi entro l'anno 2027",
-  "fonte": "COM-07 (docs/idee_e_promemoria.md) + Sez. 7 (docs/analisi_mercato_commercializzazione.md)",
+  "fonte": "COM-07 (docs/idee_e_promemoria.md) + Sez. 7 (docs/business/analisi_mercato_commercializzazione.md)",
   "tappe": [
     {
       "codice": "F0-v0.1.0",

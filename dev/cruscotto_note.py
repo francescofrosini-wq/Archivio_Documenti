@@ -4,7 +4,7 @@ Riutilizzabile su qualsiasi progetto software che adotti la struttura standard:
 - docs/obiettivi_progetto.json  (opzionale: tappe e date obiettivo)
 - docs/idee_e_promemoria.md     (taccuino idee, moduli, rischi e stati)
 - CODA_LAVORI.md                (task operativi per versione)
-- docs/specifica_*.md           (specifiche di versione e checklist aperte)
+- docs/specifiche/specifica_*.md (specifiche di versione e checklist aperte)
 - Tag Git                       (date reali dei rilasci)
 
 Genera `dev/cruscotto_note.html` (100% offline, zero dipendenze esterne, mai incluso nell'installer).
@@ -204,9 +204,10 @@ def _parse_coda(path: Path) -> List[Dict[str, Any]]:
 
 def _parse_specifiche(docs_dir: Path) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
-    if not docs_dir.exists():
+    spec_dir = docs_dir / "specifiche"
+    if not spec_dir.exists():
         return out
-    for fp in sorted(docs_dir.glob("specifica_*.md")):
+    for fp in sorted(spec_dir.glob("specifica_*.md")):
         text = fp.read_text(encoding="utf-8", errors="replace")
         open_notes: List[str] = []
         done_notes: List[str] = []
@@ -560,7 +561,7 @@ def _render_html(payload: Dict[str, Any]) -> str:
       </div>
     </div>
     <div class="card">
-      <strong style="display:block;margin-bottom:8px;">📄 Specifiche di Versione (docs/specifica_*.md)</strong>
+      <strong style="display:block;margin-bottom:8px;">📄 Specifiche di Versione (docs/specifiche/specifica_*.md)</strong>
       <div id="specList"></div>
     </div>
   </section>
@@ -642,7 +643,7 @@ function init() {{
       <strong>${{esc(s.file)}}</strong> (${{esc(s.versione)}}) — Punti quadrati: <strong>${{s.punti_quadrati}}</strong> · Note aperte: <strong>${{s.note_aperte.length}}</strong>
       ${{s.note_aperte.length ? `<ul style="margin:5px 0 0 18px;padding:0;">${{s.note_aperte.map(n => `<li>${{esc(n)}}</li>`).join("")}}</ul>` : ""}}
     </div>
-  `).join("") || `<div class="sub">Nessun file docs/specifica_*.md presente.</div>`;
+  `).join("") || `<div class="sub">Nessun file docs/specifiche/specifica_*.md presente.</div>`;
 
   renderNotes();
   renderCoda();

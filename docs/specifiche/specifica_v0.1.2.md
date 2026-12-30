@@ -1,7 +1,7 @@
 # Specifica Definitiva — `v0.1.2` (Collaudo Umano Edge Dark, Multipagina, Lucchetto/Undo, Comoli METEL & Localizzazione)
 
 > **Stato:** **5/5 Gruppi QUADRATI ✅** (31 osservazioni reali dal collaudo umano su Microsoft Edge a finestra massimizzata in tema Dark + regola Comoli METEL) — Consolidata nei task `V012-01` → `V012-07` in `CODA_LAVORI.md`.
-> **Sviluppo:** il branch dedicato `feat/v0.1.2` e la scrittura codice partiranno **solo** dopo: (a) completamento delle 3 note aperte qui sotto, (b) chiusura del Quality Gate `v0.1.1` (`TC-02`/`TC-03` e `TC-50` in `docs/piano_collaudo_reale.md`), e (c) esplicito `AUTORIZZO <ID>` sui task di coda.
+> **Sviluppo:** il branch dedicato `feat/v0.1.2` e la scrittura codice partiranno **solo** dopo: (a) completamento delle 3 note aperte qui sotto, (b) chiusura del Quality Gate `v0.1.1` (`TC-02`/`TC-03` e `TC-50` in `docs/collaudi/piano_collaudo_reale.md`), e (c) esplicito `AUTORIZZO <ID>` sui task di coda.
 
 ---
 
@@ -11,7 +11,7 @@
 - ✅ **Tipo di carattere (*Font Family*) & Stile testi (`MAIUSCOLO` / `Originale`):** quadrati e registrati nel Gruppo E.
 - ⏳ **Unico passaggio prima di aprire il branch `feat/v0.1.2` (Quality Gate `GEMINI.md`):**
   1. Consultare gli esiti delle 2 chat di ricerca già pronte (progettazione tecnica multipagina/UX + analisi piani Gemini/business).
-  2. Completare e registrare nel verbale QA di `docs/piano_collaudo_reale.md` gli ultimi 2 test `👤 [UTENTE]` di `v0.1.1` (`TC-02`/`TC-03` installer `.exe` con antivirus, `TC-50` Sync 2 PC Casa ↔ Ufficio).
+  2. Completare e registrare nel verbale QA di `docs/collaudi/piano_collaudo_reale.md` gli ultimi 2 test `👤 [UTENTE]` di `v0.1.1` (`TC-02`/`TC-03` installer `.exe` con antivirus, `TC-50` Sync 2 PC Casa ↔ Ufficio).
 
 ---
 
