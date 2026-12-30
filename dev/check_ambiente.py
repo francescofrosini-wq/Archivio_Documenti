@@ -47,6 +47,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = PROJECT_ROOT / "dev" / "ambiente_versioni.json"
 LOCK_PATH = PROJECT_ROOT / "requirements.lock.txt"
 DEV_LOCK_PATH = PROJECT_ROOT / "dev" / "requirements-dev.lock.txt"
+GLOBAL_GOVERNANCE_REF = PROJECT_ROOT / "docs" / "governance" / "GLOBAL_GEMINI.md"
+GLOBAL_GOVERNANCE_LOCAL = Path.home() / ".gemini" / "GEMINI.md"
 RUNTIME_ROOT_PACKAGES = [
     "fastapi",
     "uvicorn",
@@ -258,6 +260,27 @@ def compute_file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def check_global_governance() -> Tuple[bool, str]:
+    """Confronta SHA-256 tra GLOBAL_GEMINI.md (in Git) e %USERPROFILE%\\.gemini\\GEMINI.md (locale)."""
+    if not GLOBAL_GOVERNANCE_REF.exists():
+        return True, "[INFO] Governance globale: file di riferimento docs/governance/GLOBAL_GEMINI.md non presente."
+    if not GLOBAL_GOVERNANCE_LOCAL.exists():
+        return (
+            False,
+            f"[DA RIALLINEARE] Governance globale mancante in {GLOBAL_GOVERNANCE_LOCAL} "
+            f"(copiare da {GLOBAL_GOVERNANCE_REF.relative_to(PROJECT_ROOT)}).",
+        )
+    ref_hash = compute_file_sha256(GLOBAL_GOVERNANCE_REF)
+    local_hash = compute_file_sha256(GLOBAL_GOVERNANCE_LOCAL)
+    if ref_hash == local_hash:
+        return True, f"[OK] Governance globale allineata (SHA-256: {ref_hash[:12]}...)."
+    return (
+        False,
+        f"[DA RIALLINEARE] Governance globale diversa! "
+        f"Git={ref_hash[:12]}... vs Locale={local_hash[:12]}... ({GLOBAL_GOVERNANCE_LOCAL}).",
+    )
+
+
 def detect_dev_tool_version(package_name: str) -> str:
     try:
         return importlib_metadata.version(package_name)
@@ -451,6 +474,14 @@ def cmd_verify(interactive: bool) -> int:
         print(f"{label:<16} | {r_ver or 'N/D':<18} | {l_ver or 'N/D':<18} | {status}")
 
     print("-" * 78)
+
+    gov_ok, gov_msg = check_global_governance()
+    print(gov_msg)
+    if not gov_ok:
+        print(
+            "   -> Esegui solo dopo verifica/AUTORIZZO: copia "
+            "docs\\governance\\GLOBAL_GEMINI.md in %USERPROFILE%\\.gemini\\GEMINI.md"
+        )
 
     if not outdated:
         print("[OK] Tutti i programmi principali di questo PC sono allineati o piu' recenti.")

@@ -36,7 +36,7 @@
 ## 3. Routine Apertura e Chiusura Sessione
 
 - **Prima apertura del giorno (`apri sessione`):**
-  1. Allineare Git (branch e pull) e verificare ambiente/postazione speculare (`dev/check_ambiente.py` o equivalente).
+  1. Allineare Git (branch e pull) e verificare ambiente/postazione speculare (`dev/check_ambiente.py --verifica`, incluso il controllo SHA-256 in sola lettura tra `docs/governance/GLOBAL_GEMINI.md` e `%USERPROFILE%\.gemini\GEMINI.md`).
   2. Leggere `STATO_CORRENTE.md` e presentare riepilogo breve.
   3. Mostrare un **Promemoria Obiettivo del Giorno** confrontato con la tabella di marcia del progetto (in `Archivio_Documenti`: riferimento `COM-07` in `docs/idee_e_promemoria.md`).
 - **Pausa (`pausa`):** aggiornare `STATO_CORRENTE.md` (eccezione consentita) lasciando pulito il punto di ripresa.
