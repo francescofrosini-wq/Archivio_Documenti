@@ -32,12 +32,13 @@ export function hasPendingRecoveryKey() {
   return Boolean(pendingRecoveryKeyInfo?.key);
 }
 
-function resetPanelTransientState({ clearRecovery = false, clearWarning = false } = {}) {
+function resetPanelTransientState({ clearRecovery = false, clearWarning = false, resetWizard = false } = {}) {
   showRotateBox = false;
   showMaintenanceBox = false;
   lastGcPreview = null;
   lastGcSummary = "";
   loadedHistoryItems = [];
+  if (resetWizard) wizardMode = "init";
   if (clearRecovery) pendingRecoveryKeyInfo = null;
   if (clearWarning) lastPersistentWarning = "";
 }
@@ -213,7 +214,7 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
     }
     const res = await apiPostJson("/api/sync-enc/folder", { sync_enc_folder: cleanVal });
     pendingFolderDraft = null;
-    resetPanelTransientState({ clearRecovery: false, clearWarning: true });
+    resetPanelTransientState({ clearRecovery: false, clearWarning: true, resetWizard: true });
     toast(cleanVal ? "Cartella Sync cifrata salvata" : "Cartella Sync cifrata scollegata");
     if (ctx.refreshStatus) await ctx.refreshStatus();
     await mountEncryptedSyncPanel(container, ctx, { initialStatus: res.status });
@@ -262,7 +263,7 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
         remember_local: Boolean(container.querySelector("#encInitRemember")?.checked),
         reset_local_link: Boolean(container.querySelector("#encInitResetLink")?.checked),
       });
-      resetPanelTransientState({ clearRecovery: false, clearWarning: true });
+      resetPanelTransientState({ clearRecovery: false, clearWarning: true, resetWizard: true });
       if (res.recovery_key) {
         pendingRecoveryKeyInfo = { key: res.recovery_key, env: res.env, vaultId: res.vault_id, source: "init", verified: false };
       }
@@ -287,7 +288,7 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
         remember_local: Boolean(container.querySelector("#encLinkRemember")?.checked),
         reset_local_link: Boolean(container.querySelector("#encLinkResetLink")?.checked),
       });
-      resetPanelTransientState({ clearRecovery: false, clearWarning: true });
+      resetPanelTransientState({ clearRecovery: false, clearWarning: true, resetWizard: true });
       if (res.warning) {
         lastPersistentWarning = res.warning;
         toast(res.warning);

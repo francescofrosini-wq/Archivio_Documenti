@@ -145,6 +145,60 @@ class TestMigrateLegacySync(unittest.TestCase):
         with self.assertRaises(MigrationError):
             run_migration(self.legacy_dir, self.target_dir, env="DEV", write=False)
 
+    def test_target_file_rejected_with_dedicated_message(self) -> None:
+        target_file = self._root / "not_a_dir.txt"
+        target_file.write_text("ciao", encoding="utf-8")
+        with self.assertRaises(MigrationError) as ctx:
+            run_migration(self.legacy_dir, target_file, env="DEV", write=False)
+        self.assertIn("file", str(ctx.exception).lower())
+
+    def test_removes_orphan_vault_on_failed_export_and_prints_export_missing_files(self) -> None:
+        from unittest import mock
+
+        orphan_target = self._root / "SyncApps_Orphan" / "DEV"
+        with mock.patch(
+            "dev.migrate_legacy_sync.export_encrypted_snapshot",
+            return_value={"ok": False, "message": "errore simulato"},
+        ):
+            with self.assertRaises(MigrationError):
+                run_migration(self.legacy_dir, orphan_target, env="DEV", write=True)
+        self.assertFalse((orphan_target / "sync_vault.json").exists())
+
+        import io
+        from contextlib import redirect_stdout
+
+        from dev.migrate_legacy_sync import main as migrate_main
+
+        ok_target = self._root / "SyncApps_MissingPrint" / "DEV"
+        fake_res = {
+            "mode": "WRITE",
+            "env": "DEV",
+            "kdf_mode": "RECOVERY_KEY_256",
+            "source_dir": str(self.legacy_dir),
+            "target_dir": str(ok_target),
+            "db_size_bytes": 100,
+            "integrity_ok": True,
+            "documents_count": 1,
+            "archive_files_count": 0,
+            "archive_total_bytes": 0,
+            "missing_archive_refs": [],
+            "manifest_present": False,
+            "manifest_checksum_ok": None,
+            "target_existing_artifacts": [],
+            "vault_id": "v-1",
+            "revision": 1,
+            "uploaded_blobs": 0,
+            "export_missing_files": ["2026/12/mancante.pdf"],
+            "recovery_key": None,
+        }
+        buf = io.StringIO()
+        with mock.patch("dev.migrate_legacy_sync.run_migration", return_value=fake_res), redirect_stdout(buf):
+            rc = migrate_main(
+                ["--source", str(self.legacy_dir), "--target", str(ok_target), "--env", "DEV", "--write"]
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("mancante.pdf", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -125,6 +125,8 @@ def validate_migration_paths(
 
     if not source_dir.exists() or not source_dir.is_dir():
         raise MigrationError(f"Cartella sorgente legacy non trovata: {source_dir}")
+    if target_dir.exists() and not target_dir.is_dir():
+        raise MigrationError(f"La destinazione target esiste ma è un file, non una cartella: {target_dir}")
 
     if _paths_overlap(source_dir, target_dir):
         raise MigrationError("La cartella target cifrata non può sovrapporsi alla cartella sorgente legacy.")
@@ -314,6 +316,7 @@ def run_migration(
             shutil.copy2(src_file, dst)
 
         set_paths(stage_paths)
+        vault_written = False
         try:
             db.init_db()
             # Ripulisce solo eventuali metadati legacy del PC sorgente prima del primo export cifrato
@@ -327,6 +330,7 @@ def run_migration(
             )
             target_dir.mkdir(parents=True, exist_ok=True)
             transport.write_vault(vault)
+            vault_written = True
             export_res = export_encrypted_snapshot(
                 transport,
                 vault_key,
@@ -337,11 +341,21 @@ def run_migration(
                 force_on_conflict=False,
             )
         except (VaultValidationError, SyncCryptoError, TransportError) as exc:
+            if vault_written:
+                try:
+                    (target_dir / "sync_vault.json").unlink(missing_ok=True)
+                except OSError:
+                    pass
             raise MigrationError(f"Errore durante la creazione del vault cifrato: {exc}") from exc
         finally:
             set_paths(prev_paths)
 
     if not export_res.get("ok"):
+        if vault_written:
+            try:
+                (target_dir / "sync_vault.json").unlink(missing_ok=True)
+            except OSError:
+                pass
         raise MigrationError(f"Export iniziale nel nuovo vault fallito: {export_res.get('message')}")
 
     summary.update(
@@ -351,6 +365,7 @@ def run_migration(
             "snapshot_id": export_res.get("snapshot_id"),
             "revision": export_res.get("revision"),
             "uploaded_blobs": export_res.get("uploaded_blobs"),
+            "export_missing_files": list(export_res.get("missing_files") or []),
             "recovery_key": generated_rk if mode_u == KDF_MODE_RECOVERY else None,
         }
     )
@@ -435,6 +450,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     print(f"[OK] Vault creato: id={res['vault_id']} | rev=#{res['revision']} | blob={res['uploaded_blobs']}")
+    export_missing = res.get("export_missing_files") or []
+    if export_missing:
+        print(f"[AVVISO] {len(export_missing)} allegati non inclusi nell'export cifrato (mancanti su disco):")
+        for item in export_missing[:10]:
+            print(f"  - {item}")
+        if len(export_missing) > 10:
+            print(f"  ... e altri {len(export_missing) - 10}.")
     if res.get("recovery_key"):
         print("\n[IMPORTANTE] Salva subito questa Recovery Key fuori dalla cartella cloud Sync (non verrà mostrata di nuovo):")
         print(f"  {res['recovery_key']}")
