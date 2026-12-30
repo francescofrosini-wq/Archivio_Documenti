@@ -131,7 +131,7 @@ export function renderWizardSection(st, wizardMode, cfgDis = "") {
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
             <label class="inline-row" style="gap:6px;cursor:pointer;">
-              <input type="checkbox" id="encInitRemember" name="encInitRemember" checked ${cfgDis} />
+              <input type="checkbox" id="encInitRemember" name="encInitRemember" ${cfgDis} />
               <span>Ricorda su questo PC con protezione <strong>Windows DPAPI</strong> (mai esportata nel cloud)</span>
             </label>
             <label class="inline-row" style="gap:6px;cursor:pointer;">
@@ -154,7 +154,7 @@ export function renderWizardSection(st, wizardMode, cfgDis = "") {
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
             <label class="inline-row" style="gap:6px;cursor:pointer;">
-              <input type="checkbox" id="encLinkRemember" name="encLinkRemember" checked ${cfgDis} />
+              <input type="checkbox" id="encLinkRemember" name="encLinkRemember" ${cfgDis} />
               <span>Ricorda su questo PC con protezione <strong>Windows DPAPI</strong> (mai esportata nel cloud)</span>
             </label>
             <label class="inline-row" style="gap:6px;cursor:pointer;">
@@ -186,7 +186,7 @@ export function renderUnlockSection(st) {
         <button type="submit" id="btnEncUnlockSubmit" class="primary sm">🔓 Sblocca vault</button>
       </div>
       <label class="inline-row" style="gap:6px;cursor:pointer;">
-        <input type="checkbox" id="encUnlockRemember" name="encUnlockRemember" checked />
+        <input type="checkbox" id="encUnlockRemember" name="encUnlockRemember" />
         <span class="hint">Ricorda su questo PC con protezione Windows DPAPI</span>
       </label>
     </form>
@@ -221,7 +221,7 @@ export function renderRotateSection(st, showRotateBox) {
       </div>
       <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
         <label class="inline-row" style="gap:6px;cursor:pointer;">
-          <input type="checkbox" id="encRotRemember" name="encRotRemember" checked />
+          <input type="checkbox" id="encRotRemember" name="encRotRemember" />
           <span class="hint">Aggiorna salvataggio locale Windows DPAPI</span>
         </label>
         <label class="inline-row" style="gap:6px;cursor:pointer;">
