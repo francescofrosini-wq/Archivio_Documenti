@@ -5,6 +5,7 @@ title [DEV - PROVA] Archivio Documenti Pro (Porta 8766)
 
 REM Isola completamente i dati di prova dai dati aziendali reali!
 set "ARCHIVIO_DATA_DIR=%LOCALAPPDATA%\ArchivioDocumentiPro_DEV"
+set "ARCHIVIO_PORT=8766"
 
 set "PY_EXE=python"
 if exist "%CD%\.venv\Scripts\python.exe" (
