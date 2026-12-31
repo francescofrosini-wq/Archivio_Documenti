@@ -1,12 +1,12 @@
 # Mappa Moduli, Dipendenze, Compatibilità & Salute — Archivio Documenti Pro
 
-> **Aggiornato il:** `2026-12-30 21:27` · **App:** `v0.1.4` · **Schema DB:** `v6` · **Stadio attivo:** `v0.1.1 (collaudo QA pre-v0.2.0)`
+> **Aggiornato il:** `2026-12-31 16:37` · **App:** `v0.1.5` · **Schema DB:** `v6` · **Stadio attivo:** `v0.1.1 (collaudo QA pre-v0.2.0)`
 > **Audit vulnerabilità (`pip-audit`):** `non richiesto (usa --with-audit)` · **Moduli attivi:** `8` · **Pianificati:** `9` · **Errori architetturali:** `0` · **Moduli con vulnerabilità:** `0`
 > *(Generato automaticamente da `dev/verifica_moduli.py` — strumento interno di officina, mai incluso nell'installer distribuito ai clienti.)*
 
 ---
 
-## 1. Moduli Attivi nel Codice (`v0.1.4`)
+## 1. Moduli Attivi nel Codice (`v0.1.5`)
 
 | Modulo | Versione | Stato Effettivo | Autonomo | Dipendenze | Retrocompatibile da | Compat. Sviluppo | Fascia | Vulnerabilità / Note |
 | :--- | :---: | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
@@ -103,4 +103,4 @@ flowchart LR
 
 ## 4. Esito Verifiche Automatiche (AST Import, Cicli & CVE)
 
-- ✅ **Tutto pulito:** zero dipendenze nascoste, zero dipendenze circolari, zero file non mappati e zero vulnerabilità rilevate.
+- ⚠️ **AVVISO:** File codice non ancora assegnati ad alcun modulo: backend/ingestion/fatturapa_parser.py

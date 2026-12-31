@@ -4,6 +4,14 @@ Tutte le modifiche rilevanti del progetto vengono annotate qui in italiano chiar
 
 ---
 
+## [0.1.5] — 2026-12-31 (Sync Cifrato Zero-Knowledge 2 PC & Base Lettore Locale FatturaPA XML/P7M)
+### Aggiunto e migliorato
+- **Sync 2 PC Cifrato End-to-End *Zero-Knowledge* (`COM-36`):** nuovo canale cifrato (`AES-256-GCM`, `Argon2id`/`HKDF`, `AAD` vincolante, recovery key 256-bit, controllo anti-rollback manifest/schema, protezione RAM/DPAPI e pannello dedicato in `/impostazioni` con blocchi anti-sovrapposizione percorsi). Collaudato dal vivo su `DEV 8766` (`CASA ↔ UFFICIO`) e blindato con doppio audit indipendente `COM-21`.
+- **Base Lettore Locale FatturaPA XML/P7M (`V02-01`):** importazione locale a costo AI `0 €` di fatture `.xml`/`.p7m` (testata, righe, IVA, squadratura `0,00 €`), abilitazione upload `.xml`/`.p7m` nel frontend e scarto locale `FileMetadati` SDI.
+- **Qualità e ambiente Windows:** convertito `installer/setup_venv.bat` in `CRLF` (`test_windows_batch_safety.py`), aggiunti test di resilienza/concorrenza/limiti risorse (`201 passed`) e aggiornate note strategiche/collaudo in `docs/idee_e_promemoria.md`.
+
+---
+
 ## [0.1.4] — 2026-12-29 (Reset, Sync Multi-PC, Chiave AI in Ingresso, Codice Plico & Fix Smart Merge Multi-Pagina)
 ### Corretto e migliorato
 - **Reset Archivio più chiaro e completo:** pulisce anche `document_snapshots`, usa `withBusy` e `try/catch` con toast d'errore esplicito, ricarica la tabella log dopo il reset e avvisa che i PDF già archiviati su disco e la cartella Sync condivisa restano intatti.

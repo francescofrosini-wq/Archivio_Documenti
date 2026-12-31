@@ -1120,26 +1120,47 @@
       "manual_exclude_min": 0.0,
       "note": "",
       "active_min": 19.2
+    },
+    "6e060c33-b116-4e85-90dd-bff08405a6b7": {
+      "session_id": "6e060c33-b116-4e85-90dd-bff08405a6b7",
+      "short_id": "6e060c33",
+      "date": "2026-12-31",
+      "start_local": "2026-12-31 16:24",
+      "end_local": "2026-12-31 16:30",
+      "pc": "UFFICIO",
+      "model": "Gemini Hydrogen (Medium)",
+      "user_messages": 6,
+      "user_min": 4.4,
+      "ai_min": 1.5,
+      "pause_min": 0.0,
+      "ai_calls_main": 16,
+      "ai_calls_subagents": 0,
+      "input_tokens": 79501,
+      "cache_read_tokens": 611097,
+      "output_tokens": 9924,
+      "manual_exclude_min": 0.0,
+      "note": "",
+      "active_min": 5.9
     }
   },
   "git_summary": {
-    "total_commits": 95,
+    "total_commits": 100,
     "by_category": {
       "FUNZIONI": {
-        "commits": 17,
-        "lines_added": 16689
+        "commits": 18,
+        "lines_added": 17843
       },
       "BUGFIX": {
-        "commits": 20,
-        "lines_added": 6622
+        "commits": 23,
+        "lines_added": 7111
       },
       "TEST_QA": {
         "commits": 9,
         "lines_added": 11900
       },
       "INFRA": {
-        "commits": 13,
-        "lines_added": 7625
+        "commits": 14,
+        "lines_added": 8157
       },
       "ANALISI_DOCS": {
         "commits": 36,
@@ -1185,20 +1206,20 @@
       },
       {
         "date": "2026-12-31",
-        "commits": 4,
-        "code_added": 3004,
-        "cum_code_est": 27756
+        "commits": 9,
+        "code_added": 4503,
+        "cum_code_est": 29154
       }
     ],
     "snapshot": {
-      "backend_lines": 14253,
-      "frontend_lines": 6532,
-      "tests_lines": 7849,
+      "backend_lines": 15111,
+      "frontend_lines": 6547,
+      "tests_lines": 8385,
       "installer_lines": 238,
-      "app_files": 101,
-      "test_methods": 191,
-      "total_code_lines": 28872
+      "app_files": 104,
+      "test_methods": 200,
+      "total_code_lines": 30281
     }
   },
-  "updated_at": "2026-12-31T01:05:51"
+  "updated_at": "2026-12-31T16:30:02"
 }

@@ -50,7 +50,8 @@ class TestV014Patch(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_version_is_014(self) -> None:
-        self.assertEqual(APP_VERSION, "0.1.4")
+        parts = tuple(int(p) for p in APP_VERSION.split("."))
+        self.assertGreaterEqual(parts, (0, 1, 4))
 
     def test_reset_database_clears_document_snapshots_and_mentions_files_intact(self) -> None:
         pdf_path = get_paths().archive_dir / "DDT" / "2026" / "12" / "FORN" / "DDT_1.pdf"

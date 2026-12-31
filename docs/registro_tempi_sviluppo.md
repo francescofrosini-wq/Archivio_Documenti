@@ -1,6 +1,6 @@
 # Registro Automatico Tempi, Risorse Gemini, Crescita & Costi — Archivio Documenti Pro
 
-> **Aggiornato il:** `2026-12-31 01:05` · **Soglia pausa automatica:** `20 min` · **Cruscotto grafico locale:** `dev/dashboard_tempi.html`
+> **Aggiornato il:** `2026-12-31 16:30` · **Soglia pausa automatica:** `20 min` · **Cruscotto grafico locale:** `dev/dashboard_tempi.html`
 > *(Generato automaticamente da `dev/report_tempi_risorse.py` — file di officina, mai incluso nell'installer distribuito ai clienti.)*
 
 ---
@@ -9,13 +9,13 @@
 
 | Indicatore | Valore reale | Dettaglio |
 | :--- | :---: | :--- |
-| **Tempo Attivo Totale** | **`39.62 h`** (`2377.3 min`) | **Tuo:** `1902.6 min` (80.0%) · **AI + Subagent:** `474.7 min` (20.0%) |
+| **Tempo Attivo Totale** | **`39.72 h`** (`2383.2 min`) | **Tuo:** `1907.0 min` (80.0%) · **AI + Subagent:** `476.2 min` (20.0%) |
 | **Pause / Assenze escluse (`>20 min`)** | **`4703.4 min`** | Escluse in automatico (+ `0.0 min` rettifiche manuali) |
-| **Risorse Gemini (Chat + Subagent)** | **`3231` chiamate** | Nuovi: `28,188,923` · Cache: `480,678,065` · Generati: `4,141,646` token |
-| **Crescita Software Reale** | **`28,872` righe** | `101` file (`backend`: 14,253, `frontend`: 6,532, `tests`: 7,849, `191` test) |
-| **Costo Sostenuto Stimato (Tu + AI)** | **`€ 1,683.87`** | Tempo (`€ 40/h`): `€ 1,584.87` · AI (`€ 22/m`): `€ 22.00` · API/Extra: `€ 77.00` |
-| **Confronto Sviluppo Esterno (`€ 65/h`)** | **`€ 7,726.23`** | Stima equivalente affidando a tecnico esterno (3.0x ore) |
-| **Costo Medio per 1.000 righe di codice** | **`€ 58.32`** | Indicatore storico di efficienza (migliora con tutte le sessioni Casa+Ufficio) |
+| **Risorse Gemini (Chat + Subagent)** | **`3247` chiamate** | Nuovi: `28,268,424` · Cache: `481,289,162` · Generati: `4,151,570` token |
+| **Crescita Software Reale** | **`30,281` righe** | `104` file (`backend`: 15,111, `frontend`: 6,547, `tests`: 8,385, `200` test) |
+| **Costo Sostenuto Stimato (Tu + AI)** | **`€ 1,687.80`** | Tempo (`€ 40/h`): `€ 1,588.80` · AI (`€ 22/m`): `€ 22.00` · API/Extra: `€ 77.00` |
+| **Confronto Sviluppo Esterno (`€ 65/h`)** | **`€ 7,745.40`** | Stima equivalente affidando a tecnico esterno (3.0x ore) |
+| **Costo Medio per 1.000 righe di codice** | **`€ 55.74`** | Indicatore storico di efficienza (migliora con tutte le sessioni Casa+Ufficio) |
 
 ---
 
@@ -26,16 +26,16 @@ xychart-beta
     title "Commit reali per categoria di lavoro"
     x-axis ["Nuove Funzioni", "Risoluzione Problemi", "Test & Collaudo QA", "Infrastruttura & Build", "Analisi, Strategia & Docs"]
     y-axis "Commit" 0 --> 38
-    bar [17, 20, 9, 13, 36]
+    bar [18, 23, 9, 14, 36]
 ```
 
 | Categoria | Commit reali | Peso % | Righe aggiunte |
 | :--- | :---: | :---: | :---: |
-| **Nuove Funzioni** | `17` | `17.9%` | `16,689` |
-| **Risoluzione Problemi** | `20` | `21.1%` | `6,622` |
-| **Test & Collaudo QA** | `9` | `9.5%` | `11,900` |
-| **Infrastruttura & Build** | `13` | `13.7%` | `7,625` |
-| **Analisi, Strategia & Docs** | `36` | `37.9%` | `10,201` |
+| **Nuove Funzioni** | `18` | `18.0%` | `17,843` |
+| **Risoluzione Problemi** | `23` | `23.0%` | `7,111` |
+| **Test & Collaudo QA** | `9` | `9.0%` | `11,900` |
+| **Infrastruttura & Build** | `14` | `14.0%` | `8,157` |
+| **Analisi, Strategia & Docs** | `36` | `36.0%` | `10,201` |
 
 ---
 
@@ -45,11 +45,11 @@ xychart-beta
 
 | Release futura | Contenuto principale | Ore stimate | di cui Funzioni | di cui Fix + Test | Costo Tu + AI | Equivalente Esterno |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`v0.2.0`** | FatturaPA XML/P7M, Watch Folder & Email/PEC | `47.5 h` | `8.5 h` | `14.5 h` | **`€ 1,913.20`** | `€ 9,262.50` |
-| **`v0.3.0`** | Riconciliazione Avanzata, Articoli & Bobine | `51.5 h` | `9.2 h` | `15.8 h` | **`€ 2,074.30`** | `€ 10,042.50` |
-| **`v0.4.0`** | Cantieri/Commesse & Offerte/Listini | `55.4 h` | `9.9 h` | `17.0 h` | **`€ 2,231.40`** | `€ 10,803.00` |
-| **`v0.5.0`** | Esportazioni Avanzate & Scalabilita DB | `43.6 h` | `7.8 h` | `13.3 h` | **`€ 1,756.10`** | `€ 8,502.00` |
-| **`v1.0.0`** | Blindatura, Licenze, Pagamenti & Rilascio Commerciale | `63.4 h` | `11.3 h` | `19.4 h` | **`€ 2,553.60`** | `€ 12,363.00` |
+| **`v0.2.0`** | FatturaPA XML/P7M, Watch Folder & Email/PEC | `47.6 h` | `8.6 h` | `15.2 h` | **`€ 1,917.20`** | `€ 9,282.00` |
+| **`v0.3.0`** | Riconciliazione Avanzata, Articoli & Bobine | `51.6 h` | `9.3 h` | `16.5 h` | **`€ 2,078.30`** | `€ 10,062.00` |
+| **`v0.4.0`** | Cantieri/Commesse & Offerte/Listini | `55.6 h` | `10.0 h` | `17.8 h` | **`€ 2,239.40`** | `€ 10,842.00` |
+| **`v0.5.0`** | Esportazioni Avanzate & Scalabilita DB | `43.7 h` | `7.9 h` | `14.0 h` | **`€ 1,760.10`** | `€ 8,521.50` |
+| **`v1.0.0`** | Blindatura, Licenze, Pagamenti & Rilascio Commerciale | `63.5 h` | `11.4 h` | `20.3 h` | **`€ 2,557.60`** | `€ 12,382.50` |
 
 ---
 
@@ -108,3 +108,4 @@ xychart-beta
 | 2026-12-31 | `CASA` | `475fc021` | Gemini Helium (XHigh) | `12.8` | `10.4` | **`23.2`** | `0.0` | `44+40` | `1,066,403` / `9,932,579` / `239,414` |
 | 2026-12-31 | `CASA` | `37b280b6` | Gemini Helium (XHigh) | `12.8` | `8.8` | **`21.6`** | `0.0` | `48+41` | `942,823` / `11,299,190` / `277,418` |
 | 2026-12-31 | `CASA` | `b32b212c` | Gemini Helium (XHigh) | `3.7` | `5.9` | **`9.6`** | `0.0` | `31+14` | `561,036` / `5,286,153` / `171,342` |
+| 2026-12-31 | `UFFICIO` | `6e060c33` | Gemini Hydrogen (Medium) | `4.4` | `1.5` | **`5.9`** | `0.0` | `16+0` | `79,501` / `611,097` / `9,924` |

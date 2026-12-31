@@ -17,7 +17,7 @@
 - **Aggiornato:** `2026-12-31 15:55` (`UFFICIO` — **Fix `CRLF` `setup_venv.bat` (`pytest 201/201`), sbloccato upload frontend `.xml`/`.p7m`, collaudo reale FatturaPA XML (`Doc #54` `OK`, `0,00 €`) + Sync inverso `UFFICIO → CASA` riuscito**)
 - **Branch attivo:** `feat/sync-cifrato` (`HEAD=0d7c4f03e88a23c670f2b08798c1376cb839954a`, allineato a `origin/feat/sync-cifrato`)
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
-- **Quota / Semaforo:** **`🟢 VERDE` (mirato)** *(rilevazione `2026-12-31 14:50` — Gemini: settimanale `28% left` [reset `1d 8h`], 5h `92% left` [reset `3h 55m`]; Claude/GPT: settimanale `37% left` [reset `3d 4h`], 5h `100% left`; crediti AI non visibili nello screenshot)*
+- **Quota / Semaforo:** **`🟢 VERDE` (mirato)** *(rilevazione `2026-12-31 16:24` — Gemini: settimanale `28% left` [reset `1d 6h`], 5h `88% left` [reset `2h 21m`]; Claude/GPT: settimanale `37% left` [reset `3d 3h`], 5h `100% left`; `Available AI credits: 4318`, overages OFF)*
 - **Stato test & qualità (`UFFICIO` `2026-12-31 14:52`):** **`Ruff`: All checks passed!** · **`check_frontend_js.py`: 17/17 OK** · **`pytest`: `201 passed, 1 warning`** (`30.19s` — `installer\setup_venv.bat` convertito in `CRLF`) · **Governance `2026-12-30.2`: `CONGELATA`.**
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** *(o **`Gemini Hydrogen (Medium)`**)* per fix `CRLF` `setup_venv.bat` + collaudo inverso `DEV` (`UFFICIO → CASA`) e FatturaPA (`V02-01`).
