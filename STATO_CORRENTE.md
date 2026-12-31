@@ -7,25 +7,39 @@
 ---
 
 ## 🔁 Passaggio PC
-- **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il 2026-12-31)*
-- **Branch / Commit:** `feat/sync-cifrato` / `769719ec6b6284a0c6103eefc887bd66b7402afc` *(allineato a `origin/feat/sync-cifrato`; codice pulito, aggiornato solo questo memo)*
-- **Azioni extra fuori Git:**
-  1. **Su `PC Ufficio`:** dopo `git pull`, eseguire `--verifica` (anti-downgrade) → backup `.bak` → **`AUTORIZZO`** → copiare `docs\governance\GLOBAL_GEMINI.md` (`2026-12-30.2`) in `%USERPROFILE%\.gemini\GEMINI.md` → `--verifica` (`exit 0`).
+- **Ultimo PC:** `UFFICIO` *(valore reale `$env:COMPUTERNAME` rilevato il 2026-12-31)*
+- **Branch / Commit:** `feat/sync-cifrato` / `0d7c4f03e88a23c670f2b08798c1376cb839954a` *(allineato a `origin/feat/sync-cifrato`; codice pulito, aggiornato solo questo memo in locale)*
+- **Azioni extra fuori Git:** nessuna *(su `UFFICIO` allineati `C:\Users\franc\.gemini\GEMINI.md` `2026-12-30.2` con backup `.bak`, Python `3.14.11` e Node.js LTS `26.15.1` → `check_ambiente.py --verifica` `exit 0`)*.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2026-12-31 06:36` (`CASA` — **Chiusi in locale tutti gli 8 punti `🟡 MEDIO` di codice + test rafforzati emersi dal ricontrollo `COM-21` delta: `191 passed`, `Ruff` pulito, `JS 17/17 OK`; pronto per commit/push e collaudo `DEV 8766`**)
-- **Branch attivo:** `feat/sync-cifrato` (`HEAD=769719ec6b6284a0c6103eefc887bd66b7402afc`, pushato su `origin/feat/sync-cifrato`)
+- **Aggiornato:** `2026-12-31 15:55` (`UFFICIO` — **Fix `CRLF` `setup_venv.bat` (`pytest 201/201`), sbloccato upload frontend `.xml`/`.p7m`, collaudo reale FatturaPA XML (`Doc #54` `OK`, `0,00 €`) + Sync inverso `UFFICIO → CASA` riuscito**)
+- **Branch attivo:** `feat/sync-cifrato` (`HEAD=0d7c4f03e88a23c670f2b08798c1376cb839954a`, allineato a `origin/feat/sync-cifrato`)
 - **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
-- **Quota / Semaforo:** **`VERDE` (mirato)** *(letta da screenshot `2026-12-31 06:17`: Gemini sett. **`35%`** rinnovo `1g 16h`, 5h **`100%`**; Claude/GPT sett. **`37%`** rinnovo `3g 13h`, 5h **`100%`**; `Enable AI credit overages` **spento** — ok sviluppo e audit mirato `COM-21` delta; prudenza su ricerche estese)*
-- **Stato test & qualità:** **`191 passed, 1 warning`** (`32.85s`) · **`Ruff`: All checks passed!** · **`check_frontend_js.py`: 17/17 OK** *(da ultima esecuzione `2026-12-31 06:36`)* · **Governance `2026-12-30.2`: `CONGELATA`.**
+- **Quota / Semaforo:** **`🟢 VERDE` (mirato)** *(rilevazione `2026-12-31 14:50` — Gemini: settimanale `28% left` [reset `1d 8h`], 5h `92% left` [reset `3h 55m`]; Claude/GPT: settimanale `37% left` [reset `3d 4h`], 5h `100% left`; crediti AI non visibili nello screenshot)*
+- **Stato test & qualità (`UFFICIO` `2026-12-31 14:52`):** **`Ruff`: All checks passed!** · **`check_frontend_js.py`: 17/17 OK** · **`pytest`: `201 passed, 1 warning`** (`30.19s` — `installer\setup_venv.bat` convertito in `CRLF`) · **Governance `2026-12-30.2`: `CONGELATA`.**
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
-- **Modello consigliato per prossimo blocco:** **`Gemini Helium (Low)`** *(commit/push + collaudo reale guidato `DEV 8766`)* oppure **`Gemini Helium (XHigh)`** *(solo se si vuole un ricontrollo `COM-21` delta sul nuovo commit prima del merge/`v0.2.0`)*
+- **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** *(o **`Gemini Hydrogen (Medium)`**)* per fix `CRLF` `setup_venv.bat` + collaudo inverso `DEV` (`UFFICIO → CASA`) e FatturaPA (`V02-01`).
 
 ---
 
-## ✅ Chiuso / Diagnosi fatta (`2026-12-31`)
+## ✅ Chiuso / Diagnosi fatta (`2026-12-31` pomeriggio — `UFFICIO`)
+- **Collaudo reale FatturaPA `.xml` + Sync inverso `UFFICIO → CASA` (`DEV 8766` — `2026-12-31` pomeriggio):**
+  - Risolto blocco frontend che filtrava solo `.pdf` in [app.js](frontend/js/app.js) e [inbox_view.js](frontend/js/views/inbox_view.js) (`accept=".pdf,.xml,.p7m,..."`, `17/17` JS OK, `12 passed`).
+  - Importata in locale a costo AI `0 €` FatturaPA `.xml` reale (`Doc #54` `CAPECCHI MASSIMILIANO` `2026/FE05332/10871`, `97,54 €` + `21,46 €` = `119,00 €`, `stato: OK`, `squadratura: 0.00 €`); file `FileMetadati` SDI scartati in locale senza chiamare AI.
+  - Eseguito con successo al primo colpo **`⬆️ Invia modifiche`** (`UFFICIO → CASA`) su `/impostazioni`; server `DEV 8766` spento.
+  - Annotati in [docs/idee_e_promemoria.md](docs/idee_e_promemoria.md) i riscontri reali **`MIG-19`..`MIG-22`** (supporto `.zip`, precontrollo incrementale + `FileMetadati`, anteprima/stampa XML affiancata, `In modifica` vs `OK` + `Bobina` condizionale + Tab `/documenti`).
+- **Allineamento postazione `UFFICIO` completato (`exit 0`):**
+  - Passaggio da `fix/v0.1.4` a `feat/sync-cifrato` (`0d7c4f0`).
+  - Copiato `docs\governance\GLOBAL_GEMINI.md` (`2026-12-30.2`) in `%USERPROFILE%\.gemini\GEMINI.md` (con backup `.bak`), aggiornati Python (`3.14.11`) e Node.js LTS (`26.15.1`) → `check_ambiente.py --verifica` **`exit 0`**.
+- **Collaudo reale `DEV 8766` riuscito (`CASA → UFFICIO`):**
+  - Verifica Chrome senza errori JS su `/impostazioni`, `/ingresso`, `/documenti` ([recording.mp4](file:///C:/Users/franc/.gemini/antigravity/brain/e7f12057-10dd-47fc-a3e5-e1d5d8955181/recording.mp4)).
+  - Verificati dal vivo i blocchi anti-sovrapposizione percorsi tra Sezione 4 (spostata su `...\TEST_DEV`) e Sezione 4b (`Z:\Lavoro Dropbox\SyncApps\ArchivioDocumentiPro\DEV`).
+  - Sbloccato vault `DEV` (`c7a23d8d-...`, `RECOVERY_KEY_256` da RoboForm) e completato `⬇️ Ricevi aggiornamenti` → **`🟢 ALLINEATO`** (`revisione #1`, `23` documenti, `CASA-1a3e3adc` → `UFFICIO-bcf61727`).
+  - Individuata la causa della barra rossa in Chrome che copriva le notifiche: estensione dismessa **`HTTPS Everywhere`**.
+
+## ✅ Chiuso / Diagnosi fatta (`2026-12-31` mattina — `CASA`)
 - **Micro-patch dei 9 `🟡 MEDIO` (committata e pushata in `769719e` su `origin/feat/sync-cifrato`):**
   - **`N1` (`manager.py`):** rimosso `local_state.last_revision == 0 or` (ora richiede `local_state.last_revision > 0`) e rimosso `and not recovering_mismatch` dal ricontrollo anti-race pre-publish.
   - **`N2` (`manager.py`, `manager_import.py`):** esteso `try/except (TransportError, sqlite3.Error, OSError, RuntimeError, ValueError)` a `snapshot_exists`, hash DB/file, backup preventivo, export regole, `create_sanitized_db_and_hash`, `tmp_plain.write_bytes` e salvataggio stato post-import.
@@ -54,11 +68,10 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Commit + Push** su `origin/feat/sync-cifrato` dei 16 file patchati (+ scelta se includere i 5 file di chiusura sessione del `31/12` `01:06`).
-2. **Fascia `11:00–12:30`:** **collaudo reale `DEV 8766`** (Sync cifrato + errore rete UI) — poi pomeriggio `14:00–18:30` merge `v0.1.4` e avvio `V02-01` FatturaPA XML/P7M.
+1. **Su `CASA` (`DEV 8766`):** eseguire `git pull` su `feat/sync-cifrato` e cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della nuova FatturaPA (`Doc #54`) inviata da `UFFICIO`.
+2. **Definire e pianificare i nuovi punti `MIG-19`..`MIG-22`** emersi dal collaudo reale prima di chiudere `v0.2.0` (e valutare eventuale merge `feat/sync-cifrato` / `v0.1.4`).
 
 ---
 
 ## ❓ Decisioni aperte
-1. Vuoi fare subito **`git commit` + `git push`** su `feat/sync-cifrato` (previo **`AUTORIZZO`** su un'anteprima con solo i 16 file codice/test oppure anche i file di chiusura sessione)?
-2. Siamo pronti a passare alle `11:00` al **collaudo reale `DEV 8766`** (`Gemini Helium (Low)`)?
+1. Nella nuova chat: partire dal test di ricezione su `CASA` (`⬇️ Ricevi aggiornamenti`) oppure dalla progettazione di `MIG-19`..`MIG-22`?

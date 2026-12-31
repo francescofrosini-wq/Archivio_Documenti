@@ -45,6 +45,8 @@ function syncPrecheckGuards(ctx) {
 
 function pdfKindLabel(raw) {
   const k = String(raw || "").toUpperCase();
+  if (k === "FATTURAPA_XML") return "FatturaPA XML";
+  if (k === "FATTURAPA_P7M") return "FatturaPA P7M";
   if (k === "PDF_NATIVO" || k === "PDF") return "PDF nativo";
   if (k === "SCANSIONE") return "Scansione";
   if (k === "MISTO") return "Misto";
@@ -88,16 +90,16 @@ export async function renderInboxView(root, ctx) {
       </div>
     </div>
 
-    <div id="inboxDropzone" class="dropzone-card" role="button" tabindex="0" aria-label="Carica PDF">
+    <div id="inboxDropzone" class="dropzone-card" role="button" tabindex="0" aria-label="Carica PDF, XML o P7M">
       <div class="dropzone-compact-main">
         <span class="dropzone-compact-ico">📄</span>
         <div>
-          <span class="dropzone-compact-title">Carica uno o più PDF</span>
-          <span class="hint"> · Clicca o trascina i file ovunque nella finestra (precontrollo locale gratuito prima di Gemini Flash)</span>
+          <span class="dropzone-compact-title">Carica uno o più PDF, XML o P7M</span>
+          <span class="hint"> · Clicca o trascina i file ovunque nella finestra (lettura XML/P7M e precontrollo locale gratuiti)</span>
         </div>
       </div>
-      <span class="btn-inline sm primary dropzone-compact-cta">Scegli PDF</span>
-      <input id="batchUploadInput" type="file" accept="application/pdf" multiple class="hidden" />
+      <span class="btn-inline sm primary dropzone-compact-cta">Scegli file</span>
+      <input id="batchUploadInput" type="file" accept=".pdf,.xml,.p7m,application/pdf,application/xml,text/xml" multiple class="hidden" />
     </div>
 
     <div id="precheckPanel" class="panel ${precheckData ? "" : "hidden"}" style="border-left:4px solid var(--primary);"></div>

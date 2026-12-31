@@ -421,8 +421,17 @@ function initSidebarAndGlobals() {
     hideDragOverlay();
     if (!isFileDrag(e)) return;
     e.preventDefault();
-    const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
-    if (!files.length) return;
+    const dropped = Array.from(e.dataTransfer?.files || []);
+    const files = dropped.filter((f) => {
+      const name = String(f?.name || "").toLowerCase();
+      return name.endsWith(".pdf") || name.endsWith(".xml") || name.endsWith(".p7m");
+    });
+    if (!files.length) {
+      if (dropped.length) {
+        toast("Formato non supportato: carica file PDF, XML o P7M.");
+      }
+      return;
+    }
     if (currentRoute?.name !== "inbox") {
       const moved = await navigate("/ingresso");
       if (!moved) return;
