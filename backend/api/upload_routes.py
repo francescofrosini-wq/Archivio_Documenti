@@ -61,34 +61,59 @@ router = APIRouter(prefix="/api", tags=["upload-queue"])
 _WORKER_LOCK = threading.Lock()
 _WORKER_RUNNING = False
 _WORKER_RERUN_REQUESTED = False
+_WORKER_RERUN_OPTS: Optional[tuple[bool, bool, str, bool]] = None
 _STOP_EVENT = threading.Event()
 
 
 def _claim_sync_worker() -> bool:
     """Riserva l'esecuzione esclusiva della coda per chiamate sync_mode=True (zero collisioni col worker)."""
-    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
+    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED, _WORKER_RERUN_OPTS
     with _WORKER_LOCK:
         if _WORKER_RUNNING:
             return False
         clear_queue_stop()
         _WORKER_RUNNING = True
         _WORKER_RERUN_REQUESTED = False
+        _WORKER_RERUN_OPTS = None
         return True
 
 
 def _release_sync_worker() -> None:
-    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
+    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED, _WORKER_RERUN_OPTS
     with _WORKER_LOCK:
         should_rerun = _WORKER_RERUN_REQUESTED and not is_queue_stop_requested()
+        rerun_opts = _WORKER_RERUN_OPTS
         _WORKER_RUNNING = False
         _WORKER_RERUN_REQUESTED = False
-    if should_rerun and int(get_queue_counts().get("in_coda") or 0) > 0:
-        start_queue_worker_if_needed()
+        _WORKER_RERUN_OPTS = None
+    if not should_rerun:
+        return
+    try:
+        pending = int(get_queue_counts().get("in_coda") or 0)
+    except Exception as exc:
+        add_log("WARN", "JOB_QUEUE", f"Impossibile verificare job in coda dopo upload sincrono: {exc}")
+        return
+    if pending > 0:
+        if rerun_opts is not None:
+            f_pro, s_scan, i_mode, d_blank = rerun_opts
+            start_queue_worker_if_needed(
+                force_pro=f_pro,
+                split_scanned=s_scan,
+                intake_mode=i_mode,
+                discard_blank=d_blank,
+                _preserve_stop=True,
+            )
+        else:
+            start_queue_worker_if_needed(_preserve_stop=True)
 
 
 def request_queue_stop() -> None:
     """Attiva lo stop morbido cooperativo: la coda si fermerà prima del file successivo."""
-    _STOP_EVENT.set()
+    global _WORKER_RERUN_REQUESTED, _WORKER_RERUN_OPTS
+    with _WORKER_LOCK:
+        _STOP_EVENT.set()
+        _WORKER_RERUN_REQUESTED = False
+        _WORKER_RERUN_OPTS = None
 
 
 def clear_queue_stop() -> None:
@@ -520,17 +545,24 @@ def start_queue_worker_if_needed(
     split_scanned: bool = True,
     intake_mode: str = "AUTO",
     discard_blank: bool = True,
+    *,
+    _preserve_stop: bool = False,
 ) -> bool:
     """Avvia un worker background singolo (con flag rerun anti lost-wakeup se già in chiusura)."""
-    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
+    global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED, _WORKER_RERUN_OPTS
     with _WORKER_LOCK:
+        if _preserve_stop and is_queue_stop_requested():
+            return False
         if _WORKER_RUNNING:
             if not is_queue_stop_requested():
                 _WORKER_RERUN_REQUESTED = True
+                _WORKER_RERUN_OPTS = (force_pro, split_scanned, intake_mode, discard_blank)
             return False
-        clear_queue_stop()
+        if not _preserve_stop:
+            clear_queue_stop()
         _WORKER_RUNNING = True
         _WORKER_RERUN_REQUESTED = False
+        _WORKER_RERUN_OPTS = None
 
     def _run() -> None:
         global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED

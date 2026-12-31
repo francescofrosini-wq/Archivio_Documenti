@@ -380,11 +380,28 @@ def _export_encrypted_snapshot_locked(
     except TransportError as exc:
         add_log("WARN", "SYNC_ENC", f"Pulizia storico history/ saltata dopo export rev #{revision}: {exc}")
 
-    save_local_sync_state(LocalSyncState(
-        vault_id=vault_id, env=active_env, last_snapshot_id=snapshot_id,
-        last_parent_snapshot_id=parent_id or "", last_revision=revision,
-        last_db_content_hash=db_content_hash, last_utc=created_utc,
-    ))
+    try:
+        save_local_sync_state(LocalSyncState(
+            vault_id=vault_id, env=active_env, last_snapshot_id=snapshot_id,
+            last_parent_snapshot_id=parent_id or "", last_revision=revision,
+            last_db_content_hash=db_content_hash, last_utc=created_utc,
+        ))
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        bak_name = backup.name if backup else "N/D"
+        err_msg = (
+            f"Revisione #{revision} già pubblicata nella cartella Sync, ma aggiornamento stato locale "
+            f"fallito (backup: {bak_name}): {exc}. Esegui 'Verifica ora' prima di un nuovo invio."
+        )
+        add_log("WARN", "SYNC_ENC", err_msg)
+        return {
+            "ok": False,
+            "state": STATE_INCOMPATIBLE,
+            "published": True,
+            "snapshot_id": snapshot_id,
+            "revision": revision,
+            "backup": backup.name if backup else None,
+            "message": err_msg,
+        }
     msg = f"Sync cifrato esportato (revisione #{revision}, {uploaded_blobs} nuovi blob, {len(meta_files)} allegati)."
     if missing_files:
         msg += f" ATTENZIONE: {len(missing_files)} allegati referenziati nel DB mancano su disco."

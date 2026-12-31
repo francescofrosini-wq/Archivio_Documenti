@@ -164,11 +164,18 @@ def test_blocco2_scan_quality_rgba_transparent_and_16bit_luma() -> None:
 
 
 def test_nb3_scan_quality_alpha_float_nan_and_16bit_variants() -> None:
-    # PA e RGBa trasparenti -> compositati su bianco (non SCURA)
+    def _pixels(img: Image.Image) -> list[int]:
+        return list(img.get_flattened_data() if hasattr(img, "get_flattened_data") else img.getdata())
+
+    # PA e RGBa trasparenti -> compositati su bianco; opachi neri -> nero (0)
     pa = Image.new("PA", (20, 20), color=(0, 0))
     assert scan_quality._image_to_grayscale_l(pa).getextrema() == (255, 255)
+    pa_opaque = Image.new("PA", (20, 20), color=(0, 255))
+    assert scan_quality._image_to_grayscale_l(pa_opaque).getextrema() == (0, 0)
     rgba_pm = Image.new("RGBa", (20, 20), color=(0, 0, 0, 0))
     assert scan_quality._image_to_grayscale_l(rgba_pm).getextrema() == (255, 255)
+    rgba_opaque = Image.new("RGBa", (20, 20), color=(0, 0, 0, 255))
+    assert scan_quality._image_to_grayscale_l(rgba_opaque).getextrema() == (0, 0)
 
     # F uniforme 1.0 -> bianco (255), F uniforme 0.0 -> nero (0)
     f_white = Image.new("F", (10, 10), color=1.0)
@@ -182,17 +189,38 @@ def test_nb3_scan_quality_alpha_float_nan_and_16bit_variants() -> None:
     _lo, hi = scan_quality._image_to_grayscale_l(f_low).getextrema()
     assert hi < 10
 
-    # F con NaN / Inf: nessun crash e pixel non finiti gestiti in sicurezza
+    # F con NaN / Inf: tutti i pixel verificati (0, 0, 128, 255)
     f_nan = Image.new("F", (2, 2))
     f_nan.putdata([float("nan"), float("inf"), 0.5, 1.0])
     out_nan = scan_quality._image_to_grayscale_l(f_nan)
     assert out_nan.mode == "L"
-    nan_pixels = list(out_nan.get_flattened_data())
-    assert nan_pixels[0] == 0
-    assert nan_pixels[3] == 255
+    assert _pixels(out_nan) == [0, 0, 128, 255]
 
-    # Varianti 16-bit I;16L / I;16B / I;16N
+    # F con pixel 0 finito e resto NaN: NON deve diventare bianco puro 255.0 (falso BIANCA)
+    f_leading_one = Image.new("F", (10, 10))
+    f_leading_one.putdata([1.0] + [float("nan")] * 99)
+    out_lead = scan_quality._image_to_grayscale_l(f_leading_one)
+    lead_px = _pixels(out_lead)
+    assert lead_px[0] == 255
+    assert all(p == 0 for p in lead_px[1:])
+    assert sum(lead_px) / len(lead_px) < 20.0
+
+    # F tutto NaN -> nero sicuro (0)
+    f_all_nan = Image.new("F", (4, 4))
+    f_all_nan.putdata([float("nan")] * 16)
+    assert scan_quality._image_to_grayscale_l(f_all_nan).getextrema() == (0, 0)
+
+    # Modo I nel range 16-bit (scuro e chiaro)
+    i_dark = Image.new("I", (10, 10), color=1024)
+    assert scan_quality._image_to_grayscale_l(i_dark).getextrema()[1] < 20
+    i_bright = Image.new("I", (10, 10), color=60000)
+    assert scan_quality._image_to_grayscale_l(i_bright).getextrema()[0] > 220
+
+    # Varianti 16-bit I;16L / I;16B / I;16N (scuro e chiaro)
     for mode in ("I;16L", "I;16B", "I;16N"):
-        im16 = Image.new(mode, (10, 10), color=1024)
-        lo16, hi16 = scan_quality._image_to_grayscale_l(im16).getextrema()
+        im16_dark = Image.new(mode, (10, 10), color=1024)
+        lo16, hi16 = scan_quality._image_to_grayscale_l(im16_dark).getextrema()
         assert lo16 < 20 and hi16 < 20
+        im16_bright = Image.new(mode, (10, 10), color=60000)
+        lo_b, hi_b = scan_quality._image_to_grayscale_l(im16_bright).getextrema()
+        assert lo_b > 220 and hi_b > 220

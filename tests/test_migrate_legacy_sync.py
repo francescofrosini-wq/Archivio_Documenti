@@ -236,11 +236,85 @@ class TestMigrateLegacySync(unittest.TestCase):
             orig_is_junction = Path.is_junction
             arch_dir = self.legacy_dir / "archivio_documenti"
             legacy_db_path = self.legacy_dir / SYNC_DB_FILENAME
-            for bad_path in (self.legacy_dir, legacy_db_path, self.legacy_dir / SYNC_MANIFEST_FILENAME, arch_dir, pdf_file):
+            for bad_path in (
+                self.legacy_dir,
+                self.target_dir,
+                legacy_db_path,
+                self.legacy_dir / SYNC_MANIFEST_FILENAME,
+                arch_dir,
+                pdf_file,
+            ):
                 with mock.patch.object(Path, "is_junction", lambda p, bp=bad_path: p == bp or orig_is_junction(p)):
                     with self.assertRaises(MigrationError) as ctx_junc:
                         run_migration(self.legacy_dir, self.target_dir, env="DEV", write=False)
                 self.assertIn("junction", str(ctx_junc.exception).lower())
+
+            # Anti-TOCTOU post-getpass su cartella intermedia di archivio_documenti/
+            mid_dir = self.legacy_dir / "archivio_documenti" / "2026" / "12"
+            junc_mid_target = self._root / "SyncApps_MidJunc" / "DEV"
+            state_mid = {"armed": False}
+
+            def arm_mid_junction() -> str:
+                state_mid["armed"] = True
+                return "faro-nuvola-tavolo-libro-strada-2026"
+
+            with mock.patch.object(
+                Path,
+                "is_junction",
+                lambda p: (state_mid["armed"] and p == mid_dir) or orig_is_junction(p),
+            ):
+                with self.assertRaises(MigrationError) as ctx_mid:
+                    run_migration(
+                        self.legacy_dir,
+                        junc_mid_target,
+                        env="DEV",
+                        kdf_mode="ARGON2ID_V1",
+                        write=True,
+                        secret_provider=arm_mid_junction,
+                    )
+            self.assertIn("intermedia", str(ctx_mid.exception).lower())
+
+            # Anti-TOCTOU post-getpass su target_dir divenuta junction o non vuota
+            pop_target = self._root / "SyncApps_PopTarget" / "DEV"
+
+            def populate_target_during_prompt() -> str:
+                pop_target.mkdir(parents=True, exist_ok=True)
+                (pop_target / "intruder.txt").write_text("x", encoding="utf-8")
+                return "faro-nuvola-tavolo-libro-strada-2026"
+
+            with self.assertRaises(MigrationError) as ctx_pop:
+                run_migration(
+                    self.legacy_dir,
+                    pop_target,
+                    env="DEV",
+                    kdf_mode="ARGON2ID_V1",
+                    write=True,
+                    secret_provider=populate_target_during_prompt,
+                )
+            self.assertIn("non più vuota", str(ctx_pop.exception).lower())
+
+            junc_tgt = self._root / "SyncApps_JuncTarget" / "DEV"
+            state_tgt = {"armed": False}
+
+            def arm_tgt_junction() -> str:
+                state_tgt["armed"] = True
+                return "faro-nuvola-tavolo-libro-strada-2026"
+
+            with mock.patch.object(
+                Path,
+                "is_junction",
+                lambda p: (state_tgt["armed"] and p == junc_tgt) or orig_is_junction(p),
+            ):
+                with self.assertRaises(MigrationError) as ctx_jtgt:
+                    run_migration(
+                        self.legacy_dir,
+                        junc_tgt,
+                        env="DEV",
+                        kdf_mode="ARGON2ID_V1",
+                        write=True,
+                        secret_provider=arm_tgt_junction,
+                    )
+            self.assertIn("destinazione", str(ctx_jtgt.exception).lower())
 
         # C-M3: rilevamento TOCTOU se il DB legacy cambia mentre l'utente inserisce la passphrase
         toctou_target = self._root / "SyncApps_Toctou" / "DEV"

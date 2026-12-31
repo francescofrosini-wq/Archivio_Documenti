@@ -182,20 +182,54 @@ class TestQueueStopAndProgress(unittest.TestCase):
         self.assertIn("1 rimasti in attesa", get_activity()["message"])
 
     def test_nb1_release_sync_worker_reruns_pending_jobs(self) -> None:
-        self._insert_dummy_job("BATCH-RERUN", "r1.pdf", 1)
+        import sqlite3
+
+        # Nessun job in_coda -> NON rilancia
         self.assertTrue(upload_routes._claim_sync_worker())
         self.assertFalse(upload_routes.start_queue_worker_if_needed())
+        with patch.object(upload_routes, "start_queue_worker_if_needed", return_value=True) as m_empty:
+            upload_routes._release_sync_worker()
+        self.assertEqual(m_empty.call_count, 0)
+
+        # Con job in_coda -> rilancia inoltrando opzioni custom e _preserve_stop=True
+        self._insert_dummy_job("BATCH-RERUN", "r1.pdf", 1)
+        self.assertTrue(upload_routes._claim_sync_worker())
+        self.assertFalse(upload_routes.start_queue_worker_if_needed(force_pro=True, split_scanned=False))
         with patch.object(upload_routes, "start_queue_worker_if_needed", return_value=True) as m_start:
             upload_routes._release_sync_worker()
         self.assertEqual(m_start.call_count, 1)
+        self.assertEqual(
+            m_start.call_args.kwargs,
+            {
+                "force_pro": True,
+                "split_scanned": False,
+                "intake_mode": "AUTO",
+                "discard_blank": True,
+                "_preserve_stop": True,
+            },
+        )
 
-        # Se la coda viene fermata prima del rilascio, NON rilancia il worker
+        # Se la coda viene fermata prima del rilascio -> azzera _WORKER_RERUN_REQUESTED e NON rilancia
         self.assertTrue(upload_routes._claim_sync_worker())
         self.assertFalse(upload_routes.start_queue_worker_if_needed())
         upload_routes.request_queue_stop()
+        self.assertFalse(upload_routes._WORKER_RERUN_REQUESTED)
         with patch.object(upload_routes, "start_queue_worker_if_needed", return_value=True) as m_stop:
             upload_routes._release_sync_worker()
         self.assertEqual(m_stop.call_count, 0)
+
+        # _preserve_stop=True NON cancella uno stop concorrente arrivato tra controllo e riavvio
+        upload_routes.request_queue_stop()
+        self.assertFalse(upload_routes.start_queue_worker_if_needed(_preserve_stop=True))
+        self.assertTrue(upload_routes.is_queue_stop_requested())
+        self.assertFalse(upload_routes._WORKER_RUNNING)
+
+        # Errore DB in get_queue_counts dentro finally NON deve far esplodere _release_sync_worker
+        self.assertTrue(upload_routes._claim_sync_worker())
+        self.assertFalse(upload_routes.start_queue_worker_if_needed())
+        with patch.object(upload_routes, "get_queue_counts", side_effect=sqlite3.OperationalError("locked")):
+            upload_routes._release_sync_worker()
+        self.assertFalse(upload_routes._WORKER_RUNNING)
 
 
 if __name__ == "__main__":

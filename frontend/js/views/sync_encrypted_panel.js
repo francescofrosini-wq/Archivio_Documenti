@@ -61,7 +61,7 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
     try {
       st = await apiJson("/api/sync-enc/status?deep=false");
     } catch (err) {
-      st = { configured: false, state: "ERRORE_RETE", message: err.message || String(err) };
+      st = { configured: false, folder: "", state: "ERRORE_RETE", message: err?.message || String(err) };
     }
   }
   const desc = describeEncryptedSyncState(st);
@@ -138,7 +138,7 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
       await mountEncryptedSyncPanel(container, ctx, {
         initialStatus: {
           configured: Boolean(st.configured),
-          folder: displayedFolder,
+          folder: st.folder || "",
           env,
           vault_present: Boolean(st.vault_present),
           vault_id: st.vault_id || "",
@@ -220,6 +220,10 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
     const cleanVal = val.trim();
     const currentSaved = String(st.folder || "").trim();
     if (!cleanVal) {
+      if (!currentSaved && st.state === "ERRORE_RETE") {
+        toast("Impossibile scollegare mentre lo stato Sync non è verificato. Premi prima 'Verifica ora'.");
+        return;
+      }
       if (!currentSaved) {
         toast("Seleziona o incolla prima il percorso della cartella Sync cifrata.");
         return;

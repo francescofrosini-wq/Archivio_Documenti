@@ -265,25 +265,39 @@ def _import_encrypted_snapshot_locked(
                 rollback_backup_path=backup,
             )
         except CommitMergeError as exc:
-            _rollback_applied_files(applied_files)
+            files_ok = _rollback_applied_files(applied_files)
+            files_note = (
+                "file live ripristinati"
+                if files_ok
+                else "ATTENZIONE: alcuni allegati PDF non sono stati ripristinati (possibile file aperto)"
+            )
             if exc.db_restored:
-                rb_note = "file e DB live ripristinati dal backup preventivo"
+                rb_note = (
+                    "file e DB live ripristinati dal backup preventivo"
+                    if files_ok
+                    else f"DB live ripristinato dal backup preventivo, ma {files_note}"
+                )
             elif exc.db_swapped:
                 bak_name = backup.name if backup else "N/D"
-                rb_note = f"file live ripristinati, ma rollback automatico del DB non riuscito: recupera dal backup '{bak_name}'"
+                rb_note = f"{files_note}, ma rollback automatico del DB non riuscito: recupera dal backup '{bak_name}'"
             else:
-                rb_note = "DB live non modificato, file live ripristinati"
+                rb_note = f"DB live non modificato, {files_note}"
             return {
                 "ok": False,
                 "state": STATE_INCOMPATIBLE,
                 "message": f"Applicazione snapshot fallita ({rb_note}): {exc}",
             }
         except (TransportError, OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
-            _rollback_applied_files(applied_files)
+            files_ok = _rollback_applied_files(applied_files)
+            files_note = (
+                "file live ripristinati"
+                if files_ok
+                else "ATTENZIONE: alcuni allegati PDF non sono stati ripristinati (possibile file aperto)"
+            )
             return {
                 "ok": False,
                 "state": STATE_INCOMPATIBLE,
-                "message": f"Applicazione snapshot fallita (DB live non modificato, file live ripristinati): {exc}",
+                "message": f"Applicazione snapshot fallita (DB live non modificato, {files_note}): {exc}",
             }
 
     try:

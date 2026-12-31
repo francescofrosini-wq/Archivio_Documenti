@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from backend.storage.database import get_setting, set_setting
+from backend.storage.database import get_conn, get_setting
 from backend.storage.sync.state_hash import (  # noqa: F401
     SYNC_ALLOWED_COMPANY_SETTINGS,
     compute_db_content_hash,
@@ -69,14 +69,22 @@ def load_local_sync_state() -> LocalSyncState:
 
 
 def save_local_sync_state(state: LocalSyncState) -> None:
-    """Salva sul DB locale (mai sincronizzato) l'ultimo stato Sync cifrato confermato."""
-    set_setting("sync_vault_id", state.vault_id)
-    set_setting("sync_env", state.env)
-    set_setting("sync_last_snapshot_id", state.last_snapshot_id)
-    set_setting("sync_last_parent_snapshot_id", state.last_parent_snapshot_id)
-    set_setting("sync_last_revision", str(max(0, int(state.last_revision))))
-    set_setting("sync_last_db_content_hash", state.last_db_content_hash.lower())
-    set_setting("sync_last_utc", state.last_utc)
+    """Salva in modo atomico sul DB locale (mai sincronizzato) l'ultimo stato Sync cifrato confermato."""
+    rows = [
+        ("sync_vault_id", str(state.vault_id)),
+        ("sync_env", str(state.env)),
+        ("sync_last_snapshot_id", str(state.last_snapshot_id)),
+        ("sync_last_parent_snapshot_id", str(state.last_parent_snapshot_id)),
+        ("sync_last_revision", str(max(0, int(state.last_revision)))),
+        ("sync_last_db_content_hash", str(state.last_db_content_hash).lower()),
+        ("sync_last_utc", str(state.last_utc)),
+    ]
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO impostazioni (chiave, valore) VALUES (?, ?) "
+            "ON CONFLICT(chiave) DO UPDATE SET valore = excluded.valore",
+            rows,
+        )
 
 
 def evaluate_alignment(

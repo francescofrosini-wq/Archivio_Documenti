@@ -427,7 +427,10 @@ class FolderTransport(SyncTransport):
         for old_id in ids[keep_n:]:
             path = self._history_path(old_id)
             if path.exists():
-                path.unlink()
+                try:
+                    path.unlink()
+                except OSError as exc:
+                    raise TransportError(f"Impossibile rimuovere snapshot storico {old_id}: {exc}") from exc
                 removed.append(old_id)
         return removed
 

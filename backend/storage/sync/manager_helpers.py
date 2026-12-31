@@ -101,8 +101,9 @@ def _apply_staged_files_with_rollback(
         raise
 
 
-def _rollback_applied_files(applied: List[Tuple[Path, Optional[Path]]]) -> None:
-    """Ripristina i file live sovrascritti o rimuove quelli appena creati in caso di errore a metà import."""
+def _rollback_applied_files(applied: List[Tuple[Path, Optional[Path]]]) -> bool:
+    """Ripristina i file live sovrascritti o rimuove quelli appena creati; ritorna False se un file resta bloccato."""
+    all_ok = True
     for target, backup_copy in reversed(applied):
         try:
             if backup_copy is not None and backup_copy.exists():
@@ -110,7 +111,8 @@ def _rollback_applied_files(applied: List[Tuple[Path, Optional[Path]]]) -> None:
             elif target.exists():
                 target.unlink(missing_ok=True)
         except Exception:
-            pass
+            all_ok = False
+    return all_ok
 
 
 def _validate_strict_archive_rel_path(raw_rel: Any) -> Optional[str]:

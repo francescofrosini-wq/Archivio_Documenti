@@ -782,13 +782,18 @@ class TestSyncEncryptedApi(unittest.TestCase):
             sync_session._clear_vault_cache()
             return res
 
+        vault_file = enc_dir / "sync_vault.json"
+        vault_bytes_before = vault_file.read_bytes()
         with mock.patch("backend.api.sync_routes._resolve_unlocked_key", side_effect=clear_after_resolve):
-            r_rot = self.client.post(
-                "/api/sync-enc/rotate",
-                json={"new_kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
-                headers=self.headers,
-            )
+            with mock.patch("backend.api.sync_routes.rotate_vault_secret") as m_rot:
+                r_rot = self.client.post(
+                    "/api/sync-enc/rotate",
+                    json={"new_kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
+                    headers=self.headers,
+                )
         self.assertEqual(r_rot.status_code, 409)
+        self.assertEqual(m_rot.call_count, 0)
+        self.assertEqual(vault_file.read_bytes(), vault_bytes_before)
 
         # /rotate: se /lock(forget_local=True) arriva durante rotate_vault_secret -> DPAPI non viene sovrascritto
         sync_session._clear_vault_cache()
@@ -814,3 +819,31 @@ class TestSyncEncryptedApi(unittest.TestCase):
         self.assertFalse(r_rot_race.json()["dpapi_saved"])
         self.assertIn("stato locale è cambiato", r_rot_race.json()["warning"])
         self.assertEqual(get_setting("sync_vault_secret_enc"), "")
+
+        # /init: se save_local_sync_state fallisce o applied=False, restituisce SEMPRE recovery_key con warning
+        import sqlite3
+
+        enc_dir_init_warn = Path(self._tmp.name) / "cloud_enc_nb2_init_warn_DEV"
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir_init_warn)}, headers=self.headers)
+        with mock.patch("backend.api.sync_routes.save_local_sync_state", side_effect=sqlite3.OperationalError("db busy")):
+            r_init_db_err = self.client.post(
+                "/api/sync-enc/init",
+                json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": False, "reset_local_link": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_init_db_err.status_code, 200)
+        self.assertTrue(r_init_db_err.json()["recovery_key"])
+        self.assertIn("stato locale DB fallito", r_init_db_err.json()["warning"])
+
+        enc_dir_init_epoch = Path(self._tmp.name) / "cloud_enc_nb2_init_epoch_DEV"
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir_init_epoch)}, headers=self.headers)
+        with mock.patch.object(sync_session, "run_if_cache_unchanged", return_value=(False, None)):
+            r_init_unapplied = self.client.post(
+                "/api/sync-enc/init",
+                json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_init_unapplied.status_code, 200)
+        self.assertTrue(r_init_unapplied.json()["recovery_key"])
+        self.assertFalse(r_init_unapplied.json()["dpapi_saved"])
+        self.assertIn("cambiata durante l'inizializzazione", r_init_unapplied.json()["warning"])

@@ -1,5 +1,6 @@
 """Precontrollo qualità scansioni locale e gratuito (Pillow): fogli bianchi, qualità, orientamento e blocchi grandi."""
 
+import array
 import io
 import math
 from dataclasses import dataclass, field
@@ -121,34 +122,42 @@ def _image_to_grayscale_l(im: Image.Image) -> Image.Image:
     if im.mode in ("I;16", "I;16L", "I;16B", "I;16N"):
         im16 = im if im.mode == "I;16" else im.convert("I")
         return im16.point(lambda v: v * (1.0 / 256.0)).convert("L")
-    if im.mode in ("I", "F"):
+    if im.mode == "F":
+        arr = array.array("f")
+        arr.frombytes(im.tobytes("raw", "F"))
+        if not arr:
+            return Image.new("L", im.size, 0)
+        has_non_finite = False
+        f_lo = math.inf
+        f_hi = -math.inf
+        for v in arr:
+            if math.isfinite(v):
+                if v < f_lo:
+                    f_lo = v
+                if v > f_hi:
+                    f_hi = v
+            else:
+                has_non_finite = True
+        if not math.isfinite(f_lo):
+            return Image.new("L", im.size, 0)
+        scale = 255.0 if (f_lo >= 0.0 and f_hi <= 1.0) else 1.0
+        if not has_non_finite and f_hi <= f_lo:
+            return Image.new("L", im.size, max(0, min(255, int(round(f_lo * scale)))))
+        if not has_non_finite:
+            if scale == 255.0:
+                return im.point(lambda v: v * 255.0).convert("L")
+            return im.convert("L")
+        out_buf = bytearray(len(arr))
+        for idx, v in enumerate(arr):
+            if math.isfinite(v):
+                scaled = int(round(v * scale))
+                out_buf[idx] = 0 if scaled < 0 else (255 if scaled > 255 else scaled)
+        return Image.frombytes("L", im.size, bytes(out_buf))
+    if im.mode == "I":
         lo, hi = im.getextrema()
         lo_f = float(lo)
         hi_f = float(hi)
-        if not (math.isfinite(lo_f) and math.isfinite(hi_f)):
-            raw_iter = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
-            raw_vals = [float(v) for v in raw_iter]
-            finite = [v for v in raw_vals if math.isfinite(v)]
-            if not finite:
-                return Image.new("L", im.size, 0)
-            f_lo, f_hi = min(finite), max(finite)
-            if im.mode == "F" and f_lo >= 0.0 and f_hi <= 1.0:
-                scale = 255.0
-            elif im.mode == "I" and f_lo >= 0.0 and 255.0 < f_hi <= 65535.0:
-                scale = 1.0 / 256.0
-            else:
-                scale = 1.0
-            out = Image.new("L", im.size)
-            out.putdata([
-                0 if not math.isfinite(v) else max(0, min(255, int(round(v * scale))))
-                for v in raw_vals
-            ])
-            return out
-        if im.mode == "F" and lo_f >= 0.0 and hi_f <= 1.0:
-            if hi_f <= lo_f:
-                return Image.new("L", im.size, max(0, min(255, int(round(lo_f * 255.0)))))
-            return im.point(lambda v: v * 255.0).convert("L")
-        if im.mode == "I" and lo_f >= 0.0 and 255.0 < hi_f <= 65535.0:
+        if lo_f >= 0.0 and 255.0 < hi_f <= 65535.0:
             if hi_f <= lo_f:
                 return Image.new("L", im.size, max(0, min(255, int(round(lo_f * (1.0 / 256.0))))))
             return im.point(lambda v: v * (1.0 / 256.0)).convert("L")

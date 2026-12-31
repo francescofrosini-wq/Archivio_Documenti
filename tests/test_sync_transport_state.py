@@ -1105,9 +1105,18 @@ class TestEncryptedSyncEndToEnd(unittest.TestCase):
             )
         self.assertFalse(r_rec_race["ok"])
         self.assertEqual(r_rec_race["state"], STATE_CONFLICT)
-        snap_path.write_bytes(orig_snap_bytes)
 
-        # N2: errori TransportError / sqlite3.Error gestiti senza crash (no HTTP 500)
+        # N1: PC mai inizializzato (last_revision=0) NON bypassa mismatch nemmeno con force_on_conflict=True
+        set_paths(self.pc2_paths)
+        r_new_force = export_encrypted_snapshot(
+            self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV", force_on_conflict=True
+        )
+        self.assertFalse(r_new_force["ok"])
+        self.assertEqual(r_new_force["state"], STATE_INCOMPATIBLE)
+        snap_path.write_bytes(orig_snap_bytes)
+        set_paths(self.pc1_paths)
+
+        # N2: errori TransportError / sqlite3.Error / prune_history OSError / save_local_sync_state gestiti senza crash
         with mock.patch.object(FolderTransport, "snapshot_exists", side_effect=TransportError("fs offline")):
             st_fs_err = check_encrypted_sync_status(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
         self.assertEqual(st_fs_err["state"], STATE_INCOMPATIBLE)
@@ -1118,6 +1127,34 @@ class TestEncryptedSyncEndToEnd(unittest.TestCase):
             r_exp_db = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
         self.assertFalse(r_exp_db["ok"])
         self.assertEqual(r_exp_db["state"], STATE_INCOMPATIBLE)
+
+        # N2: prune_history su OSError viene wrappato in TransportError e l'export rimane ok
+        orig_prune_unlink = Path.unlink
+        hist_dir = self.sync_dir / "history"
+        old_hist = hist_dir / "r000000_00000000-0000-0000-0000-000000000000.enc"
+        old_hist.write_bytes(b"old")
+        try:
+            with mock.patch.object(Path, "unlink", lambda p, *a, **kw: (_ for _ in ()).throw(PermissionError("locked")) if p == old_hist else orig_prune_unlink(p, *a, **kw)):
+                with self.assertRaises(TransportError):
+                    self.transport_pc1.prune_history(keep=1)
+        finally:
+            if old_hist.exists():
+                orig_prune_unlink(old_hist)
+
+        with mock.patch("backend.storage.sync.manager.save_local_sync_state", side_effect=sqlite3.OperationalError("db busy")):
+            r_exp_state_fail = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertFalse(r_exp_state_fail["ok"])
+        self.assertTrue(r_exp_state_fail.get("published"))
+        self.assertIn("già pubblicata", r_exp_state_fail["message"])
+
+        # N2: save_local_sync_state atomico (fallimento in transazione non aggiorna parzialmente)
+        from backend.storage.sync.state import load_local_sync_state
+
+        before_state = load_local_sync_state()
+        with mock.patch("backend.storage.sync.state.get_conn", side_effect=sqlite3.OperationalError("atomic fail")):
+            with self.assertRaises(sqlite3.OperationalError):
+                save_local_sync_state(LocalSyncState(vault_id="SHOULD-NOT-SAVE", env="DEV", last_revision=999))
+        self.assertEqual(load_local_sync_state(), before_state)
 
         set_paths(self.pc2_paths)
         with mock.patch("backend.storage.sync.manager_import.create_db_backup", side_effect=sqlite3.OperationalError("bak fail")):
@@ -1140,3 +1177,25 @@ class TestEncryptedSyncEndToEnd(unittest.TestCase):
         finally:
             conn2.close()
         self.assertEqual(nums, ["9402"])
+
+        # N3: se _rollback_applied_files fallisce (file PDF aperto), messaggio onesto (NON "file e DB live ripristinati")
+        with mock.patch("backend.storage.sync.bundle.restore_local_only_settings", side_effect=RuntimeError("merge fail")):
+            with mock.patch("backend.storage.sync.manager_import._rollback_applied_files", return_value=False):
+                r_imp_pdf_locked = import_encrypted_snapshot(
+                    self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV", force_on_conflict=True
+                )
+        self.assertFalse(r_imp_pdf_locked["ok"])
+        self.assertIn("non sono stati ripristinati", r_imp_pdf_locked["message"].lower())
+
+        # N3: branch db_swapped=True e db_restored=False avvisa esplicitamente di recuperare dal backup
+        from backend.storage.sync.bundle import CommitMergeError
+
+        with mock.patch(
+            "backend.storage.sync.manager_import.commit_staged_db_and_merge",
+            side_effect=CommitMergeError("swap fail", db_swapped=True, db_restored=False),
+        ):
+            r_imp_unrestored = import_encrypted_snapshot(
+                self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV", force_on_conflict=True
+            )
+        self.assertFalse(r_imp_unrestored["ok"])
+        self.assertIn("recupera dal backup", r_imp_unrestored["message"].lower())

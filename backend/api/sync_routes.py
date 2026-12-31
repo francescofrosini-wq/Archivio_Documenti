@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -189,13 +190,22 @@ def api_sync_enc_init(payload: EncInitPayload) -> Any:
         final_secret = generated_rk if kdf_mode == KDF_MODE_RECOVERY else secret_val
 
         def _persist_init() -> tuple[bool, str]:
+            state_warning = ""
             if payload.reset_local_link:
-                save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env=active_env))
-            return _save_secret_with_warning(
+                try:
+                    save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env=active_env))
+                except (sqlite3.Error, OSError, ValueError) as exc:
+                    state_warning = (
+                        f"Vault creato sul cloud, ma aggiornamento stato locale DB fallito ({exc}). "
+                        "Salva subito la chiave in un luogo sicuro e riprova 'Verifica ora'."
+                    )
+            dpapi_ok, dpapi_warn = _save_secret_with_warning(
                 payload.remember_local,
                 final_secret or "",
                 "Vault creato sul cloud, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Salva subito la chiave in un luogo sicuro fuori dalla cartella Sync.",
             )
+            combined = " ".join(part for part in (state_warning, dpapi_warn) if part).strip()
+            return dpapi_ok, combined
 
         applied, init_res = _sess.run_if_cache_unchanged(
             folder, epoch, _persist_init, cache_entry=(vault["vault_id"], vk)
@@ -254,6 +264,11 @@ def api_sync_enc_link(payload: EncLinkPayload) -> Any:
         if not applied:
             return JSONResponse(status_code=409, content={"ok": False, "detail": "Operazione annullata: vault bloccato o cartella modificata durante il collegamento."})
         dpapi_saved, warning = link_res
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        return JSONResponse(
+            status_code=500,
+            content={"ok": False, "detail": f"Collegamento annullato: impossibile salvare lo stato locale ({exc})."},
+        )
     except (VaultValidationError, WrongKeyError, SyncCryptoError, TransportError) as exc:
         return JSONResponse(status_code=400, content={"ok": False, "detail": str(exc)})
     finally:

@@ -387,9 +387,17 @@ def run_migration(
         if _is_link_or_junction(legacy_arch):
             raise MigrationError(f"Cartella archivio_documenti legacy non valida (symlink/junction): {legacy_arch}")
         legacy_arch_root = legacy_arch.resolve() if legacy_arch.exists() else None
+        checked_dirs: set[Path] = set()
         for src_file in info.archive_files:
             if _is_link_or_junction(src_file):
                 raise MigrationError(f"Symlink/junction non consentito nell'archivio legacy: {src_file}")
+            cur_dir = src_file.parent
+            while cur_dir != legacy_arch and cur_dir != cur_dir.parent:
+                if cur_dir not in checked_dirs:
+                    if _is_link_or_junction(cur_dir):
+                        raise MigrationError(f"Cartella intermedia non valida nell'archivio legacy (symlink/junction): {cur_dir}")
+                    checked_dirs.add(cur_dir)
+                cur_dir = cur_dir.parent
             if legacy_arch_root is not None and not src_file.resolve().is_relative_to(legacy_arch_root):
                 raise MigrationError(f"Percorso fuori da archivio_documenti legacy non consentito: {src_file}")
             rel = src_file.relative_to(legacy_arch)
@@ -410,6 +418,14 @@ def run_migration(
                 kdf_mode=mode_u,
                 secret_value=secret_val,
             )
+            if _is_link_or_junction(target_dir):
+                raise MigrationError(
+                    f"Cartella destinazione non valida (symlink/junction rilevato durante la preparazione): {target_dir}"
+                )
+            if target_dir.exists() and any(target_dir.iterdir()):
+                raise MigrationError(
+                    f"Cartella destinazione non più vuota durante la preparazione (TOCTOU): {target_dir}"
+                )
             target_dir.mkdir(parents=True, exist_ok=True)
             write_started = True
             transport.write_vault(vault)
