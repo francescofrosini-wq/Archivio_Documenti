@@ -72,9 +72,9 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Prossimo blocco su `feat/v0.2.0-fatturapa`:**
-   - Analizzare e progettare **`V02-02` (*Watch Folder*)** / **`V02-03` (*Email/PEC IMAP*)**, oppure aprire il capitolo dedicato **Lucchetto & Stati** (`IN MODIFICA` / `OK` / `SQUADRATURA`).
-2. **Su `CASA` (`DEV 8766`):** eseguire `git pull` su `sviluppo-v0` e cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della FatturaPA (`Doc #54`) inviata da `UFFICIO` (chiude `TC-50`), più eventuale build/test installer `.exe` (`TC-02`/`TC-03`, su `CASA` con Inno Setup `6.7.3`).
+1. **Su `CASA` — Ripartenza riflessione commerciale canali ingresso (`V02-02` / `V02-03`):**
+   - Valutare insieme: multi-Watch Folder, multi-Email/PEC, NAS/rete, chiavetta USB, eventuale bot/chat Telegram o WhatsApp.
+2. **Su `CASA` (`DEV 8766`):** eseguire `git pull`, `python dev/check_ambiente.py --verifica` (più allineamento `GLOBAL_GEMINI.md` `2026-12-31.1` in `%USERPROFILE%\.gemini\GEMINI.md` con `.bak`), poi cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della FatturaPA (`Doc #54`) inviata da `UFFICIO` (chiude `TC-50`).
 
 ---
 
