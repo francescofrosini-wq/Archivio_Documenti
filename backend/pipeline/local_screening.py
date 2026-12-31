@@ -10,6 +10,11 @@ from pypdf import PdfReader
 
 from backend.config import MAX_PDF_MB, MAX_PDF_PAGES
 from backend.domain.rules_engine import apply_rules_to_text
+from backend.ingestion.fatturapa_parser import (
+    FatturaPAError,
+    is_fatturapa_filename,
+    parse_fatturapa_bytes,
+)
 from backend.pipeline.scan_quality import analyze_pdf_quality, classify_pdf_kind
 from backend.storage.database import find_document_by_sha256
 from backend.storage.file_archive import compute_bytes_sha256
@@ -140,6 +145,8 @@ class ScreeningResult:
     pdf_kind: str = "PDF_NATIVO"
     discarded_by_rule: bool = False
     quality_summary: Dict[str, Any] = field(default_factory=dict)
+    payload_sha256: str = ""
+    extracted_data: Optional[Dict[str, Any]] = None
 
 
 def _try_build_iso_date(year: int, month: int, day: int) -> Optional[str]:
@@ -395,6 +402,140 @@ def screen_and_sort_batch(
     for idx, item in enumerate(incoming_files):
         fname = item.filename or f"documento_{idx + 1}.pdf"
         file_sha = compute_bytes_sha256(item.content) if item.content else ""
+
+        if is_fatturapa_filename(fname):
+            size_mb = round(len(item.content) / (1024 * 1024), 2) if item.content else 0.0
+            try:
+                parsed = parse_fatturapa_bytes(item.content, filename=fname)
+            except FatturaPAError as exc:
+                invalid.append(
+                    ScreeningResult(
+                        filename=fname,
+                        source_channel=item.source_channel,
+                        file_sha256=file_sha,
+                        size_mb=size_mb,
+                        total_pages=0,
+                        text_pages=0,
+                        is_valid=False,
+                        is_duplicate=False,
+                        duplicate_doc_id=None,
+                        duplicate_source="",
+                        is_scanned=False,
+                        is_relevant=False,
+                        needs_ai=False,
+                        skip_to_review=False,
+                        tipo_locale="DA_REVISIONARE",
+                        doc_date_local="",
+                        date_source="NONE",
+                        reason=str(exc),
+                        extracted_text="",
+                        pdf_bytes=b"",
+                        original_index=idx,
+                        pdf_kind="FATTURAPA_XML",
+                    )
+                )
+                continue
+
+            xml_bytes = parsed.pop("xml_bytes", b"")
+            payload_sha = compute_bytes_sha256(xml_bytes) if xml_bytes else file_sha
+            dup_in_batch = (file_sha in seen_batch_hashes) or (payload_sha in seen_batch_hashes)
+            if dup_in_batch:
+                duplicates.append(
+                    ScreeningResult(
+                        filename=fname,
+                        source_channel=item.source_channel,
+                        file_sha256=file_sha,
+                        payload_sha256=payload_sha,
+                        size_mb=size_mb,
+                        total_pages=1,
+                        text_pages=1,
+                        is_valid=True,
+                        is_duplicate=True,
+                        duplicate_doc_id=None,
+                        duplicate_source="BATCH",
+                        is_scanned=False,
+                        is_relevant=True,
+                        needs_ai=False,
+                        skip_to_review=False,
+                        tipo_locale=parsed["tipo_documento"],
+                        doc_date_local=parsed["data_documento"],
+                        date_source="XML" if parsed["data_documento"] else "NONE",
+                        reason=f"{fname}: duplicato identico nello stesso lotto (SHA-256 file/payload XML).",
+                        extracted_text="",
+                        pdf_bytes=b"",
+                        original_index=idx,
+                        pdf_kind=parsed["source_format"],
+                    )
+                )
+                continue
+
+            seen_batch_hashes.add(file_sha)
+            seen_batch_hashes.add(payload_sha)
+
+            if check_db_duplicate:
+                existing = find_document_by_sha256(file_sha)
+                if not existing and payload_sha and payload_sha != file_sha:
+                    existing = find_document_by_sha256(payload_sha)
+                if existing:
+                    duplicates.append(
+                        ScreeningResult(
+                            filename=fname,
+                            source_channel=item.source_channel,
+                            file_sha256=file_sha,
+                            payload_sha256=payload_sha,
+                            size_mb=size_mb,
+                            total_pages=1,
+                            text_pages=1,
+                            is_valid=True,
+                            is_duplicate=True,
+                            duplicate_doc_id=int(existing["id"]),
+                            duplicate_source="DB",
+                            is_scanned=False,
+                            is_relevant=True,
+                            needs_ai=False,
+                            skip_to_review=False,
+                            tipo_locale=parsed["tipo_documento"],
+                            doc_date_local=parsed["data_documento"],
+                            date_source="XML" if parsed["data_documento"] else "NONE",
+                            reason=f"{fname}: già archiviato nel database come documento #{existing['id']} (SHA-256).",
+                            extracted_text="",
+                            pdf_bytes=b"",
+                            original_index=idx,
+                            pdf_kind=parsed["source_format"],
+                        )
+                    )
+                    continue
+
+            needs_review = (parsed["tipo_documento"] == "DA_REVISIONARE") or (not parsed["squadratura_ok"])
+            ready.append(
+                ScreeningResult(
+                    filename=fname,
+                    source_channel=item.source_channel,
+                    file_sha256=file_sha,
+                    payload_sha256=payload_sha,
+                    size_mb=size_mb,
+                    total_pages=1,
+                    text_pages=1,
+                    is_valid=True,
+                    is_duplicate=False,
+                    duplicate_doc_id=None,
+                    duplicate_source="",
+                    is_scanned=False,
+                    is_relevant=True,
+                    needs_ai=False,
+                    skip_to_review=needs_review,
+                    tipo_locale=parsed["tipo_documento"],
+                    doc_date_local=parsed["data_documento"],
+                    date_source="XML" if parsed["data_documento"] else "NONE",
+                    reason=parsed["note"],
+                    extracted_text="",
+                    pdf_bytes=item.content,
+                    original_index=idx,
+                    pdf_kind=parsed["source_format"],
+                    extracted_data=parsed,
+                )
+            )
+            continue
 
         integrity = validate_pdf_integrity(item.content, filename=fname)
         if not integrity["ok"]:

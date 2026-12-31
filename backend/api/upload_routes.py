@@ -22,6 +22,11 @@ from backend.config import (
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.smart_merge import save_extracted_document
 from backend.domain.validators import norm_doc_num_key, norm_vendor_key, normalize_tipo_doc
+from backend.ingestion.fatturapa_parser import (
+    FatturaPAError,
+    is_fatturapa_filename,
+    parse_fatturapa_bytes,
+)
 from backend.pipeline.gemini_client import (
     extract_prepared_group_with_flash,
     is_auto_pro_on_squaring_enabled,
@@ -281,6 +286,66 @@ def _process_single_job(
         raise RuntimeError(f"File temporaneo di coda non trovato per '{filename}'.")
 
     pdf_bytes = stored_path.read_bytes()
+
+    if is_fatturapa_filename(filename):
+        parsed = parse_fatturapa_bytes(pdf_bytes, filename=filename)
+        xml_bytes = parsed.pop("xml_bytes", b"")
+        file_sha = compute_bytes_sha256(pdf_bytes)
+        payload_sha = compute_bytes_sha256(xml_bytes) if xml_bytes else file_sha
+        dup_existing = find_document_by_sha256(file_sha)
+        if not dup_existing and payload_sha and payload_sha != file_sha:
+            dup_existing = find_document_by_sha256(payload_sha)
+        if dup_existing:
+            add_log("INFO", "FATTURAPA", f"{filename}: saltato perché già archiviato (#{dup_existing['id']}).")
+            return [int(dup_existing["id"])]
+
+        anno, mese, data_iso = parse_doc_date(parsed["data_documento"])
+        ext = ".p7m" if filename.lower().endswith(".p7m") else ".xml"
+        archived = archive_document_file(
+            stored_path,
+            fornitore=parsed["fornitore"] or filename,
+            numero_doc=parsed["numero_documento"] or f"XML_{payload_sha[:6]}",
+            anno=anno,
+            mese=mese,
+            tipo_documento=parsed["tipo_documento"],
+            extension=ext,
+        )
+        rif_ddt_str = ", ".join(
+            f"{d['numero_ddt']}" + (f" ({d['data_ddt']})" if d.get("data_ddt") else "")
+            for d in (parsed.get("riferimenti_ddt") or [])
+            if d.get("numero_ddt")
+        )
+        scadenza_str = next(
+            (p["scadenza"] for p in (parsed.get("pagamenti") or []) if p.get("scadenza")),
+            None,
+        )
+        doc_id, _saved_stato, _merged = save_extracted_document(
+            fornitore=parsed["fornitore"] or filename,
+            destinatario_nome=parsed["acquirente_nome"],
+            destinatario_piva=parsed["acquirente_piva"],
+            tipo_documento=parsed["tipo_documento"],
+            numero_ddt=parsed["numero_documento"] or f"XML-{payload_sha[:6].upper()}",
+            data_ddt=data_iso,
+            pdf_path=str(archived),
+            pdf_sha256=payload_sha,
+            totale_dichiarato=parsed["totale_dichiarato"],
+            imponibile=parsed["imponibile"],
+            iva_importo=parsed["imposta"],
+            totale_ivato=parsed["totale_dichiarato"],
+            data_scadenza=scadenza_str,
+            riferimenti_ddt=rif_ddt_str or None,
+            ddt_cieco=False,
+            modello_ai="FATTURAPA_LOCAL",
+            righe_in=parsed["righe"],
+            motivo_extra=parsed["note"],
+            extracted_text="",
+            source_channel=str(job.get("source_channel") or "UPLOAD"),
+            valuta=parsed["divisa"],
+            batch_id=str(job.get("batch_id") or ""),
+        )
+        add_log("INFO", "FATTURAPA", f"{filename}: archiviato in locale come doc #{doc_id} (costo AI = 0 EUR).", documento_id=doc_id)
+        return [doc_id]
+
     groups = prepare_pdf_groups(
         pdf_bytes,
         filename=filename,
@@ -628,6 +693,51 @@ def _precheck_single_content_sync(
     discard_blank: bool,
 ) -> Dict[str, Any]:
     sha = compute_bytes_sha256(content) if content else ""
+    if is_fatturapa_filename(fname):
+        size_mb = round(len(content) / (1024 * 1024), 2) if content else 0.0
+        try:
+            parsed = parse_fatturapa_bytes(content, filename=fname)
+        except FatturaPAError as exc:
+            return {
+                "ok": False,
+                "item": {
+                    "filename": fname,
+                    "ok": False,
+                    "error": str(exc),
+                    "size_mb": size_mb,
+                    "pdf_kind": "NON_VALIDO",
+                    "recommended_mode": "SINGOLO",
+                },
+            }
+        xml_bytes = parsed.pop("xml_bytes", b"")
+        payload_sha = compute_bytes_sha256(xml_bytes) if xml_bytes else sha
+        dup = find_document_by_sha256(sha)
+        if not dup and payload_sha and payload_sha != sha:
+            dup = find_document_by_sha256(payload_sha)
+        return {
+            "ok": True,
+            "useful_pages": 1,
+            "blank_count": 0,
+            "poor_count": 0,
+            "is_large_batch": False,
+            "has_warning": bool(dup or not parsed["squadratura_ok"] or parsed["tipo_documento"] == "DA_REVISIONARE"),
+            "item": {
+                "filename": fname,
+                "ok": True,
+                "size_mb": size_mb,
+                "is_duplicate": bool(dup),
+                "duplicate_doc_id": int(dup["id"]) if dup else None,
+                "pdf_kind": parsed["source_format"],
+                "recommended_mode": "SINGOLO",
+                "needs_ai": False,
+                "total_pages": 1,
+                "useful_pages": 1,
+                "blank_pages": [],
+                "poor_pages": [],
+                "orientation_warnings": [],
+                "is_large_batch": False,
+            },
+        }
     integrity = validate_pdf_integrity(content, filename=fname)
     if not integrity["ok"]:
         return {
@@ -680,6 +790,8 @@ def _prepare_upload_batch_item_sync(
     discard_blank: bool,
     skip_set: Set[int],
 ) -> tuple[List[IncomingFile], List[str]]:
+    if is_fatturapa_filename(fname):
+        return [IncomingFile(filename=fname, content=content, source_channel="UPLOAD")], []
     integrity = validate_pdf_integrity(content, filename=fname)
     if not integrity["ok"]:
         return [IncomingFile(filename=fname, content=content, source_channel="UPLOAD")], []
@@ -942,8 +1054,9 @@ async def api_upload_batch(
     sync_exec: Optional[Dict[str, Any]] = None
     _api_key, key_src = get_effective_api_key()
     missing_api_key = key_src == "NONE" or not _api_key
+    any_needs_ai = any(x.needs_ai for x in batch_res["ordered_ready"])
     if summary["ready_for_processing"] > 0:
-        if missing_api_key and not sync_mode:
+        if missing_api_key and any_needs_ai and not sync_mode:
             warn_msg = (
                 f"Plico {enq['batch_id']}: {summary['ready_for_processing']} file salvati in attesa. "
                 "Manca la chiave Gemini AI nelle Impostazioni: appena la inserisci potrai avviare subito l'elaborazione."
