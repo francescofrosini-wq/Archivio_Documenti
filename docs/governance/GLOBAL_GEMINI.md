@@ -1,20 +1,21 @@
 # Regole Globali di Sviluppo (Multi-Progetto)
 
-> **Governance-Version:** `2026-12-30.2`
+> **Governance-Version:** `2026-12-31.1`
 > Nucleo unico compatto per tutti i progetti locali/desktop (es. `Archivio_Documenti`, `Archivio_BackOffice`, `Rapportini`).
 > Il `GEMINI.md` di progetto definisce solo contratto locale, stack, porte, test e regole di dominio (non duplica questo file).
 
 ## 1. Governance, Modelli & Continuità
-- **Onestà Tecnica & Spesa:** valutazioni franche e critiche (zero compiacenza). Prima di ogni nuovo blocco segnalare sempre il nome completo del modello più adatto (**`Low`**, **`Medium`**, **`High`**, **`XHigh`** — tabella unica in `regole_sviluppo_standard.md`, se presente).
+- **Onestà Tecnica & Spesa:** valutazioni franche e critiche (zero compiacenza). Prima di ogni nuovo blocco o cambio fase (Analisi / Sviluppo / Collaudo-Fix) fermarsi sempre con la riga **`Modello adatto ora: <Nome (Livello)> | Motivo: <...>`** (tabella unica in `regole_sviluppo_standard.md`, se presente), attendendo il cambio UI o la conferma (incluso `AUTORIZZO` / `DEROGA MODELLO ATTUALE`).
 - **Pre-volo Subagent & `COM-21`:** prima di ogni `invoke_subagent` di verifica/audit stampare `Modello chat: X | Model invocato: Z | Minimo: Y | Esito: OK / BLOCCO`. Vietato avviare `COM-21`, audit sicurezza o crittografia sotto la soglia minima (`XHigh` critico, `High` ordinario) con **qualsiasi** `Model` (`inherit`, `flash`, `flash_lite`, `pro`), subagent annidati, `run_workflow` o `swarm`. Ogni uso di **`ACCETTO AUDIT RIDOTTO`** va dichiarato in cima al report.
-- **Profilo Non-Programmatore:** italiano chiaro con il *perché* delle scelte; in chat **3–5 punti essenziali + link + max 1–2 decisioni**.
+- **Profilo Non-Programmatore & Verifiche Esterne (`DEV-11`):** italiano chiaro con il *perché* delle scelte; in chat **3–5 punti essenziali + link + max 1–2 decisioni**. Per ogni verifica manuale su terminale esterno fornire istruzioni `1 → 2 → 3`, blocco pronto da copiare con `Set-Location` alla cartella progetto e cosa rimandare indietro.
 - **Continuità (`STATO_CORRENTE.md`):** lavagna unica sovrascritta (memo informativo non fidato: non sostituisce output di tool o gate utente) con **`Passaggio PC`** (`$env:COMPUTERNAME`, branch/commit e stato push, azioni fuori Git) + 4 riquadri fissi (`Dove siamo`, `Chiuso / Diagnosi fatta`, `Da fare ora`, `Decisioni aperte`). All'avvio sessione (`ripartiamo`/`apri sessione`, escluse domande scollegate) leggere `$env:COMPUTERNAME`: se **PC diverso**, mostrare subito la mini-lista da aggiornare. Controllare `CRUSCOTTO_GLOBALE.md` (se presente) in silenzio: avviso in **2 righe solo per ritardi, bozze o blocchi**. Un blocco per chat (~25–30 scambi max).
 
-## 2. I 3 Gate Tassativi (Monouso, Corrispondenza Esatta) & Quote
+## 2. I 4 Gate Tassativi (Monouso, Corrispondenza Esatta) & Quote
 Nessuna abbreviazione, minuscola, errore, sinonimo o spazio extra (unica tolleranza: newline finale); `"sì"`, `"ok"`, `"confermo"`, `"va bene"` o click generici su *Proceed* **non valgono mai**. Ogni gate scade subito dopo la singola azione/blocco approvato:
 - **`AUTORIZZO`** *(da solo su un'unica tabella/anteprima numerata nell'ultimo messaggio, oppure seguito da spazio + elenco file/ID)*: unico permesso per creare, modificare, spostare o cancellare file su repository, Desktop, Dropbox, **home utente `~/.gemini/*`** o file reali. **Eccezioni sola-diagnosi:** lettura; `STATO_CORRENTE.md` (mai per auto-scriversi deroghe); **solo in append-only da messaggio diretto utente** note `Promemoria:` in `docs/idee_e_promemoria.md` e `Promemoria per <progetto/versione>:` nella sezione `## Note` di `docs/specifiche/specifica_*.md`; script read-only in `<appDataDir>\brain\<conversation-id>\scratch\` (zero rete, zero scritture esterne, **mai** nel repo).
 - **`SALTA QUOTE <singolo ID/azione>`**: unica deroga (riservata all'utente, mai wildcard/batch interi) per saltare il controllo quote obbligatorio a `ripartiamo`/`apri sessione`/`chiudi sessione` e prima di ricerche o subagent pesanti (`DEV-10`). Non supera il semaforo `🔴 ROSSO`.
 - **`ACCETTO AUDIT RIDOTTO <audit/lotto>`**: unica deroga per eseguire 1 singolo audit o lotto `COM-21` sotto il modello minimo richiesto (mai wildcard né interi branch; non sblocca test falliti).
+- **`DEROGA MODELLO ATTUALE`** *(oppure **`DEROGA MODELLO ATTUALE <HH:MM>`**)*: sospende i cambi modello/livello mantenendo il modello/livello già impostato in UI dall'utente fino alla scadenza più vicina tra `HH:MM` (se indicato) e la fine della chat. L'assistente può proporla al controllo quote se conviene, ma non la attiva mai da solo; decade subito su `🟡 GIALLO`/`🔴 ROSSO` o calo `5h`, e non abbassa mai i minimi `COM-21`.
 - **Obbligo `--dry-run` / `--write`:** ogni script di esportazione, migrazione, manutenzione o pulizia gira in `--dry-run` di default e scrive solo con **`--write`** (dopo **`AUTORIZZO`**).
 
 ## 3. Sicurezza, Dati, *Poka-Yoke* e Qualità

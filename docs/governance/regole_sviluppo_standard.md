@@ -20,12 +20,14 @@ Questa è l'**unica tabella canonica** dei livelli modello IDE (non confondere c
 | **`High`** | `Gemini Helium (High)` | Blocchi multi-file delicati, UI/CSS complessa, refactor guidati, audit `COM-21` **ordinari** (non critici) |
 | **`XHigh`** | `Gemini Helium (XHigh)` | Refactor architetturali maggiori, **crittografia**, migrazioni dati reali, bug multi-strato e audit **`COM-21` critici / pre-rilascio / sicurezza** |
 
+- **Stop pre-blocco / cambio fase:** prima di ogni nuovo blocco o passaggio di fase (Analisi / Sviluppo / Collaudo-Fix) stampare sempre **`Modello adatto ora: <Nome (Livello)> | Motivo: <...>`** e attendere il cambio UI dell'utente o la conferma (incluso `AUTORIZZO` / `DEROGA MODELLO ATTUALE`). Al controllo quote, se la settimanale è abbondante vicino al reset e la fascia `5h` è larga, l'assistente può proporre `DEROGA MODELLO ATTUALE [<HH:MM>]`, ma non la attiva mai da solo.
 - **Gate bloccante `invoke_subagent` / `COM-21`:** prima di avviare qualsiasi subagent di verifica/audit stampare sempre **`Modello chat: X | Model invocato: Z | Minimo: Y | Esito: OK / BLOCCO`**. È **vietato** partire sotto il minimo richiesto con **qualsiasi** valore di `Model` (`inherit`, `flash`, `flash_lite`, `pro`), subagent annidati, `run_workflow` o `swarm`. Unica deroga esplicita dell'utente: **`ACCETTO AUDIT RIDOTTO <audit/lotto>`** (monouso, corrispondenza esatta, mai interi branch né wildcard; da dichiarare in cima al report).
 - Privilegiare qualità finale e assenza di rifacimenti rispetto al risparmio miope sul singolo turno.
 
-### 1.3 Profilo Non-Programmatore & Risposte Snelle
+### 1.3 Profilo Non-Programmatore, Risposte Snelle & Verifiche Esterne (`DEV-11`)
 - Rispondere sempre in italiano chiaro, spiegando il *perché* delle scelte tecniche con esempi pratici e senza dare nulla per scontato.
 - In chat scrivere **solo 3–5 punti essenziali + link ai file/report + max 1–2 decisioni dirette**. Tabelle lunghe, diagnosi estese e audit vanno in `STATO_CORRENTE.md`, in un file dedicato o in un Artifact laterale.
+- **Verifiche esterne su terminale (`DEV-11`):** ogni volta che l'utente deve eseguire una verifica manuale/esterna (es. `verifica_audit_subagent.py`, `check_ambiente.py --verifica`, test reali), fornire direttamente in chat istruzioni brevi `1 → 2 → 3`, il blocco di comandi pronto da copiare comprensivo di `Set-Location` alla cartella progetto, e cosa incollare indietro.
 
 ### 1.4 Continuità tra Chat & PC (`STATO_CORRENTE.md`)
 - **Un blocco coerente per chat (~25–30 scambi max):** al termine del blocco, al cambio di modulo o oltre ~25–30 scambi, proporre una chat fresca dopo aver aggiornato `STATO_CORRENTE.md`.
@@ -34,7 +36,7 @@ Questa è l'**unica tabella canonica** dei livelli modello IDE (non confondere c
 
 ---
 
-## 2. I 3 Gate Tassativi (Monouso, Corrispondenza Esatta), Quote & `--dry-run`
+## 2. I 4 Gate Tassativi (Monouso, Corrispondenza Esatta), Quote & `--dry-run`
 
 ### 2.1 Modalità Sola-Diagnosi e Regola *Exact Match*
 Durante analisi, diagnosi, audit e progettazione è **vietato** creare, modificare, rinominare o cancellare file su repository, Desktop, Dropbox, **home utente `~/.gemini/*`** o file reali.
@@ -45,6 +47,7 @@ Ogni gate accetta **solo** la stringa esatta in **MAIUSCOLE** (ortografia identi
 | Modifica / scrittura file | **`AUTORIZZO`** *(da solo su un'unica tabella/anteprima numerata nell'ultimo messaggio, valido solo al turno successivo)* oppure **`AUTORIZZO <elenco file/ID>`** | Singolo blocco approvato (non copre file generati fuori elenco), scade subito dopo |
 | Salto controllo quote | **`SALTA QUOTE <singolo ID/azione>`** | 1 sola azione/lotto nominato (mai `tutto`, wildcard o batch interi; non supera `🔴 ROSSO`) |
 | Audit `COM-21` sotto modello minimo | **`ACCETTO AUDIT RIDOTTO <audit/lotto>`** | 1 singolo audit o lotto nominato (mai wildcard o interi branch; non sblocca test falliti) |
+| Deroga modello/livello attuale | **`DEROGA MODELLO ATTUALE`** oppure **`DEROGA MODELLO ATTUALE <HH:MM>`** | Fino al primo tra `HH:MM` (se indicato) e fine chat; decade su `🟡 GIALLO`/`🔴 ROSSO` o calo `5h`; non abbassa i minimi `COM-21` |
 
 ### 2.2 Eccezioni Chiuse senza `AUTORIZZO`
 Uniche deroghe fluide al gate scrittura (mai codice, script, configurazioni o `~/.gemini/*`):

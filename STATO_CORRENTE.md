@@ -8,17 +8,17 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `UFFICIO` *(valore reale `$env:COMPUTERNAME` rilevato il 2026-12-31)*
-- **Branch / Commit:** `feat/v0.2.0-fatturapa` / *(modifiche locali `MIG-19`..`MIG-22` pronte per commit, test `204/204` verdi)* *(partito da `sviluppo-v0` `3a44061`; tag `v0.1.5` su `79b79b3`)*
-- **Azioni extra fuori Git:** nessuna *(su `UFFICIO` allineati `C:\Users\franc\.gemini\GEMINI.md` `2026-12-30.2` con backup `.bak`, Python `3.14.11` e Node.js LTS `26.15.1` → `check_ambiente.py --verifica` `exit 0`)*.
+- **Branch / Commit:** `feat/v0.2.0-fatturapa` / `c64e8bc` *(allineato a `origin/feat/v0.2.0-fatturapa`; partito da `sviluppo-v0` `3a44061` verde in CI, tag `v0.1.5` su `79b79b3`)*
+- **Azioni extra fuori Git:** su `UFFICIO` allineati `C:\Users\franc\.gemini\GEMINI.md` alla `2026-12-31.1` (con backup `.bak`), Python `3.14.11` e Node.js LTS `26.15.1`. Su **`CASA`** al prossimo `git pull` eseguire `python dev/check_ambiente.py --verifica` + backup `.bak` + copia `GLOBAL_GEMINI.md` in `%USERPROFILE%\.gemini\GEMINI.md`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2026-12-31 17:07` (`UFFICIO` — **Implementati e testati `MIG-19`..`MIG-22` (`V02-01b..d`) su `feat/v0.2.0-fatturapa` (`pytest 204/204`, `unittest 137/137`)**)
-- **Branch attivo:** `feat/v0.2.0-fatturapa` *(modifiche locali pronte per commit/push)*
+- **Aggiornato:** `2026-12-31 17:09` (`UFFICIO` — **Pushato `c64e8bc` su `feat/v0.2.0-fatturapa` (`MIG-19`..`MIG-22`, `pytest 204/204`, `unittest 137/137`) + CI `3a44061` su `sviluppo-v0`/`main` verde**)
+- **Branch attivo:** `feat/v0.2.0-fatturapa` (`HEAD=c64e8bc`, allineato a `origin/feat/v0.2.0-fatturapa`)
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
 - **Quota / Semaforo:** **`🟢 VERDE` (mirato)** *(rilevazione `2026-12-31 16:24` — Gemini: settimanale `28% left` [reset `1d 6h`], 5h `88% left` [reset `2h 21m`]; Claude/GPT: settimanale `37% left` [reset `3d 3h`], 5h `100% left`; `Available AI credits: 4318`, overages OFF)*
-- **Stato test & qualità (`UFFICIO` `2026-12-31 17:07`):** **`Ruff`: All checks passed!** · **`check_frontend_js.py`: 17/17 OK** · **`unittest`: `137/137 OK`** · **`pytest`: `204 passed, 1 warning`** (`30.31s`) · **`pip-licenses`: 0 GPL/AGPL** · **`pip-audit`: solo `pillow 13.0.0` (`CVE-2026-137940`, VEX `NON_SFRUTTABILE`)** · **Governance `2026-12-30.2`: `CONGELATA`.**
+- **Stato test & qualità (`UFFICIO` `2026-12-31 17:07`):** **`Ruff`: All checks passed!** · **`check_frontend_js.py`: 17/17 OK** · **`unittest`: `137/137 OK`** · **`pytest`: `204 passed, 1 warning`** (`30.31s`) · **`pip-licenses`: 0 GPL/AGPL** · **`pip-audit`: solo `pillow 13.0.0` (`CVE-2026-137940`, VEX `NON_SFRUTTABILE`)** · **Governance `2026-12-31.1`: `CONGELATA`** *(recepiti stop scelta modello pre-blocco, `DEROGA MODELLO ATTUALE [<HH:MM>]` e `DEV-11`)*.
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** *(o **`Gemini Hydrogen (Medium)`**)* per fix `CRLF` `setup_venv.bat` + collaudo inverso `DEV` (`UFFICIO → CASA`) e FatturaPA (`V02-01`).
 
@@ -68,10 +68,12 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Avviare Opzione B (`v0.2.0`):** pianificare e sviluppare **`MIG-19`..`MIG-22`** (`.zip`, precontrollo incrementale + `FileMetadati`, anteprima/stampa XML affiancata, tab `/documenti` + `Bobina` condizionale) + **`V02-02`** (*Watch Folder*) + **`V02-03`** (*Email/PEC*).
-2. **Su `CASA` (`DEV 8766`):** eseguire `git pull` e cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della FatturaPA (`Doc #54`) inviata da `UFFICIO` (chiude `TC-50`), più eventuale build/test installer `.exe` (`TC-02`/`TC-03`, su `CASA` con Inno Setup `6.7.3`).
+1. **Scegliere il prossimo blocco su `feat/v0.2.0-fatturapa` (o nuovo branch):**
+   - Collaudare dal vivo su `DEV 8766` `.zip` / `FileMetadati` / anteprima FatturaPA / Tab `/documenti` (`MIG-19`..`MIG-22`);
+   - Oppure analizzare **`V02-02` (*Watch Folder*)** / **`V02-03` (*Email/PEC IMAP*)** / capitolo dedicato **Lucchetto & Stati** (`IN MODIFICA` / `OK` / `SQUADRATURA`).
+2. **Su `CASA` (`DEV 8766`):** eseguire `git pull` su `sviluppo-v0` e cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della FatturaPA (`Doc #54`) inviata da `UFFICIO` (chiude `TC-50`), più eventuale build/test installer `.exe` (`TC-02`/`TC-03`, su `CASA` con Inno Setup `6.7.3`).
 
 ---
 
 ## ❓ Decisioni aperte
-1. Da quale punto di `v0.2.0` partiamo subito (`MIG-19` `.zip`, `MIG-20` precontrollo/`FileMetadati`, `MIG-21` anteprima XML, `MIG-22` tab `/documenti`, oppure `V02-02` *Watch Folder*)?
+1. Procediamo subito con il collaudo dal vivo di `MIG-19`..`MIG-22`, con la progettazione di `V02-02` (*Watch Folder*), oppure apriamo il capitolo dedicato **Lucchetto & Stati**?
