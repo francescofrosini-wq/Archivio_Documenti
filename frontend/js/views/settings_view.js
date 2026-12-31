@@ -428,8 +428,23 @@ function bindSettingsEvents(ctx, root) {
     toast("Preferenze di aspetto e localizzazione salvate");
   }));
 
-  document.getElementById("sFatturaPreviewMode")?.addEventListener("change", (e) => {
-    document.getElementById("customXslRow")?.classList.toggle("hidden", e.target.value !== "XSL_CUSTOM");
+  document.getElementById("sFatturaPreviewMode")?.addEventListener("change", async (e) => {
+    const mode = e.target.value || "STANDARD";
+    document.getElementById("customXslRow")?.classList.toggle("hidden", mode !== "XSL_CUSTOM");
+    if (mode !== "XSL_CUSTOM" || hasCustomXsl) {
+      await apiPostJson("/api/settings/fatturapa-preview", { mode });
+      if (ctx.refreshStatus) await ctx.refreshStatus();
+      toast("Modello anteprima FatturaPA salvato");
+    }
+  });
+  document.getElementById("sFatturaCustomXsl")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const custom_xsl = await file.text();
+    await apiPostJson("/api/settings/fatturapa-preview", { mode: "XSL_CUSTOM", custom_xsl });
+    if (ctx.refreshStatus) await ctx.refreshStatus();
+    toast("Foglio XSL personalizzato salvato");
+    await renderSettingsView(root, ctx);
   });
   document.getElementById("btnClearCustomXsl")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     await apiPostJson("/api/settings/fatturapa-preview", { clear_custom_xsl: true });

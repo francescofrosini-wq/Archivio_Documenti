@@ -30,17 +30,7 @@ function syncPrecheckGuards(ctx) {
       }
     });
   }
-  if (!ctx?.setBeforeLeaveGuard || !ctx?.clearBeforeLeaveGuard) return;
-  if (hasActivePrecheck()) {
-    ctx.setBeforeLeaveGuard(async () => {
-      return showConfirm(
-        "Precontrollo non inviato",
-        "Hai file controllati che non hai ancora messo in coda. Se esci o ricarichi dovrai selezionarli di nuovo. Vuoi uscire comunque?"
-      );
-    });
-  } else {
-    ctx.clearBeforeLeaveGuard();
-  }
+  ctx?.clearBeforeLeaveGuard?.();
 }
 
 function pdfKindLabel(raw) {
@@ -248,6 +238,73 @@ async function runPrecheckOnly(files, ctx) {
   }
 }
 
+function renderPrecheckFileCard(f, skipMap, { allowRemove }) {
+  const removeBtn = allowRemove
+    ? `<button type="button" class="sm icon-btn" data-remove-file="${esc(f.filename)}" title="Rimuovi ${esc(f.filename)} dal precontrollo" aria-label="Rimuovi ${esc(f.filename)}">✕</button>`
+    : "";
+
+  if (!f.ok) {
+    const rawErr = String(f.error || "File non valido");
+    const prefix = `${f.filename}:`;
+    const cleanErr = rawErr.toLowerCase().startsWith(prefix.toLowerCase())
+      ? rawErr.slice(prefix.length).trim()
+      : rawErr;
+    return `<div class="alert-note critical" style="margin:6px 0;justify-content:space-between;"><span>⛔ <strong>${esc(f.filename)}</strong>: ${esc(cleanErr)}</span>${removeBtn}</div>`;
+  }
+  if (f.ignored_metadata) {
+    return `<div class="alert-note" style="margin:6px 0;justify-content:space-between;"><span>ℹ️ <strong>${esc(f.filename)}</strong> <span class="badge info">${esc(pdfKindLabel(f.pdf_kind))}</span> — ${esc(f.info_reason || "Ignorato in locale a 0 €.")}</span>${removeBtn}</div>`;
+  }
+  const fileSkipped = (skipMap[f.filename] || []).length;
+  const fileUseful = Math.max(0, (f.useful_pages || 0) - fileSkipped);
+  const largeNotice = f.is_large_batch
+    ? `<div class="alert-note" style="margin:6px 0;"><span>⚠️</span><span><strong>Blocco grande</strong> (${f.total_pages} pag., ${f.size_mb} MB): verrà diviso automaticamente in locale in <strong>${(f.suggested_chunks || []).length || 1} sotto-blocchi</strong> (tempo stimato ~${f.estimated_seconds}s).</span></div>`
+    : "";
+  const dupNotice = f.is_duplicate
+    ? `<div class="hint" style="color:var(--warn);">Già presente in archivio come documento #${f.duplicate_doc_id} (verrà saltato).</div>`
+    : "";
+  const orientNotice = (f.orientation_warnings || []).length
+    ? `<div class="hint">Orientamento: ${(f.orientation_warnings || []).map((o) => esc(o.warning)).join(" · ")}</div>`
+    : "";
+
+  const poorRows = (f.poor_pages || []).map((pp) => {
+    const key = `${f.filename}::${pp.page_number}`;
+    const dec = poorPageDecisions[key] || "SEND";
+    return `
+      <div class="inline-row" style="justify-content:space-between;padding:6px 8px;margin-top:4px;border:1px solid var(--border);border-radius:6px;flex-wrap:wrap;gap:6px;">
+        <span>⚠️ <strong>Pag. ${pp.page_number}</strong> — ${esc(pp.warning)}</span>
+        <div class="inline-row">
+          <button type="button" class="sm ${dec === "DISCARD" ? "err" : ""}" data-poor-key="${esc(key)}" data-poor-act="DISCARD">🗑️ Scarta dal plico</button>
+          <button type="button" class="sm ${dec === "SEND" ? "primary" : ""}" data-poor-key="${esc(key)}" data-poor-act="SEND">▶ Invia comunque a Gemini</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin:8px 0;">
+      <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="inline-row" style="gap:6px;flex-wrap:wrap;">
+          <strong>${esc(f.filename)}</strong>
+          <span class="badge info">${esc(pdfKindLabel(f.pdf_kind))}</span>
+        </div>
+        <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
+          <span class="hint">
+            Pagine utili: <strong>${fileUseful}</strong> / ${f.total_pages}
+            ${f.blank_count ? ` · Fogli bianchi esclusi: <strong>${f.blank_count}</strong>` : ""}
+            ${fileSkipped ? ` · Scartate da te: <strong>${fileSkipped}</strong>` : ""}
+            · ${f.size_mb} MB
+          </span>
+          ${removeBtn}
+        </div>
+      </div>
+      ${dupNotice}
+      ${largeNotice}
+      ${orientNotice}
+      ${poorRows}
+    </div>
+  `;
+}
+
 function renderPrecheckPanel(ctx) {
   const box = document.getElementById("precheckPanel");
   if (!box) return;
@@ -264,73 +321,32 @@ function renderPrecheckPanel(ctx) {
   const t = precheckData.totals || {};
   const usefulAfterManual = Math.max(0, (t.useful_pages || 0) - discardedManualCount);
 
-  const filesHtml = (precheckData.files || []).map((f) => {
-    const removeKey = f.zip_source || f.filename;
-    const removeBtn = `<button type="button" class="sm icon-btn" data-remove-file="${esc(removeKey)}" title="Rimuovi ${esc(removeKey)} dal precontrollo" aria-label="Rimuovi ${esc(removeKey)}">✕</button>`;
-    const zipBadge = f.zip_source ? `<span class="badge info">📦 ${esc(f.zip_source)}</span>` : "";
-
-    if (!f.ok) {
-      const rawErr = String(f.error || "File non valido");
-      const prefix = `${f.filename}:`;
-      const cleanErr = rawErr.toLowerCase().startsWith(prefix.toLowerCase())
-        ? rawErr.slice(prefix.length).trim()
-        : rawErr;
-      return `<div class="alert-note critical" style="margin:6px 0;justify-content:space-between;"><span>⛔ <strong>${esc(f.filename)}</strong> ${zipBadge}: ${esc(cleanErr)}</span>${removeBtn}</div>`;
+  const zipGroups = new Map();
+  const standaloneHtml = [];
+  for (const f of precheckData.files || []) {
+    if (f.zip_source) {
+      if (!zipGroups.has(f.zip_source)) zipGroups.set(f.zip_source, []);
+      zipGroups.get(f.zip_source).push(f);
+    } else {
+      standaloneHtml.push(renderPrecheckFileCard(f, skipMap, { allowRemove: !f.ignored_metadata }));
     }
-    if (f.ignored_metadata) {
-      return `<div class="alert-note" style="margin:6px 0;justify-content:space-between;"><span>ℹ️ <strong>${esc(f.filename)}</strong> <span class="badge info">${esc(pdfKindLabel(f.pdf_kind))}</span> ${zipBadge} — ${esc(f.info_reason || "Ignorato in locale a 0 €.")}</span>${removeBtn}</div>`;
-    }
-    const fileSkipped = (skipMap[f.filename] || []).length;
-    const fileUseful = Math.max(0, (f.useful_pages || 0) - fileSkipped);
-    const largeNotice = f.is_large_batch
-      ? `<div class="alert-note" style="margin:6px 0;"><span>⚠️</span><span><strong>Blocco grande</strong> (${f.total_pages} pag., ${f.size_mb} MB): verrà diviso automaticamente in locale in <strong>${(f.suggested_chunks || []).length || 1} sotto-blocchi</strong> (tempo stimato ~${f.estimated_seconds}s).</span></div>`
-      : "";
-    const dupNotice = f.is_duplicate
-      ? `<div class="hint" style="color:var(--warn);">Già presente in archivio come documento #${f.duplicate_doc_id} (verrà saltato).</div>`
-      : "";
-    const orientNotice = (f.orientation_warnings || []).length
-      ? `<div class="hint">Orientamento: ${(f.orientation_warnings || []).map((o) => esc(o.warning)).join(" · ")}</div>`
-      : "";
-
-    const poorRows = (f.poor_pages || []).map((pp) => {
-      const key = `${f.filename}::${pp.page_number}`;
-      const dec = poorPageDecisions[key] || "SEND";
-      return `
-        <div class="inline-row" style="justify-content:space-between;padding:6px 8px;margin-top:4px;border:1px solid var(--border);border-radius:6px;flex-wrap:wrap;gap:6px;">
-          <span>⚠️ <strong>Pag. ${pp.page_number}</strong> — ${esc(pp.warning)}</span>
-          <div class="inline-row">
-            <button type="button" class="sm ${dec === "DISCARD" ? "err" : ""}" data-poor-key="${esc(key)}" data-poor-act="DISCARD">🗑️ Scarta dal plico</button>
-            <button type="button" class="sm ${dec === "SEND" ? "primary" : ""}" data-poor-key="${esc(key)}" data-poor-act="SEND">▶ Invia comunque a Gemini</button>
-          </div>
-        </div>
-      `;
-    }).join("");
-
+  }
+  const zipHtml = Array.from(zipGroups.entries()).map(([zipName, items]) => {
+    const inner = items.map((f) => renderPrecheckFileCard(f, skipMap, { allowRemove: false })).join("");
     return `
       <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin:8px 0;">
-        <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
           <div class="inline-row" style="gap:6px;flex-wrap:wrap;">
-            <strong>${esc(f.filename)}</strong>
-            <span class="badge info">${esc(pdfKindLabel(f.pdf_kind))}</span>
-            ${zipBadge}
+            <strong>📦 Pacchetto: ${esc(zipName)}</strong>
+            <span class="badge info">${items.length} file</span>
           </div>
-          <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
-            <span class="hint">
-              Pagine utili: <strong>${fileUseful}</strong> / ${f.total_pages}
-              ${f.blank_count ? ` · Fogli bianchi esclusi: <strong>${f.blank_count}</strong>` : ""}
-              ${fileSkipped ? ` · Scartate da te: <strong>${fileSkipped}</strong>` : ""}
-              · ${f.size_mb} MB
-            </span>
-            ${removeBtn}
-          </div>
+          <button type="button" class="sm icon-btn" data-remove-file="${esc(zipName)}" title="Rimuovi pacchetto ${esc(zipName)} dal precontrollo" aria-label="Rimuovi pacchetto ${esc(zipName)}">✕</button>
         </div>
-        ${dupNotice}
-        ${largeNotice}
-        ${orientNotice}
-        ${poorRows}
+        ${inner}
       </div>
     `;
-  }).join("");
+  });
+  const filesHtml = [...zipHtml, ...standaloneHtml].join("");
 
   const aiMissing = isAiKeyMissing(ctx);
   const confirmLabel = aiMissing

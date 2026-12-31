@@ -566,7 +566,7 @@ async function initPdfPane(ctx) {
   if (!pane || !activeDoc) return;
   if (isFatturaPAFile(activeDoc)) {
     try {
-      const curTheme = document.documentElement.getAttribute("data-theme") || "light";
+      const curTheme = document.body.classList.contains("theme-light") ? "light" : "dark";
       const data = await apiJson(`/api/documents/${activeDoc.id}/fatturapa-preview?theme=${encodeURIComponent(curTheme)}`);
       renderFatturaPAPreviewPane(pane, data, ctx);
     } catch (err) {

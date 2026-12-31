@@ -8,14 +8,14 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `UFFICIO` *(valore reale `$env:COMPUTERNAME` rilevato il 2026-12-31)*
-- **Branch / Commit:** `feat/v0.2.0-fatturapa` / `c64e8bc` *(allineato a `origin/feat/v0.2.0-fatturapa`; partito da `sviluppo-v0` `3a44061` verde in CI, tag `v0.1.5` su `79b79b3`)*
+- **Branch / Commit:** `feat/v0.2.0-fatturapa` / *(aggiornamento post-collaudo `DEV 8766` + 3 fix UI)* *(allineato a `origin/feat/v0.2.0-fatturapa`; partito da `sviluppo-v0` `3a44061` verde in CI, tag `v0.1.5` su `79b79b3`)*
 - **Azioni extra fuori Git:** su `UFFICIO` allineati `C:\Users\franc\.gemini\GEMINI.md` alla `2026-12-31.1` (con backup `.bak`), Python `3.14.11` e Node.js LTS `26.15.1`. Su **`CASA`** al prossimo `git pull` eseguire `python dev/check_ambiente.py --verifica` + backup `.bak` + copia `GLOBAL_GEMINI.md` in `%USERPROFILE%\.gemini\GEMINI.md`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2026-12-31 17:09` (`UFFICIO` — **Pushato `c64e8bc` su `feat/v0.2.0-fatturapa` (`MIG-19`..`MIG-22`, `pytest 204/204`, `unittest 137/137`) + CI `3a44061` su `sviluppo-v0`/`main` verde**)
-- **Branch attivo:** `feat/v0.2.0-fatturapa` (`HEAD=c64e8bc`, allineato a `origin/feat/v0.2.0-fatturapa`)
+- **Aggiornato:** `2026-12-31 18:07` (`UFFICIO` — **Collaudo reale `DEV 8766` `MIG-19..22` + 3 fix UI verdi (`pytest 204/204`, `17/17 JS`, `Ruff OK`) + Governance `2026-12-31.1`**)
+- **Branch attivo:** `feat/v0.2.0-fatturapa`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
 - **Quota / Semaforo:** **`🟢 VERDE` (mirato)** *(rilevazione `2026-12-31 16:24` — Gemini: settimanale `28% left` [reset `1d 6h`], 5h `88% left` [reset `2h 21m`]; Claude/GPT: settimanale `37% left` [reset `3d 3h`], 5h `100% left`; `Available AI credits: 4318`, overages OFF)*
 - **Stato test & qualità (`UFFICIO` `2026-12-31 17:07`):** **`Ruff`: All checks passed!** · **`check_frontend_js.py`: 17/17 OK** · **`unittest`: `137/137 OK`** · **`pytest`: `204 passed, 1 warning`** (`30.31s`) · **`pip-licenses`: 0 GPL/AGPL** · **`pip-audit`: solo `pillow 13.0.0` (`CVE-2026-137940`, VEX `NON_SFRUTTABILE`)** · **Governance `2026-12-31.1`: `CONGELATA`** *(recepiti stop scelta modello pre-blocco, `DEROGA MODELLO ATTUALE [<HH:MM>]` e `DEV-11`)*.
@@ -25,6 +25,10 @@
 ---
 
 ## ✅ Chiuso / Diagnosi fatta (`2026-12-31` pomeriggio — `UFFICIO`)
+- **Collaudo reale `DEV 8766` `MIG-19..22` + 3 fix UI (`UFFICIO` `2026-12-31 18:06`):**
+  - Verificati dal vivo `.zip` + XML + `FileMetadati` SDI a `0 €`, `5 Tab` + filtri combinati in `Archivio Documenti`, anteprima/stampa FatturaPA e `🧵 Bobina` condizionale nascosta su fatture.
+  - Applicati e collaudati 3 fix UI: raggruppamento `📦 Pacchetto: <nome>.zip` con `✕` solo sul pacchetto e rimozione popup cambio scheda ([inbox_view.js](frontend/js/views/inbox_view.js)); salvataggio automatico modello anteprima FatturaPA ([settings_view.js](frontend/js/views/settings_view.js)); fix rilevamento tema Dark per anteprima FatturaPA ([document_detail_view.js](frontend/js/views/document_detail_view.js)).
+  - Annotata in [specifica_v0.2.0_fatturapa.md](docs/specifiche/specifica_v0.2.0_fatturapa.md#L96) la differenziazione grafica del modello **Standard** rispetto al **Ministeriale** + rifinitura stampa.
 - **Collaudo reale FatturaPA `.xml` + Sync inverso `UFFICIO → CASA` (`DEV 8766` — `2026-12-31` pomeriggio):**
   - Risolto blocco frontend che filtrava solo `.pdf` in [app.js](frontend/js/app.js) e [inbox_view.js](frontend/js/views/inbox_view.js) (`accept=".pdf,.xml,.p7m,..."`, `17/17` JS OK, `12 passed`).
   - Importata in locale a costo AI `0 €` FatturaPA `.xml` reale (`Doc #54` `CAPECCHI MASSIMILIANO` `2026/FE05332/10871`, `97,54 €` + `21,46 €` = `119,00 €`, `stato: OK`, `squadratura: 0.00 €`); file `FileMetadati` SDI scartati in locale senza chiamare AI.
@@ -68,12 +72,11 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Scegliere il prossimo blocco su `feat/v0.2.0-fatturapa` (o nuovo branch):**
-   - Collaudare dal vivo su `DEV 8766` `.zip` / `FileMetadati` / anteprima FatturaPA / Tab `/documenti` (`MIG-19`..`MIG-22`);
-   - Oppure analizzare **`V02-02` (*Watch Folder*)** / **`V02-03` (*Email/PEC IMAP*)** / capitolo dedicato **Lucchetto & Stati** (`IN MODIFICA` / `OK` / `SQUADRATURA`).
+1. **Prossimo blocco su `feat/v0.2.0-fatturapa`:**
+   - Analizzare e progettare **`V02-02` (*Watch Folder*)** / **`V02-03` (*Email/PEC IMAP*)**, oppure aprire il capitolo dedicato **Lucchetto & Stati** (`IN MODIFICA` / `OK` / `SQUADRATURA`).
 2. **Su `CASA` (`DEV 8766`):** eseguire `git pull` su `sviluppo-v0` e cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della FatturaPA (`Doc #54`) inviata da `UFFICIO` (chiude `TC-50`), più eventuale build/test installer `.exe` (`TC-02`/`TC-03`, su `CASA` con Inno Setup `6.7.3`).
 
 ---
 
 ## ❓ Decisioni aperte
-1. Procediamo subito con il collaudo dal vivo di `MIG-19`..`MIG-22`, con la progettazione di `V02-02` (*Watch Folder*), oppure apriamo il capitolo dedicato **Lucchetto & Stati**?
+1. Partiamo con **`V02-02` (*Watch Folder*)** o con il capitolo **Lucchetto & Stati**?

@@ -93,6 +93,7 @@ Nessun fallback automatico su `DDT`. Mappatura esplicita da `DatiGeneraliDocumen
 - **2026-12-31:** Creazione specifica iniziale `V02-01` su richiesta utente (`AUTORIZZO`).
 - **2026-12-31 (`AUTORIZZO`):** Consolidate le estensioni post-collaudo `MIG-19`..`MIG-22` (`V02-01b`..`V02-01d`) sul branch `feat/v0.2.0-fatturapa`. La revisione complessiva *Lucchetto & Stati* (`IN MODIFICA` / `OK` / `SQUADRATURA`) resta separata in un capitolo dedicato trasversale.
 - **Dipendenza esterna opzionale:** prima di introdurre `defusedxml` o simili in `requirements.txt`, verificare il risultato di `pip-audit` secondo la regola dipendenze/VEX in `GEMINI.md`.
+- **2026-12-31 (`Promemoria per v0.2.0 / rifinitura UI`):** il modello anteprima **Standard** deve avere una grafica nostra distinta e non essere quasi uguale al modello **Ministeriale / AssoSoftware** (e verificare che anche la stampa sia pulita e professionale).
 
 ---
 
