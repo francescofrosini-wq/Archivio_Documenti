@@ -1133,8 +1133,9 @@ class TestEncryptedSyncEndToEnd(unittest.TestCase):
         hist_dir = self.sync_dir / "history"
         old_hist = hist_dir / "r000000_00000000-0000-0000-0000-000000000000.enc"
         old_hist.write_bytes(b"old")
+        old_hist_resolved = old_hist.resolve()
         try:
-            with mock.patch.object(Path, "unlink", lambda p, *a, **kw: (_ for _ in ()).throw(PermissionError("locked")) if p == old_hist else orig_prune_unlink(p, *a, **kw)):
+            with mock.patch.object(Path, "unlink", lambda p, *a, **kw: (_ for _ in ()).throw(PermissionError("locked")) if p.resolve() == old_hist_resolved else orig_prune_unlink(p, *a, **kw)):
                 with self.assertRaises(TransportError):
                     self.transport_pc1.prune_history(keep=1)
         finally:
