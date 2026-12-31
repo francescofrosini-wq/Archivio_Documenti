@@ -224,13 +224,23 @@ class TestMigrateLegacySync(unittest.TestCase):
         for leftover in ("sync_vault.json", "sync_manifest.json", "sync_snapshot.enc", "blobs", "history"):
             self.assertFalse((fail_target / leftover).exists(), f"Residuo rimasto dopo cleanup: {leftover}")
 
-        # C-M2: blocco symlink in archivio_documenti/ (simulato via Path.is_symlink per portabilità Windows non-admin)
+        # C-M2: blocco symlink/junction in archivio_documenti/ (simulato via Path.is_symlink/is_junction per portabilità Windows non-admin)
         orig_is_symlink = Path.is_symlink
         pdf_file = self.legacy_dir / "archivio_documenti" / "2026" / "12" / "doc_test.pdf"
         with mock.patch.object(Path, "is_symlink", lambda p: p == pdf_file or orig_is_symlink(p)):
             with self.assertRaises(MigrationError) as ctx_sym:
                 run_migration(self.legacy_dir, self.target_dir, env="DEV", write=False)
         self.assertIn("symlink", str(ctx_sym.exception).lower())
+
+        if hasattr(Path, "is_junction"):
+            orig_is_junction = Path.is_junction
+            arch_dir = self.legacy_dir / "archivio_documenti"
+            legacy_db_path = self.legacy_dir / SYNC_DB_FILENAME
+            for bad_path in (self.legacy_dir, legacy_db_path, self.legacy_dir / SYNC_MANIFEST_FILENAME, arch_dir, pdf_file):
+                with mock.patch.object(Path, "is_junction", lambda p, bp=bad_path: p == bp or orig_is_junction(p)):
+                    with self.assertRaises(MigrationError) as ctx_junc:
+                        run_migration(self.legacy_dir, self.target_dir, env="DEV", write=False)
+                self.assertIn("junction", str(ctx_junc.exception).lower())
 
         # C-M3: rilevamento TOCTOU se il DB legacy cambia mentre l'utente inserisce la passphrase
         toctou_target = self._root / "SyncApps_Toctou" / "DEV"

@@ -9,6 +9,7 @@ export function describeEncryptedSyncState(st = {}) {
   if (s === "AGGIORNAMENTO_DISPONIBILE") return { label: "🟡 AGGIORNAMENTO DISPONIBILE", short: "Sync: Nuovo", badge: "warn", dot: "warn" };
   if (s === "CONFLITTO_REALE") return { label: "🔴 CONFLITTO REALE", short: "Sync: Conflitto", badge: "err", dot: "err" };
   if (s === "INCOMPATIBILE") return { label: "⛔ INCOMPATIBILE / NON VALIDO", short: "Sync: ⚠️", badge: "err", dot: "err" };
+  if (s === "ERRORE_RETE") return { label: "⚠️ ERRORE DI RETE / STATO", short: "Sync: Rete", badge: "err", dot: "err" };
   if (s === "BLOCCATO") return { label: "🔒 BLOCCATO", short: "Sync: 🔒", badge: "warn", dot: "warn" };
   if (s === "DA_INIZIALIZZARE") return { label: "🆕 DA INIZIALIZZARE", short: "Sync: Setup", badge: "info", dot: "info" };
   return { label: "⚪ NON CONFIGURATO", short: "Sync: OFF", badge: "info", dot: "" };

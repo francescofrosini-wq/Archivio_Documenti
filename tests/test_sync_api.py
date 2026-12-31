@@ -717,3 +717,100 @@ class TestSyncEncryptedApi(unittest.TestCase):
         )
         self.assertEqual(r_reset_ok.status_code, 200)
         self.assertIsNone(sync_session._VAULT_CACHE["vault_key"])
+
+    def test_nb2_epoch_guards_link_unlock_and_rotate(self) -> None:
+        from backend.api import sync_session
+
+        set_paths(self.pc1_paths)
+        init_db()
+        enc_dir = Path(self._tmp.name) / "cloud_enc_nb2_DEV"
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir)}, headers=self.headers)
+        r_init = self.client.post(
+            "/api/sync-enc/init",
+            json={"kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
+            headers=self.headers,
+        )
+        self.assertEqual(r_init.status_code, 200)
+        rk = r_init.json()["recovery_key"]
+        saved_enc_before = get_setting("sync_vault_secret_enc")
+        self.assertTrue(saved_enc_before)
+
+        # /unlock: se /lock incrementa epoch durante unlock_vault -> 409 e DPAPI non riscritto
+        orig_unlock = sync_routes.unlock_vault
+
+        def lock_during_unlock(*args, **kwargs):
+            vk = orig_unlock(*args, **kwargs)
+            sync_session._clear_vault_cache()
+            set_setting("sync_vault_secret_enc", "")
+            return vk
+
+        with mock.patch("backend.api.sync_routes.unlock_vault", side_effect=lock_during_unlock):
+            r_unl = self.client.post(
+                "/api/sync-enc/unlock",
+                json={"secret_value": rk, "remember_local": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_unl.status_code, 409)
+        self.assertEqual(get_setting("sync_vault_secret_enc"), "")
+
+        # /link: se /lock incrementa epoch durante unlock_vault -> 409 e local_sync_state/DPAPI invariati
+        set_paths(self.pc2_paths)
+        init_db()
+        self.client.post("/api/sync-enc/folder", json={"sync_enc_folder": str(enc_dir)}, headers=self.headers)
+        set_setting("sync_vault_id", "old-vault-keep")
+        with mock.patch("backend.api.sync_routes.unlock_vault", side_effect=lock_during_unlock):
+            r_link = self.client.post(
+                "/api/sync-enc/link",
+                json={"secret_value": rk, "acknowledge_loss": True, "remember_local": True, "reset_local_link": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_link.status_code, 409)
+        self.assertEqual(get_setting("sync_vault_id"), "old-vault-keep")
+        self.assertEqual(get_setting("sync_vault_secret_enc"), "")
+
+        # /rotate: se la cache viene svuotata subito dopo _resolve_unlocked_key -> 409 e nessuna rotazione
+        set_paths(self.pc1_paths)
+        sync_session._clear_vault_cache()
+        self.assertEqual(
+            self.client.post("/api/sync-enc/unlock", json={"secret_value": rk, "remember_local": True}, headers=self.headers).status_code,
+            200,
+        )
+        orig_resolve = sync_routes._resolve_unlocked_key
+
+        def clear_after_resolve(*args, **kwargs):
+            res = orig_resolve(*args, **kwargs)
+            sync_session._clear_vault_cache()
+            return res
+
+        with mock.patch("backend.api.sync_routes._resolve_unlocked_key", side_effect=clear_after_resolve):
+            r_rot = self.client.post(
+                "/api/sync-enc/rotate",
+                json={"new_kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_rot.status_code, 409)
+
+        # /rotate: se /lock(forget_local=True) arriva durante rotate_vault_secret -> DPAPI non viene sovrascritto
+        sync_session._clear_vault_cache()
+        self.assertEqual(
+            self.client.post("/api/sync-enc/unlock", json={"secret_value": rk, "remember_local": True}, headers=self.headers).status_code,
+            200,
+        )
+        orig_rotate = sync_routes.rotate_vault_secret
+
+        def lock_during_rotate(*args, **kwargs):
+            out = orig_rotate(*args, **kwargs)
+            sync_session._clear_vault_cache()
+            set_setting("sync_vault_secret_enc", "")
+            return out
+
+        with mock.patch("backend.api.sync_routes.rotate_vault_secret", side_effect=lock_during_rotate):
+            r_rot_race = self.client.post(
+                "/api/sync-enc/rotate",
+                json={"new_kdf_mode": "RECOVERY_KEY_256", "acknowledge_loss": True, "remember_local": True},
+                headers=self.headers,
+            )
+        self.assertEqual(r_rot_race.status_code, 200)
+        self.assertFalse(r_rot_race.json()["dpapi_saved"])
+        self.assertIn("stato locale è cambiato", r_rot_race.json()["warning"])
+        self.assertEqual(get_setting("sync_vault_secret_enc"), "")

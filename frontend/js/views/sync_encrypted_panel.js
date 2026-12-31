@@ -61,7 +61,7 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
     try {
       st = await apiJson("/api/sync-enc/status?deep=false");
     } catch (err) {
-      st = { configured: false, state: "NON_CONFIGURATO", message: err.message || String(err) };
+      st = { configured: false, state: "ERRORE_RETE", message: err.message || String(err) };
     }
   }
   const desc = describeEncryptedSyncState(st);
@@ -141,6 +141,10 @@ export async function mountEncryptedSyncPanel(container, ctx, { initialStatus = 
           folder: displayedFolder,
           env,
           vault_present: Boolean(st.vault_present),
+          vault_id: st.vault_id || "",
+          kdf_mode: st.kdf_mode || "",
+          remote_revision: st.remote_revision ?? null,
+          remote_created_at_utc: st.remote_created_at_utc || "",
           unlocked: Boolean(st.unlocked),
           state: "ERRORE_RETE",
           message: lastPersistentWarning,

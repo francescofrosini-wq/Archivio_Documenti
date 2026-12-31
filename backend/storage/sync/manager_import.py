@@ -13,6 +13,7 @@ from backend.storage.database import add_log, create_db_backup, list_templates
 from backend.storage.file_archive import compute_bytes_sha256, compute_file_sha256
 from backend.storage.sync.bundle import (
     BUNDLE_DB_NAME,
+    CommitMergeError,
     commit_staged_db_and_merge,
     prepare_staged_db,
     snapshot_local_only_settings,
@@ -74,9 +75,10 @@ def _import_encrypted_snapshot_locked(
         vault = validate_vault_dict(transport.read_vault(), expected_app_id=app_id, expected_env=active_env)
         vault_id = vault["vault_id"]
         manifest = transport.read_manifest()
-    except (VaultValidationError, TransportError, ValueError) as exc:
+        snap_exists = transport.snapshot_exists()
+    except (VaultValidationError, TransportError, ValueError, OSError) as exc:
         return {"ok": False, "state": STATE_INCOMPATIBLE, "message": str(exc)}
-    if manifest is None or not transport.snapshot_exists():
+    if manifest is None or not snap_exists:
         return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Snapshot o manifest remoto mancante."}
     err = _validate_manifest_basics(manifest, vault_id=vault_id, env=active_env, app_id=app_id, vault_key=vault_key)
     if err:
@@ -99,7 +101,10 @@ def _import_encrypted_snapshot_locked(
         }
 
     local_state = load_local_sync_state()
-    local_hash = compute_db_content_hash(paths.db_path) if paths.db_path.exists() else ""
+    try:
+        local_hash = compute_db_content_hash(paths.db_path) if paths.db_path.exists() else ""
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Errore lettura database locale: {exc}"}
     align = evaluate_alignment(
         local_state=local_state, local_content_hash=local_hash,
         local_schema_version=SCHEMA_VERSION, local_env=active_env, remote_manifest=manifest,
@@ -121,9 +126,10 @@ def _import_encrypted_snapshot_locked(
             snap_size = tmp_snap.stat().st_size
             if snap_size > MAX_SNAPSHOT_ENC_BYTES:
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Snapshot cifrato remoto supera il limite massimo consentito."}
+            actual_snap_sha = compute_file_sha256(tmp_snap).lower()
         except (TransportError, OSError) as exc:
             return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Errore lettura snapshot remoto: {exc}"}
-        if compute_file_sha256(tmp_snap).lower() != str(manifest.get("snapshot_sha256") or "").lower():
+        if actual_snap_sha != str(manifest.get("snapshot_sha256") or "").lower():
             return {"ok": False, "state": STATE_INCOMPATIBLE, "message": "Checksum snapshot cifrato non corrispondente al manifest."}
 
         try:
@@ -190,8 +196,11 @@ def _import_encrypted_snapshot_locked(
             if target_check.exists():
                 if not target_check.is_file():
                     return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Percorso allegato in conflitto con una cartella: {rel}."}
-                if compute_file_sha256(target_check).lower() == exp_sha:
-                    continue
+                try:
+                    if compute_file_sha256(target_check).lower() == exp_sha:
+                        continue
+                except OSError as exc:
+                    return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Errore verifica allegato locale '{rel}': {exc}"}
             tmp_enc = tmp_root / f"{blob_id}.enc"
             try:
                 transport.read_blob(blob_id, tmp_enc)
@@ -211,7 +220,10 @@ def _import_encrypted_snapshot_locked(
             if compute_bytes_sha256(plain).lower() != exp_sha:
                 return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Integrità allegato fallita dopo decrittazione: {rel}."}
             tmp_plain = tmp_root / f"plain_{blob_id[:16]}"
-            tmp_plain.write_bytes(plain)
+            try:
+                tmp_plain.write_bytes(plain)
+            except OSError as exc:
+                return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Errore scrittura temporanea allegato '{rel}': {exc}"}
             staged_files.append((rel, tmp_plain))
 
         # Ordine sicuro: prima valida/migra e controlla integrity_check del DB in staging (zero tocchi su file live)
@@ -229,31 +241,66 @@ def _import_encrypted_snapshot_locked(
             }
 
         # Solo dopo che il DB staging ha passato migrazione e integrity_check si creano backup e si scrivono i file live
-        backup = create_db_backup(keep=15, reason="pre_enc_sync_import")
-        if paths.db_path.exists():
-            export_rules_snapshot_file(reason="pre_enc_sync_import", keep=30)
+        try:
+            backup = create_db_backup(keep=15, reason="pre_enc_sync_import")
+            if paths.db_path.exists():
+                export_rules_snapshot_file(reason="pre_enc_sync_import", keep=30)
+        except (sqlite3.Error, OSError, RuntimeError, ValueError) as exc:
+            return {
+                "ok": False,
+                "state": STATE_INCOMPATIBLE,
+                "message": f"Backup preventivo pre-import fallito (nessun file live modificato): {exc}",
+            }
 
         applied_files: List[Tuple[Path, Optional[Path]]] = []
         try:
             restored_files, applied_files = _apply_staged_files_with_rollback(
                 paths.archive_dir, staged_files, tmp_root, device_id
             )
-            merge_res = commit_staged_db_and_merge(staged_db, local_rules, local_templates, local_settings)
+            merge_res = commit_staged_db_and_merge(
+                staged_db,
+                local_rules,
+                local_templates,
+                local_settings,
+                rollback_backup_path=backup,
+            )
+        except CommitMergeError as exc:
+            _rollback_applied_files(applied_files)
+            if exc.db_restored:
+                rb_note = "file e DB live ripristinati dal backup preventivo"
+            elif exc.db_swapped:
+                bak_name = backup.name if backup else "N/D"
+                rb_note = f"file live ripristinati, ma rollback automatico del DB non riuscito: recupera dal backup '{bak_name}'"
+            else:
+                rb_note = "DB live non modificato, file live ripristinati"
+            return {
+                "ok": False,
+                "state": STATE_INCOMPATIBLE,
+                "message": f"Applicazione snapshot fallita ({rb_note}): {exc}",
+            }
         except (TransportError, OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
             _rollback_applied_files(applied_files)
             return {
                 "ok": False,
                 "state": STATE_INCOMPATIBLE,
-                "message": f"Applicazione snapshot fallita (file live ripristinati): {exc}",
+                "message": f"Applicazione snapshot fallita (DB live non modificato, file live ripristinati): {exc}",
             }
 
-    save_local_sync_state(LocalSyncState(
-        vault_id=vault_id, env=active_env, last_snapshot_id=snapshot_id,
-        last_parent_snapshot_id=str(sync_meta.get("parent_snapshot_id") or ""),
-        last_revision=int(sync_meta["revision"]), last_db_content_hash=post_migration_hash.lower(),
-        last_utc=str(sync_meta["created_at_utc"]),
-    ))
-    post_hash = compute_db_content_hash(paths.db_path)
+    try:
+        save_local_sync_state(LocalSyncState(
+            vault_id=vault_id, env=active_env, last_snapshot_id=snapshot_id,
+            last_parent_snapshot_id=str(sync_meta.get("parent_snapshot_id") or ""),
+            last_revision=int(sync_meta["revision"]), last_db_content_hash=post_migration_hash.lower(),
+            last_utc=str(sync_meta["created_at_utc"]),
+        ))
+        post_hash = compute_db_content_hash(paths.db_path)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        bak_name = backup.name if backup else "N/D"
+        return {
+            "ok": False,
+            "state": STATE_INCOMPATIBLE,
+            "message": f"Snapshot applicato, ma aggiornamento stato locale fallito (backup disponibile: {bak_name}): {exc}",
+        }
     has_local_merged_changes = post_hash != post_migration_hash.lower()
     final_state = STATE_PUSH_AVAILABLE if has_local_merged_changes else STATE_ALIGNED
     msg = (

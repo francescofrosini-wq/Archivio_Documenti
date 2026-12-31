@@ -161,3 +161,38 @@ def test_blocco2_scan_quality_rgba_transparent_and_16bit_luma() -> None:
     metrics_i16 = scan_quality._extract_primary_image_metrics(fake_i16_page)
     assert metrics_i16 is not None
     assert metrics_i16[2] < 20.0
+
+
+def test_nb3_scan_quality_alpha_float_nan_and_16bit_variants() -> None:
+    # PA e RGBa trasparenti -> compositati su bianco (non SCURA)
+    pa = Image.new("PA", (20, 20), color=(0, 0))
+    assert scan_quality._image_to_grayscale_l(pa).getextrema() == (255, 255)
+    rgba_pm = Image.new("RGBa", (20, 20), color=(0, 0, 0, 0))
+    assert scan_quality._image_to_grayscale_l(rgba_pm).getextrema() == (255, 255)
+
+    # F uniforme 1.0 -> bianco (255), F uniforme 0.0 -> nero (0)
+    f_white = Image.new("F", (10, 10), color=1.0)
+    assert scan_quality._image_to_grayscale_l(f_white).getextrema() == (255, 255)
+    f_black = Image.new("F", (10, 10), color=0.0)
+    assert scan_quality._image_to_grayscale_l(f_black).getextrema() == (0, 0)
+
+    # F con range bassissimo [0.001, 0.01] NON deve essere stretched a [0, 255]
+    f_low = Image.new("F", (2, 2))
+    f_low.putdata([0.001, 0.005, 0.008, 0.01])
+    _lo, hi = scan_quality._image_to_grayscale_l(f_low).getextrema()
+    assert hi < 10
+
+    # F con NaN / Inf: nessun crash e pixel non finiti gestiti in sicurezza
+    f_nan = Image.new("F", (2, 2))
+    f_nan.putdata([float("nan"), float("inf"), 0.5, 1.0])
+    out_nan = scan_quality._image_to_grayscale_l(f_nan)
+    assert out_nan.mode == "L"
+    nan_pixels = list(out_nan.get_flattened_data())
+    assert nan_pixels[0] == 0
+    assert nan_pixels[3] == 255
+
+    # Varianti 16-bit I;16L / I;16B / I;16N
+    for mode in ("I;16L", "I;16B", "I;16N"):
+        im16 = Image.new(mode, (10, 10), color=1024)
+        lo16, hi16 = scan_quality._image_to_grayscale_l(im16).getextrema()
+        assert lo16 < 20 and hi16 < 20

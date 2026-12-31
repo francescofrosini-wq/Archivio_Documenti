@@ -1055,3 +1055,88 @@ class TestEncryptedSyncEndToEnd(unittest.TestCase):
         r_bad_sha = import_encrypted_snapshot(self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV")
         self.assertFalse(r_bad_sha["ok"])
         self.assertEqual(r_bad_sha["state"], STATE_INCOMPATIBLE)
+
+    def test_n1_n2_n3_n4_resilience_fixes(self) -> None:
+        from backend.storage.sync.state import save_local_sync_state
+
+        vault, vk, _rk = create_vault(app_id=APP_ID, env="DEV", kdf_mode=KDF_MODE_RECOVERY)
+        self.transport_pc1.write_vault(vault)
+
+        # N4: primo export fallito tra write_snapshot e write_manifest rimuove sync_snapshot.enc orfano
+        set_paths(self.pc1_paths)
+        init_db()
+        self._add_sample_doc(self.pc1_paths, "9401", "ORPHAN1")
+        with mock.patch.object(FolderTransport, "write_manifest", side_effect=TransportError("manifest fail")):
+            r_first_fail = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertFalse(r_first_fail["ok"])
+        self.assertFalse((self.sync_dir / SNAPSHOT_FILENAME).exists())
+        self.assertFalse((self.sync_dir / MANIFEST_FILENAME).exists())
+
+        # Export valido rev #1 per test successivi
+        exp1 = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertTrue(exp1["ok"], exp1["message"])
+
+        # N1: PC appena collegato (last_revision=0) NON può marcare mismatch come recoverable
+        set_paths(self.pc2_paths)
+        init_db()
+        save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env="DEV", last_revision=0))
+        snap_path = self.sync_dir / SNAPSHOT_FILENAME
+        orig_snap_bytes = snap_path.read_bytes()
+        snap_path.write_bytes(b"incomplete-upload")
+        st_new_pc = check_encrypted_sync_status(self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV")
+        self.assertEqual(st_new_pc["state"], STATE_INCOMPATIBLE)
+        self.assertFalse(st_new_pc.get("snapshot_mismatch_recoverable"))
+
+        # N1: anche in recovering_mismatch, se il manifest cambia durante l'upload si abortisce con STATE_CONFLICT
+        set_paths(self.pc1_paths)
+        orig_read_manifest = FolderTransport.read_manifest
+        m_calls = {"n": 0}
+
+        def shifting_manifest(self_tr):
+            m = orig_read_manifest(self_tr)
+            m_calls["n"] += 1
+            if m_calls["n"] >= 2 and isinstance(m, dict):
+                return dict(m, snapshot_id="snap-race-during-recover")
+            return m
+
+        with mock.patch.object(FolderTransport, "read_manifest", shifting_manifest):
+            r_rec_race = export_encrypted_snapshot(
+                self.transport_pc1, vk, device_id="PC-CASA", env="DEV", force_on_conflict=True
+            )
+        self.assertFalse(r_rec_race["ok"])
+        self.assertEqual(r_rec_race["state"], STATE_CONFLICT)
+        snap_path.write_bytes(orig_snap_bytes)
+
+        # N2: errori TransportError / sqlite3.Error gestiti senza crash (no HTTP 500)
+        with mock.patch.object(FolderTransport, "snapshot_exists", side_effect=TransportError("fs offline")):
+            st_fs_err = check_encrypted_sync_status(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertEqual(st_fs_err["state"], STATE_INCOMPATIBLE)
+        with mock.patch("backend.storage.sync.manager.compute_db_content_hash", side_effect=sqlite3.OperationalError("locked")):
+            st_db_err = check_encrypted_sync_status(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertEqual(st_db_err["state"], STATE_INCOMPATIBLE)
+        with mock.patch("backend.storage.sync.manager.create_sanitized_db_and_hash", side_effect=sqlite3.DatabaseError("corrupt")):
+            r_exp_db = export_encrypted_snapshot(self.transport_pc1, vk, device_id="PC-CASA", env="DEV")
+        self.assertFalse(r_exp_db["ok"])
+        self.assertEqual(r_exp_db["state"], STATE_INCOMPATIBLE)
+
+        set_paths(self.pc2_paths)
+        with mock.patch("backend.storage.sync.manager_import.create_db_backup", side_effect=sqlite3.OperationalError("bak fail")):
+            r_imp_bak = import_encrypted_snapshot(self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV")
+        self.assertFalse(r_imp_bak["ok"])
+        self.assertEqual(r_imp_bak["state"], STATE_INCOMPATIBLE)
+
+        # N3: errore post-swap in commit_staged_db_and_merge ripristina anche il DB live dal backup preventivo
+        self._add_sample_doc(self.pc2_paths, "9402", "PC2KEEP")
+        with mock.patch("backend.storage.sync.bundle.restore_local_only_settings", side_effect=RuntimeError("merge fail")):
+            r_imp_rb = import_encrypted_snapshot(
+                self.transport_pc2, vk, device_id="PC-UFFICIO", env="DEV", force_on_conflict=True
+            )
+        self.assertFalse(r_imp_rb["ok"])
+        self.assertEqual(r_imp_rb["state"], STATE_INCOMPATIBLE)
+        self.assertIn("db live ripristinati", r_imp_rb["message"].lower())
+        conn2 = sqlite3.connect(str(self.pc2_paths.db_path))
+        try:
+            nums = [r[0] for r in conn2.execute("SELECT numero_ddt FROM documenti").fetchall()]
+        finally:
+            conn2.close()
+        self.assertEqual(nums, ["9402"])

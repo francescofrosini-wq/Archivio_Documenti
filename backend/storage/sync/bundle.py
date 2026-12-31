@@ -254,46 +254,83 @@ def prepare_staged_db(staged_db: Path, local_settings: Dict[str, str]) -> str:
     return compute_db_content_hash(staged_db)
 
 
+def _restore_db_from_backup(backup_path: Optional[Path], live_db: Path) -> bool:
+    """Ripristina il DB live da un backup preventivo SQLite consistente (ritorna True se riuscito)."""
+    if backup_path is None or not backup_path.exists():
+        return False
+    src: Optional[sqlite3.Connection] = None
+    dst: Optional[sqlite3.Connection] = None
+    try:
+        src = sqlite3.connect(str(backup_path), timeout=10.0)
+        dst = sqlite3.connect(str(live_db), timeout=10.0)
+        src.backup(dst)
+        return True
+    except (sqlite3.Error, OSError):
+        return False
+    finally:
+        if dst is not None:
+            dst.close()
+        if src is not None:
+            src.close()
+
+
+class CommitMergeError(RuntimeError):
+    """Errore durante applicazione/merge dello snapshot sul DB live con stato reale del rollback DB."""
+
+    def __init__(self, message: str, *, db_swapped: bool, db_restored: bool) -> None:
+        super().__init__(message)
+        self.db_swapped = db_swapped
+        self.db_restored = db_restored
+
+
 def commit_staged_db_and_merge(
     staged_db: Path,
     local_rules: List[Dict[str, Any]],
     local_templates: List[Dict[str, Any]],
     local_settings: Dict[str, str],
+    *,
+    rollback_backup_path: Optional[Path] = None,
 ) -> Dict[str, int]:
     """Applica sul DB live uno snapshot già validato in staging preservando segreti/tabelle locali/regole/template."""
     paths = ensure_data_dirs()
     _preserve_local_tables(paths.db_path, staged_db)
+    db_swapped = False
     src_staged = sqlite3.connect(str(staged_db), timeout=10.0)
     dst_live = sqlite3.connect(str(paths.db_path), timeout=10.0)
     try:
         src_staged.backup(dst_live)
+        db_swapped = True
     finally:
         dst_live.close()
         src_staged.close()
 
-    init_db()
-    restore_local_only_settings(local_settings)
-    rules_merge = import_rules_merge(local_rules, motivo="Merge regole locali post-sync cifrato")
-    preserved_templates = 0
-    existing_tpl = {
-        (
-            str(t.get("fornitore_key") or "").upper(),
-            str(t.get("tipo_documento") or "").upper(),
-            str(t.get("variante") or "DEFAULT").upper(),
-        )
-        for t in list_templates(only_approved=False)
-    }
-    for tpl in local_templates:
-        key = (
-            str(tpl.get("fornitore_key") or "").upper(),
-            str(tpl.get("tipo_documento") or "").upper(),
-            str(tpl.get("variante") or "DEFAULT").upper(),
-        )
-        if key not in existing_tpl:
-            upsert_template(tpl)
-            existing_tpl.add(key)
-            preserved_templates += 1
-    return {"rules_preserved": rules_merge["imported"], "templates_preserved": preserved_templates}
+    try:
+        init_db()
+        restore_local_only_settings(local_settings)
+        rules_merge = import_rules_merge(local_rules, motivo="Merge regole locali post-sync cifrato")
+        preserved_templates = 0
+        existing_tpl = {
+            (
+                str(t.get("fornitore_key") or "").upper(),
+                str(t.get("tipo_documento") or "").upper(),
+                str(t.get("variante") or "DEFAULT").upper(),
+            )
+            for t in list_templates(only_approved=False)
+        }
+        for tpl in local_templates:
+            key = (
+                str(tpl.get("fornitore_key") or "").upper(),
+                str(tpl.get("tipo_documento") or "").upper(),
+                str(tpl.get("variante") or "DEFAULT").upper(),
+            )
+            if key not in existing_tpl:
+                upsert_template(tpl)
+                existing_tpl.add(key)
+                preserved_templates += 1
+        return {"rules_preserved": rules_merge["imported"], "templates_preserved": preserved_templates}
+    except Exception as exc:
+        db_restored = _restore_db_from_backup(rollback_backup_path, paths.db_path) if db_swapped else False
+        raise CommitMergeError(str(exc), db_swapped=db_swapped, db_restored=db_restored) from exc
 
 
 def apply_staged_db_and_merge(

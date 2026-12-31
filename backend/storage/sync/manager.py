@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import uuid
 from pathlib import Path
@@ -91,7 +92,16 @@ def check_encrypted_sync_status(
         return {"configured": True, "vault_present": False, "state": STATE_INCOMPATIBLE, "message": str(exc)}
 
     local_state = load_local_sync_state()
-    local_hash = compute_db_content_hash(paths.db_path) if paths.db_path.exists() else ""
+    try:
+        local_hash = compute_db_content_hash(paths.db_path) if paths.db_path.exists() else ""
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        return {
+            "configured": True,
+            "vault_present": True,
+            "state": STATE_INCOMPATIBLE,
+            "incompatible": True,
+            "message": f"Impossibile leggere il database locale per verificare lo stato Sync: {exc}",
+        }
 
     try:
         manifest = transport.read_manifest()
@@ -103,7 +113,18 @@ def check_encrypted_sync_status(
             "message": f"Manifest ancora in trasferimento o illeggibile: {exc}",
         }
 
-    snap_exists = transport.snapshot_exists()
+    try:
+        snap_exists = transport.snapshot_exists()
+    except (TransportError, OSError) as exc:
+        return {
+            "configured": True,
+            "vault_present": True,
+            "vault_id": vault_id,
+            "env": active_env,
+            "state": STATE_INCOMPATIBLE,
+            "incompatible": True,
+            "message": f"Impossibile verificare lo snapshot remoto: {exc}",
+        }
     if manifest is None and not snap_exists:
         res = evaluate_alignment(
             local_state=local_state,
@@ -137,7 +158,7 @@ def check_encrypted_sync_status(
             try:
                 transport.read_snapshot(tmp_snap)
                 actual_sha = compute_file_sha256(tmp_snap).lower()
-            except TransportError as exc:
+            except (TransportError, OSError) as exc:
                 return {"configured": True, "vault_present": True, "state": STATE_INCOMPATIBLE, "incompatible": True, "message": str(exc)}
 
         expected_sha = str(manifest.get("snapshot_sha256") or "").strip().lower()
@@ -146,7 +167,8 @@ def check_encrypted_sync_status(
             rem_schema = int(manifest.get("schema_version") or 0)
             recoverable = (
                 rem_schema <= SCHEMA_VERSION
-                and (local_state.last_revision == 0 or rem_rev <= local_state.last_revision)
+                and local_state.last_revision > 0
+                and rem_rev <= local_state.last_revision
             )
             return {
                 "configured": True, "vault_present": True, "vault_id": vault_id, "env": active_env,
@@ -232,8 +254,11 @@ def _export_encrypted_snapshot_locked(
             "message": "Export bloccato: il remoto ha modifiche non ancora ricevute. Esegui prima 'Ricevi aggiornamenti' oppure conferma sovrascrittura.",
         }
 
-    backup = create_db_backup(keep=15, reason="pre_enc_sync_export")
-    export_rules_snapshot_file(reason="enc_sync_export", keep=30)
+    try:
+        backup = create_db_backup(keep=15, reason="pre_enc_sync_export")
+        export_rules_snapshot_file(reason="enc_sync_export", keep=30)
+    except (sqlite3.Error, OSError, RuntimeError, ValueError) as exc:
+        return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Backup preventivo pre-export fallito: {exc}"}
 
     local_state = load_local_sync_state()
     initial_remote_snap_id = status.get("remote_snapshot_id")
@@ -280,7 +305,7 @@ def _export_encrypted_snapshot_locked(
             # Ricontrollo anti-race multi-PC prima di sovrascrivere snapshot e manifest
             latest_manifest = transport.read_manifest()
             latest_snap_id = latest_manifest.get("snapshot_id") if isinstance(latest_manifest, dict) else None
-            if latest_snap_id != initial_remote_snap_id and not recovering_mismatch:
+            if latest_snap_id != initial_remote_snap_id:
                 return {
                     "ok": False,
                     "state": STATE_CONFLICT,
@@ -308,12 +333,17 @@ def _export_encrypted_snapshot_locked(
             snap_sha = compute_bytes_sha256(enc_snapshot).lower()
 
             prev_snap_backup: Optional[Path] = None
-            if not recovering_mismatch and transport.snapshot_exists():
+            had_remote_snap = True
+            try:
+                had_remote_snap = transport.snapshot_exists()
+            except (TransportError, OSError):
+                had_remote_snap = True
+            if not recovering_mismatch and had_remote_snap:
                 candidate_prev = tmp_root / "prev_remote_snapshot.enc"
                 try:
                     transport.read_snapshot(candidate_prev)
                     prev_snap_backup = candidate_prev
-                except TransportError:
+                except (TransportError, OSError):
                     prev_snap_backup = None
 
             manifest_body: Dict[str, Any] = {
@@ -330,14 +360,19 @@ def _export_encrypted_snapshot_locked(
                 transport.archive_snapshot_history(format_history_id(revision, snapshot_id), tmp_snap)
                 transport.write_manifest(manifest_body)
             except Exception:
-                # Rollback best-effort del vecchio snapshot remoto per prevenire deadlock manifest/snapshot
+                # Rollback best-effort del vecchio snapshot remoto (o rimozione se era il primo export) per evitare deadlock
                 if prev_snap_backup is not None and prev_snap_backup.exists():
                     try:
                         transport.write_snapshot(prev_snap_backup)
-                    except TransportError:
+                    except (TransportError, OSError):
+                        pass
+                elif not had_remote_snap:
+                    try:
+                        transport.delete_snapshot()
+                    except (TransportError, OSError):
                         pass
                 raise
-    except (TransportError, VaultValidationError, SyncCryptoError, RuntimeError, OSError) as exc:
+    except (TransportError, VaultValidationError, SyncCryptoError, sqlite3.Error, RuntimeError, ValueError, OSError) as exc:
         return {"ok": False, "state": STATE_INCOMPATIBLE, "message": f"Export cifrato fallito: {exc}"}
 
     try:

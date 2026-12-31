@@ -76,6 +76,48 @@ def get_cache_epoch() -> int:
         return _CACHE_EPOCH
 
 
+def get_cached_vault_epoch(folder: str, vault_id: str) -> Optional[int]:
+    """Restituisce l'epoca corrente solo se la vault_key per folder/vault_id è ancora attiva in RAM."""
+    with _CACHE_LOCK:
+        if (
+            _VAULT_CACHE["folder"] == folder
+            and _VAULT_CACHE["vault_id"] == vault_id
+            and isinstance(_VAULT_CACHE["vault_key"], (bytes, bytearray))
+        ):
+            return _CACHE_EPOCH
+        return None
+
+
+def run_if_cache_unchanged(
+    folder: str,
+    expected_epoch: int,
+    action: Callable[[], Any],
+    *,
+    cache_entry: Optional[Tuple[str, bytes]] = None,
+) -> Tuple[bool, Any]:
+    """Esegue action sotto _CACHE_LOCK solo se folder/epoca non sono cambiati (anti-race con /lock e /folder)."""
+    global _CACHE_EPOCH
+    with _CACHE_LOCK:
+        if _CACHE_EPOCH != expected_epoch or get_sync_enc_folder() != folder:
+            return False, None
+        result = action()
+        if cache_entry is not None:
+            vault_id, vault_key = cache_entry
+            _CACHE_EPOCH += 1
+            _VAULT_CACHE["folder"] = folder
+            _VAULT_CACHE["vault_id"] = vault_id
+            _VAULT_CACHE["vault_key"] = vault_key
+            _STATUS_CACHE["ts"] = 0.0
+            _STATUS_CACHE["folder"] = ""
+            _STATUS_CACHE["summary"] = None
+            _AUTO_UNLOCK_FAILED["folder"] = ""
+            _AUTO_UNLOCK_FAILED["vault_id"] = ""
+            _AUTO_UNLOCK_FAILED["reason"] = ""
+            _MANUAL_LOCKED["folder"] = ""
+            _MANUAL_LOCKED["vault_id"] = ""
+        return True, result
+
+
 def _clear_vault_cache(*, clear_manual_lock: bool = True) -> None:
     global _CACHE_EPOCH
     with _CACHE_LOCK:

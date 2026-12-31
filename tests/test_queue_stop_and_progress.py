@@ -181,6 +181,22 @@ class TestQueueStopAndProgress(unittest.TestCase):
         self.assertEqual(get_queue_counts(batch_id="BATCH-OTHER")["in_coda"], 1)
         self.assertIn("1 rimasti in attesa", get_activity()["message"])
 
+    def test_nb1_release_sync_worker_reruns_pending_jobs(self) -> None:
+        self._insert_dummy_job("BATCH-RERUN", "r1.pdf", 1)
+        self.assertTrue(upload_routes._claim_sync_worker())
+        self.assertFalse(upload_routes.start_queue_worker_if_needed())
+        with patch.object(upload_routes, "start_queue_worker_if_needed", return_value=True) as m_start:
+            upload_routes._release_sync_worker()
+        self.assertEqual(m_start.call_count, 1)
+
+        # Se la coda viene fermata prima del rilascio, NON rilancia il worker
+        self.assertTrue(upload_routes._claim_sync_worker())
+        self.assertFalse(upload_routes.start_queue_worker_if_needed())
+        upload_routes.request_queue_stop()
+        with patch.object(upload_routes, "start_queue_worker_if_needed", return_value=True) as m_stop:
+            upload_routes._release_sync_worker()
+        self.assertEqual(m_stop.call_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

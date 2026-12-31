@@ -113,22 +113,49 @@ def classify_pdf_kind(total_pages: int, text_pages: int) -> str:
 
 
 def _image_to_grayscale_l(im: Image.Image) -> Image.Image:
-    """Converte in scala di grigi 0..255 evitando falsi SCURA su RGBA trasparenti e falsi BIANCA su 16-bit/float."""
-    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+    """Converte in scala di grigi 0..255 evitando falsi SCURA su alpha trasparente e artefatti su 16-bit/float."""
+    if im.mode in ("RGBA", "LA", "PA", "RGBa") or (im.mode == "P" and "transparency" in im.info):
         rgba = im.convert("RGBA")
         white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
         return Image.alpha_composite(white_bg, rgba).convert("L")
     if im.mode in ("I;16", "I;16L", "I;16B", "I;16N"):
-        return im.point(lambda v: v * (1.0 / 256.0)).convert("L")
+        im16 = im if im.mode == "I;16" else im.convert("I")
+        return im16.point(lambda v: v * (1.0 / 256.0)).convert("L")
     if im.mode in ("I", "F"):
         lo, hi = im.getextrema()
         lo_f = float(lo)
         hi_f = float(hi)
+        if not (math.isfinite(lo_f) and math.isfinite(hi_f)):
+            raw_iter = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+            raw_vals = [float(v) for v in raw_iter]
+            finite = [v for v in raw_vals if math.isfinite(v)]
+            if not finite:
+                return Image.new("L", im.size, 0)
+            f_lo, f_hi = min(finite), max(finite)
+            if im.mode == "F" and f_lo >= 0.0 and f_hi <= 1.0:
+                scale = 255.0
+            elif im.mode == "I" and f_lo >= 0.0 and 255.0 < f_hi <= 65535.0:
+                scale = 1.0 / 256.0
+            else:
+                scale = 1.0
+            out = Image.new("L", im.size)
+            out.putdata([
+                0 if not math.isfinite(v) else max(0, min(255, int(round(v * scale))))
+                for v in raw_vals
+            ])
+            return out
+        if im.mode == "F" and lo_f >= 0.0 and hi_f <= 1.0:
+            if hi_f <= lo_f:
+                return Image.new("L", im.size, max(0, min(255, int(round(lo_f * 255.0)))))
+            return im.point(lambda v: v * 255.0).convert("L")
+        if im.mode == "I" and lo_f >= 0.0 and 255.0 < hi_f <= 65535.0:
+            if hi_f <= lo_f:
+                return Image.new("L", im.size, max(0, min(255, int(round(lo_f * (1.0 / 256.0))))))
+            return im.point(lambda v: v * (1.0 / 256.0)).convert("L")
         if hi_f <= lo_f:
-            val = 0 if hi_f <= 0 else (255 if lo_f >= 255 else int(round(lo_f)))
+            val = max(0, min(255, int(round(lo_f))))
             return Image.new("L", im.size, val)
-        scale = 255.0 / (hi_f - lo_f)
-        return im.point(lambda v: (v - lo_f) * scale).convert("L")
+        return im.convert("L")
     return im.convert("L")
 
 

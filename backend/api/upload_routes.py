@@ -79,8 +79,11 @@ def _claim_sync_worker() -> bool:
 def _release_sync_worker() -> None:
     global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
     with _WORKER_LOCK:
+        should_rerun = _WORKER_RERUN_REQUESTED and not is_queue_stop_requested()
         _WORKER_RUNNING = False
         _WORKER_RERUN_REQUESTED = False
+    if should_rerun and int(get_queue_counts().get("in_coda") or 0) > 0:
+        start_queue_worker_if_needed()
 
 
 def request_queue_stop() -> None:

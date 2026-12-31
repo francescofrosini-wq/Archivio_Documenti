@@ -111,6 +111,14 @@ def _cleanup_target_artifacts(target_dir: Path) -> None:
                 pass
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    """Rileva symlink POSIX/Windows e junction NTFS (Python 3.12+: is_junction())."""
+    try:
+        return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+    except OSError:
+        return True
+
+
 def _ensure_no_legacy_wal(source_dir: Path) -> None:
     for sidecar_suffix in ("-wal", "-journal"):
         sidecar = source_dir / f"{SYNC_DB_FILENAME}{sidecar_suffix}"
@@ -154,8 +162,12 @@ def validate_migration_paths(
     if env_u not in (ENV_PROD, ENV_DEV):
         raise MigrationError(f"Ambiente non valido: {env!r} (atteso PROD o DEV).")
 
+    if _is_link_or_junction(source_dir):
+        raise MigrationError(f"Cartella sorgente legacy non valida (symlink/junction non consentito): {source_dir}")
     if not source_dir.exists() or not source_dir.is_dir():
         raise MigrationError(f"Cartella sorgente legacy non trovata: {source_dir}")
+    if _is_link_or_junction(target_dir):
+        raise MigrationError(f"Cartella target non valida (symlink/junction non consentito): {target_dir}")
     if target_dir.exists() and not target_dir.is_dir():
         raise MigrationError(f"La destinazione target esiste ma è un file, non una cartella: {target_dir}")
 
@@ -180,9 +192,11 @@ def validate_migration_paths(
 
 def inspect_legacy_source(source_dir: Path) -> LegacyInspection:
     """Ispeziona in sola lettura la cartella Sync legacy (DB, manifest, integrità SQLite e allegati)."""
+    if _is_link_or_junction(source_dir):
+        raise MigrationError(f"Cartella sorgente legacy non valida (symlink/junction non consentito): {source_dir}")
     db_file = source_dir / SYNC_DB_FILENAME
-    if db_file.is_symlink():
-        raise MigrationError(f"DB legacy non valido (symlink non consentito): {db_file}")
+    if _is_link_or_junction(db_file):
+        raise MigrationError(f"DB legacy non valido (symlink/junction non consentito): {db_file}")
     if not db_file.exists() or not db_file.is_file():
         raise MigrationError(f"DB legacy mancante: {db_file}")
     _ensure_no_legacy_wal(source_dir)
@@ -193,8 +207,8 @@ def inspect_legacy_source(source_dir: Path) -> LegacyInspection:
     db_sha = compute_file_sha256(db_file).lower()
 
     manifest_file = source_dir / SYNC_MANIFEST_FILENAME
-    if manifest_file.is_symlink():
-        raise MigrationError(f"Manifest legacy non valido (symlink non consentito): {manifest_file}")
+    if _is_link_or_junction(manifest_file):
+        raise MigrationError(f"Manifest legacy non valido (symlink/junction non consentito): {manifest_file}")
     manifest_present = manifest_file.exists() and manifest_file.is_file()
     manifest_ok: Optional[bool] = None
     if manifest_present:
@@ -233,16 +247,16 @@ def inspect_legacy_source(source_dir: Path) -> LegacyInspection:
             conn.close()
 
     arch_dir = source_dir / "archivio_documenti"
-    if arch_dir.is_symlink():
-        raise MigrationError(f"Cartella archivio_documenti legacy non valida (symlink non consentito): {arch_dir}")
+    if _is_link_or_junction(arch_dir):
+        raise MigrationError(f"Cartella archivio_documenti legacy non valida (symlink/junction non consentito): {arch_dir}")
     files: List[Path] = []
     rel_index: set[str] = set()
     total_bytes = 0
     if arch_dir.exists() and arch_dir.is_dir():
         arch_root = arch_dir.resolve()
         for p in sorted(arch_dir.rglob("*")):
-            if p.is_symlink():
-                raise MigrationError(f"Symlink/collegamento non consentito nell'archivio legacy: {p}")
+            if _is_link_or_junction(p):
+                raise MigrationError(f"Symlink/junction non consentito nell'archivio legacy: {p}")
             if p.is_file() and p.suffix.lower() in ARCHIVE_EXTS:
                 if not p.resolve().is_relative_to(arch_root):
                     raise MigrationError(f"Percorso fuori da archivio_documenti legacy non consentito: {p}")
@@ -342,10 +356,12 @@ def run_migration(
     with tempfile.TemporaryDirectory(prefix="migrate_enc_stage_") as stage_dir:
         stage_paths = DataPaths.from_root(Path(stage_dir) / f"ArchivioDocumentiPro_{env_u}")
         ensure_data_dirs(stage_paths)
-        # Anti-TOCTOU (C-M3): verifica sidecar e SHA-256 dopo eventuale prompt getpass e dopo copia in staging
+        # Anti-TOCTOU (C-M3): verifica sidecar, symlink/junction e SHA-256 dopo eventuale prompt getpass e dopo copia in staging
+        if _is_link_or_junction(source_dir):
+            raise MigrationError(f"Cartella sorgente legacy non valida (symlink/junction non consentito): {source_dir}")
         _ensure_no_legacy_wal(source_dir)
-        if info.db_path.is_symlink():
-            raise MigrationError(f"DB legacy non valido (symlink non consentito): {info.db_path}")
+        if _is_link_or_junction(info.db_path):
+            raise MigrationError(f"DB legacy non valido (symlink/junction non consentito): {info.db_path}")
         shutil.copy2(info.db_path, stage_paths.db_path)
         copied_sha = compute_file_sha256(stage_paths.db_path).lower()
         current_src_sha = compute_file_sha256(info.db_path).lower()
@@ -357,7 +373,7 @@ def run_migration(
         _ensure_no_legacy_wal(source_dir)
         manifest_file = source_dir / SYNC_MANIFEST_FILENAME
         if info.manifest_present:
-            if not manifest_file.exists() or manifest_file.is_symlink():
+            if not manifest_file.exists() or _is_link_or_junction(manifest_file):
                 raise MigrationError("Manifest legacy rimosso o alterato durante la migrazione.")
             try:
                 manifest_now = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -368,12 +384,12 @@ def run_migration(
                 raise MigrationError("Checksum DB legacy non più coerente col manifest (TOCTOU).")
 
         legacy_arch = source_dir / "archivio_documenti"
-        if legacy_arch.exists() and legacy_arch.is_symlink():
-            raise MigrationError(f"Cartella archivio_documenti legacy non valida (symlink): {legacy_arch}")
+        if _is_link_or_junction(legacy_arch):
+            raise MigrationError(f"Cartella archivio_documenti legacy non valida (symlink/junction): {legacy_arch}")
         legacy_arch_root = legacy_arch.resolve() if legacy_arch.exists() else None
         for src_file in info.archive_files:
-            if src_file.is_symlink():
-                raise MigrationError(f"Symlink/collegamento non consentito nell'archivio legacy: {src_file}")
+            if _is_link_or_junction(src_file):
+                raise MigrationError(f"Symlink/junction non consentito nell'archivio legacy: {src_file}")
             if legacy_arch_root is not None and not src_file.resolve().is_relative_to(legacy_arch_root):
                 raise MigrationError(f"Percorso fuori da archivio_documenti legacy non consentito: {src_file}")
             rel = src_file.relative_to(legacy_arch)

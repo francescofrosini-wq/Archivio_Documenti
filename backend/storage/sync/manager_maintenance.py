@@ -15,6 +15,7 @@ from backend.storage.database import add_log, create_db_backup, list_templates
 from backend.storage.file_archive import compute_bytes_sha256, compute_file_sha256
 from backend.storage.sync.bundle import (
     BUNDLE_DB_NAME,
+    CommitMergeError,
     commit_staged_db_and_merge,
     prepare_staged_db,
     snapshot_local_only_settings,
@@ -160,7 +161,27 @@ def restore_history_snapshot(
                 _cnt, applied_files = _apply_staged_files_with_rollback(
                     paths.archive_dir, staged_files, tmp_root, device_id
                 )
-                merge_res = commit_staged_db_and_merge(staged_db, local_rules, local_templates, local_settings)
+                merge_res = commit_staged_db_and_merge(
+                    staged_db,
+                    local_rules,
+                    local_templates,
+                    local_settings,
+                    rollback_backup_path=backup,
+                )
+            except CommitMergeError as exc:
+                _rollback_applied_files(applied_files)
+                if exc.db_restored:
+                    rb_note = "file e DB live ripristinati dal backup preventivo"
+                elif exc.db_swapped:
+                    bak_name = backup.name if backup else "N/D"
+                    rb_note = f"file live ripristinati, ma rollback automatico del DB non riuscito: recupera dal backup '{bak_name}'"
+                else:
+                    rb_note = "DB live non modificato, file live ripristinati"
+                return {
+                    "ok": False,
+                    "state": STATE_INCOMPATIBLE,
+                    "message": f"Rollback storico fallito ({rb_note}): {exc}",
+                }
             except Exception:
                 _rollback_applied_files(applied_files)
                 raise

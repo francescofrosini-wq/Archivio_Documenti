@@ -187,14 +187,24 @@ def api_sync_enc_init(payload: EncInitPayload) -> Any:
             return JSONResponse(status_code=400, content={"ok": False, "detail": str(exc)})
 
         final_secret = generated_rk if kdf_mode == KDF_MODE_RECOVERY else secret_val
-        if payload.reset_local_link:
-            save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env=active_env))
-        _set_vault_cache(folder, vault["vault_id"], vk, expected_epoch=epoch)
-        dpapi_saved, warning = _save_secret_with_warning(
-            payload.remember_local,
-            final_secret or "",
-            "Vault creato sul cloud, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Salva subito la chiave in un luogo sicuro fuori dalla cartella Sync.",
+
+        def _persist_init() -> tuple[bool, str]:
+            if payload.reset_local_link:
+                save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env=active_env))
+            return _save_secret_with_warning(
+                payload.remember_local,
+                final_secret or "",
+                "Vault creato sul cloud, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Salva subito la chiave in un luogo sicuro fuori dalla cartella Sync.",
+            )
+
+        applied, init_res = _sess.run_if_cache_unchanged(
+            folder, epoch, _persist_init, cache_entry=(vault["vault_id"], vk)
         )
+        if not applied:
+            dpapi_saved = False
+            warning = "Vault creato sul cloud, ma lo stato locale o la cartella è cambiata durante l'inizializzazione: salva subito la chiave e ricollega il PC."
+        else:
+            dpapi_saved, warning = init_res
         db.add_log("INFO", "SYNC_ENC", f"Vault cifrato inizializzato ({kdf_mode}, env={active_env}).")
         return {
             "ok": True, "vault_id": vault["vault_id"], "env": active_env, "kdf_mode": kdf_mode,
@@ -228,20 +238,27 @@ def api_sync_enc_link(payload: EncLinkPayload) -> Any:
             return JSONResponse(status_code=409, content={"ok": False, "detail": link_err})
         secret_val = _normalize_secret_for_mode(vault["kdf_mode"], payload.secret_value)
         vk = unlock_vault(vault, secret_val, expected_app_id=APP_ID, expected_env=active_env)
-        if get_sync_enc_folder() != folder or not _set_vault_cache(folder, vault["vault_id"], vk, expected_epoch=epoch):
+
+        def _persist_link() -> tuple[bool, str]:
+            if payload.reset_local_link:
+                save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env=active_env))
+            return _save_secret_with_warning(
+                payload.remember_local,
+                secret_val,
+                "PC collegato al vault, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Dovrai reinserire la chiave al prossimo riavvio finché DPAPI non sarà disponibile.",
+            )
+
+        applied, link_res = _sess.run_if_cache_unchanged(
+            folder, epoch, _persist_link, cache_entry=(vault["vault_id"], vk)
+        )
+        if not applied:
             return JSONResponse(status_code=409, content={"ok": False, "detail": "Operazione annullata: vault bloccato o cartella modificata durante il collegamento."})
+        dpapi_saved, warning = link_res
     except (VaultValidationError, WrongKeyError, SyncCryptoError, TransportError) as exc:
         return JSONResponse(status_code=400, content={"ok": False, "detail": str(exc)})
     finally:
         _UNLOCK_LOCK.release()
 
-    if payload.reset_local_link:
-        save_local_sync_state(LocalSyncState(vault_id=vault["vault_id"], env=active_env))
-    dpapi_saved, warning = _save_secret_with_warning(
-        payload.remember_local,
-        secret_val,
-        "PC collegato al vault, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Dovrai reinserire la chiave al prossimo riavvio finché DPAPI non sarà disponibile.",
-    )
     db.add_log("INFO", "SYNC_ENC", f"PC collegato al vault cifrato ({vault['kdf_mode']}, env={active_env}).")
     return {
         "ok": True, "vault_id": vault["vault_id"], "dpapi_saved": dpapi_saved, "warning": warning,
@@ -265,21 +282,27 @@ def api_sync_enc_unlock(payload: EncUnlockPayload) -> Any:
         vault = validate_vault_dict(raw_vault, expected_app_id=APP_ID, expected_env=active_env)
         secret_val = _normalize_secret_for_mode(vault["kdf_mode"], payload.secret_value)
         vk = unlock_vault(vault, secret_val, expected_app_id=APP_ID, expected_env=active_env)
-        if get_sync_enc_folder() != folder or not _set_vault_cache(folder, vault["vault_id"], vk, expected_epoch=epoch):
+
+        def _persist_unlock() -> tuple[bool, str]:
+            if not payload.remember_local:
+                return True, ""
+            try:
+                set_sync_vault_secret(secret_val)
+                return True, ""
+            except Exception as exc:
+                return False, f"Vault sbloccato in RAM, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Dovrai reinserire la chiave al prossimo riavvio."
+
+        applied, unlock_res = _sess.run_if_cache_unchanged(
+            folder, epoch, _persist_unlock, cache_entry=(vault["vault_id"], vk)
+        )
+        if not applied:
             return JSONResponse(status_code=409, content={"ok": False, "detail": "Operazione annullata: vault bloccato o cartella modificata durante lo sblocco."})
+        dpapi_saved, warning = unlock_res
     except (VaultValidationError, WrongKeyError, SyncCryptoError, TransportError) as exc:
         return JSONResponse(status_code=400, content={"ok": False, "detail": str(exc)})
     finally:
         _UNLOCK_LOCK.release()
 
-    dpapi_saved = True
-    warning = ""
-    try:
-        if payload.remember_local:
-            set_sync_vault_secret(secret_val)
-    except Exception as exc:
-        dpapi_saved = False
-        warning = f"Vault sbloccato in RAM, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Dovrai reinserire la chiave al prossimo riavvio."
     return {"ok": True, "dpapi_saved": dpapi_saved, "warning": warning, "status": get_sync_enc_summary(deep=False, use_cache=False)}
 
 
@@ -348,9 +371,14 @@ def api_sync_enc_rotate(payload: EncRotatePayload) -> Any:
     if not transport:
         return JSONResponse(status_code=400, content={"ok": False, "detail": err})
     active_env = get_env(ensure_data_dirs())
-    vk, _vault, unlock_err = _resolve_unlocked_key(folder, transport, active_env)
+    _epoch_before_resolve = _sess.get_cache_epoch()
+    vk, vault_obj, unlock_err = _resolve_unlocked_key(folder, transport, active_env)
     if vk is None:
         return JSONResponse(status_code=400, content={"ok": False, "detail": unlock_err})
+    vault_id = str(vault_obj.get("vault_id") or "") if isinstance(vault_obj, dict) else ""
+    epoch = _sess.get_cached_vault_epoch(folder, vault_id) if vault_id else _epoch_before_resolve
+    if epoch is None:
+        return JSONResponse(status_code=409, content={"ok": False, "detail": "Operazione annullata: vault bloccato o cartella modificata durante la rotazione."})
 
     new_mode = str(payload.new_kdf_mode or KDF_MODE_ARGON2ID).strip().upper()
     new_secret = _normalize_secret_for_mode(new_mode, payload.new_secret_value)
@@ -366,13 +394,22 @@ def api_sync_enc_rotate(payload: EncRotatePayload) -> Any:
     if not SYNC_OP_LOCK.acquire(blocking=False):
         _UNLOCK_LOCK.release()
         return JSONResponse(status_code=409, content={"ok": False, "detail": "Un'altra operazione Sync è già in corso."})
-    epoch = _sess.get_cache_epoch()
     try:
-        if get_sync_enc_folder() != folder:
-            return JSONResponse(status_code=409, content={"ok": False, "detail": "Cartella Sync modificata durante la rotazione. Riprova."})
+        if get_sync_enc_folder() != folder or _sess.get_cache_epoch() != epoch:
+            return JSONResponse(status_code=409, content={"ok": False, "detail": "Cartella o stato vault modificato durante la rotazione. Riprova."})
         updated, new_rk = rotate_vault_secret(
             transport, vk, new_kdf_mode=new_mode, new_secret_value=new_secret or None,
             app_id=APP_ID, env=active_env, lock_already_held=True,
+        )
+        final_secret = new_rk if new_mode == KDF_MODE_RECOVERY else new_secret
+        applied, rot_res = _sess.run_if_cache_unchanged(
+            folder,
+            epoch,
+            lambda: _save_secret_with_warning(
+                payload.remember_local,
+                final_secret or "",
+                "La nuova chiave è già attiva sul cloud, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Salva subito la nuova chiave in un luogo sicuro.",
+            ),
         )
     except (VaultValidationError, WrongKeyError, SyncCryptoError, TransportError) as exc:
         return JSONResponse(status_code=400, content={"ok": False, "detail": str(exc)})
@@ -380,17 +417,12 @@ def api_sync_enc_rotate(payload: EncRotatePayload) -> Any:
         SYNC_OP_LOCK.release()
         _UNLOCK_LOCK.release()
 
-    final_secret = new_rk if new_mode == KDF_MODE_RECOVERY else new_secret
-    if get_sync_enc_folder() != folder or _sess.get_cache_epoch() != epoch:
+    if not applied:
         dpapi_saved = False
         warning = "La nuova chiave è già attiva sul cloud, ma lo stato locale è cambiato durante la rotazione: salvala subito e reinseriscila allo sblocco."
     else:
-        dpapi_saved, warning = _save_secret_with_warning(
-            payload.remember_local,
-            final_secret or "",
-            "La nuova chiave è già attiva sul cloud, ma il salvataggio locale Windows DPAPI è fallito ({exc}). Salva subito la nuova chiave in un luogo sicuro.",
-        )
-    _clear_auto_unlock_failed()
+        dpapi_saved, warning = rot_res
+        _clear_auto_unlock_failed()
     _invalidate_status_cache()
     return {
         "ok": True, "kdf_mode": updated["kdf_mode"],

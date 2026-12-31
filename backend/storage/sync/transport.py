@@ -190,6 +190,9 @@ class SyncTransport(ABC):
     def write_snapshot(self, src_path: Path) -> None:
         """Scrive atomicamente lo snapshot cifrato corrente."""
 
+    def delete_snapshot(self) -> None:
+        """Rimuove (best-effort) lo snapshot cifrato corrente, es. rollback del primo export fallito."""
+
     @abstractmethod
     def list_blobs(self) -> Set[str]:
         """Elenca i blob_id validi presenti sul trasporto."""
@@ -344,6 +347,11 @@ class FolderTransport(SyncTransport):
         self.root_dir.mkdir(parents=True, exist_ok=True)
         self._ensure_size_within(src_path, MAX_SNAPSHOT_ENC_BYTES, SNAPSHOT_FILENAME)
         copy_file_atomic(src_path, self._snapshot_path(), device_tag=self.device_tag, max_bytes=MAX_SNAPSHOT_ENC_BYTES)
+
+    def delete_snapshot(self) -> None:
+        path = self._snapshot_path()
+        if path.exists():
+            path.unlink(missing_ok=True)
 
     def list_blobs(self) -> Set[str]:
         if not self.blobs_dir.exists():
