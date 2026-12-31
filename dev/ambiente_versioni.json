@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "updated_by": "CASA",
-  "updated_at": "2026-12-30T23:34:33",
+  "updated_at": "2026-12-31T01:06:10",
   "python_version": "3.14.11",
   "python_min_supported": "3.12",
   "requirements_lock_sha256": "8e48a6466c86203c32afff926ea486cb30940b3cc44569d8810957c71ea33cb4",
@@ -24,7 +24,7 @@
     },
     "inno_setup": {
       "label": "Inno Setup 6",
-      "version": "",
+      "version": "6.7.3",
       "winget_id": "JRSoftware.InnoSetup"
     },
     "vscode": {

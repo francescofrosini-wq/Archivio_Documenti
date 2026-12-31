@@ -1,6 +1,6 @@
 # Registro Automatico Tempi, Risorse Gemini, Crescita & Costi — Archivio Documenti Pro
 
-> **Aggiornato il:** `2026-12-29 08:56` · **Soglia pausa automatica:** `20 min` · **Cruscotto grafico locale:** `dev/dashboard_tempi.html`
+> **Aggiornato il:** `2026-12-31 01:05` · **Soglia pausa automatica:** `20 min` · **Cruscotto grafico locale:** `dev/dashboard_tempi.html`
 > *(Generato automaticamente da `dev/report_tempi_risorse.py` — file di officina, mai incluso nell'installer distribuito ai clienti.)*
 
 ---
@@ -9,13 +9,13 @@
 
 | Indicatore | Valore reale | Dettaglio |
 | :--- | :---: | :--- |
-| **Tempo Attivo Totale** | **`30.45 h`** (`1827.2 min`) | **Tuo:** `1497.6 min` (82.0%) · **AI + Subagent:** `329.6 min` (18.0%) |
-| **Pause / Assenze escluse (`>20 min`)** | **`3944.5 min`** | Escluse in automatico (+ `0.0 min` rettifiche manuali) |
-| **Risorse Gemini (Chat + Subagent)** | **`2004` chiamate** | Nuovi: `17,258,911` · Cache: `347,375,747` · Generati: `2,128,582` token |
-| **Crescita Software Reale** | **`17,069` righe** | `73` file (`backend`: 8,711, `frontend`: 5,343, `tests`: 2,804, `60` test) |
-| **Costo Sostenuto Stimato (Tu + AI)** | **`€ 1,295.13`** | Tempo (`€ 40/h`): `€ 1,218.13` · AI (`€ 22/m`): `€ 22.00` · API/Extra: `€ 55.00` |
-| **Confronto Sviluppo Esterno (`€ 65/h`)** | **`€ 5,938.40`** | Stima equivalente affidando a tecnico esterno (3.0x ore) |
-| **Costo Medio per 1.000 righe di codice** | **`€ 75.88`** | Indicatore storico di efficienza (migliora con tutte le sessioni Casa+Ufficio) |
+| **Tempo Attivo Totale** | **`39.62 h`** (`2377.3 min`) | **Tuo:** `1902.6 min` (80.0%) · **AI + Subagent:** `474.7 min` (20.0%) |
+| **Pause / Assenze escluse (`>20 min`)** | **`4703.4 min`** | Escluse in automatico (+ `0.0 min` rettifiche manuali) |
+| **Risorse Gemini (Chat + Subagent)** | **`3231` chiamate** | Nuovi: `28,188,923` · Cache: `480,678,065` · Generati: `4,141,646` token |
+| **Crescita Software Reale** | **`28,872` righe** | `101` file (`backend`: 14,253, `frontend`: 6,532, `tests`: 7,849, `191` test) |
+| **Costo Sostenuto Stimato (Tu + AI)** | **`€ 1,683.87`** | Tempo (`€ 40/h`): `€ 1,584.87` · AI (`€ 22/m`): `€ 22.00` · API/Extra: `€ 77.00` |
+| **Confronto Sviluppo Esterno (`€ 65/h`)** | **`€ 7,726.23`** | Stima equivalente affidando a tecnico esterno (3.0x ore) |
+| **Costo Medio per 1.000 righe di codice** | **`€ 58.32`** | Indicatore storico di efficienza (migliora con tutte le sessioni Casa+Ufficio) |
 
 ---
 
@@ -25,17 +25,17 @@
 xychart-beta
     title "Commit reali per categoria di lavoro"
     x-axis ["Nuove Funzioni", "Risoluzione Problemi", "Test & Collaudo QA", "Infrastruttura & Build", "Analisi, Strategia & Docs"]
-    y-axis "Commit" 0 --> 26
-    bar [11, 13, 7, 11, 24]
+    y-axis "Commit" 0 --> 38
+    bar [17, 20, 9, 13, 36]
 ```
 
 | Categoria | Commit reali | Peso % | Righe aggiunte |
 | :--- | :---: | :---: | :---: |
-| **Nuove Funzioni** | `11` | `16.7%` | `11,242` |
-| **Risoluzione Problemi** | `13` | `19.7%` | `2,468` |
-| **Test & Collaudo QA** | `7` | `10.6%` | `8,384` |
-| **Infrastruttura & Build** | `11` | `16.7%` | `6,197` |
-| **Analisi, Strategia & Docs** | `24` | `36.4%` | `6,041` |
+| **Nuove Funzioni** | `17` | `17.9%` | `16,689` |
+| **Risoluzione Problemi** | `20` | `21.1%` | `6,622` |
+| **Test & Collaudo QA** | `9` | `9.5%` | `11,900` |
+| **Infrastruttura & Build** | `13` | `13.7%` | `7,625` |
+| **Analisi, Strategia & Docs** | `36` | `37.9%` | `10,201` |
 
 ---
 
@@ -45,11 +45,11 @@ xychart-beta
 
 | Release futura | Contenuto principale | Ore stimate | di cui Funzioni | di cui Fix + Test | Costo Tu + AI | Equivalente Esterno |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`v0.2.0`** | FatturaPA XML/P7M, Watch Folder & Email/PEC | `36.6 h` | `6.1 h` | `11.1 h` | **`€ 1,477.20`** | `€ 7,137.00` |
-| **`v0.3.0`** | Riconciliazione Avanzata, Articoli & Bobine | `39.6 h` | `6.6 h` | `12.0 h` | **`€ 1,598.30`** | `€ 7,722.00` |
-| **`v0.4.0`** | Cantieri/Commesse & Offerte/Listini | `42.7 h` | `7.1 h` | `12.9 h` | **`€ 1,723.40`** | `€ 8,326.50` |
-| **`v0.5.0`** | Esportazioni Avanzate & Scalabilita DB | `33.6 h` | `5.6 h` | `10.2 h` | **`€ 1,356.10`** | `€ 6,552.00` |
-| **`v1.0.0`** | Blindatura, Licenze, Pagamenti & Rilascio Commerciale | `48.8 h` | `8.1 h` | `14.8 h` | **`€ 1,969.60`** | `€ 9,516.00` |
+| **`v0.2.0`** | FatturaPA XML/P7M, Watch Folder & Email/PEC | `47.5 h` | `8.5 h` | `14.5 h` | **`€ 1,913.20`** | `€ 9,262.50` |
+| **`v0.3.0`** | Riconciliazione Avanzata, Articoli & Bobine | `51.5 h` | `9.2 h` | `15.8 h` | **`€ 2,074.30`** | `€ 10,042.50` |
+| **`v0.4.0`** | Cantieri/Commesse & Offerte/Listini | `55.4 h` | `9.9 h` | `17.0 h` | **`€ 2,231.40`** | `€ 10,803.00` |
+| **`v0.5.0`** | Esportazioni Avanzate & Scalabilita DB | `43.6 h` | `7.8 h` | `13.3 h` | **`€ 1,756.10`** | `€ 8,502.00` |
+| **`v1.0.0`** | Blindatura, Licenze, Pagamenti & Rilascio Commerciale | `63.4 h` | `11.3 h` | `19.4 h` | **`€ 2,553.60`** | `€ 12,363.00` |
 
 ---
 
@@ -86,5 +86,25 @@ xychart-beta
 | 2026-12-28 | `CASA` | `ac4516d6` | Gemini Helium (High) | `6.9` | `9.9` | **`16.8`** | `0.0` | `44+14` | `396,362` / `8,500,988` / `129,442` |
 | 2026-12-28 | `CASA` | `639b9f99` | Gemini Helium (High) | `12.7` | `1.4` | **`14.1`** | `41.5` | `17+0` | `144,331` / `866,444` / `14,064` |
 | 2026-12-28 | `CASA` | `b8ec5bd9` | Gemini Helium (High) | `93.6` | `8.0` | **`101.6`** | `28.2` | `98+0` | `915,192` / `14,769,247` / `97,176` |
-| 2026-12-29 | `CASA` | `bf13df8c` | Gemini Helium (Low) | `29.0` | `1.5` | **`30.5`** | `0.0` | `28+0` | `152,324` / `1,364,859` / `20,447` |
+| 2026-12-29 | `CASA` | `bf13df8c` | Gemini Helium (Low) | `49.3` | `3.3` | **`52.6`** | `650.3` | `50+0` | `354,252` / `2,897,342` / `25,077` |
 | 2026-12-29 | `UFFICIO` | `1edc0b76` | Gemini Helium (Low) | `2.1` | `0.5` | **`2.6`** | `0.0` | `9+0` | `43,369` / `217,020` / `3,079` |
+| 2026-12-29 | `CASA` | `e3d5f1a4` | Gemini Helium (Low) | `19.4` | `2.8` | **`22.2`** | `0.0` | `34+0` | `105,259` / `1,080,892` / `11,667` |
+| 2026-12-29 | `CASA` | `46d716d4` | Gemini Helium (Low) | `25.6` | `2.3` | **`27.9`** | `0.0` | `32+0` | `101,613` / `1,799,525` / `18,451` |
+| 2026-12-29 | `CASA` | `7350c4d0` | Gemini Helium (XHigh) | `10.5` | `3.4` | **`13.9`** | `0.0` | `24+0` | `494,100` / `1,259,587` / `40,557` |
+| 2026-12-29 | `CASA` | `f4e95113` | Gemini Helium (High) | `14.2` | `5.0` | **`19.2`** | `46.5` | `16+6` | `140,652` / `635,689` / `27,608` |
+| 2026-12-29 | `CASA` | `5a8cab40` | Gemini Helium (Low) | `8.2` | `0.8` | **`9.0`** | `0.0` | `14+0` | `114,624` / `361,873` / `9,528` |
+| 2026-12-29 | `CASA` | `3aceaaee` | Gemini Helium (Medium) | `10.8` | `1.3` | **`12.1`** | `0.0` | `22+0` | `116,008` / `679,373` / `14,094` |
+| 2026-12-29 | `CASA` | `79a6cd87` | Gemini Helium (High) | `15.8` | `7.1` | **`22.9`** | `0.0` | `46+0` | `418,586` / `4,552,983` / `98,138` |
+| 2026-12-29 | `CASA` | `6a90f35f` | Gemini Helium (High) | `29.9` | `10.0` | **`39.9`** | `0.0` | `72+0` | `585,518` / `11,997,058` / `128,722` |
+| 2026-12-29 | `CASA` | `55373cd7` | Gemini Helium (High) | `58.0` | `15.2` | **`73.2`** | `0.0` | `124+18` | `1,074,624` / `25,778,301` / `147,131` |
+| 2026-12-30 | `CASA` | `536b116a` | Gemini Helium (Medium) | `47.1` | `18.4` | **`65.5`** | `0.0` | `121+56` | `663,517` / `16,086,454` / `112,290` |
+| 2026-12-30 | `CASA` | `8b7fc01b` | Gemini Helium (Medium) | `9.3` | `6.6` | **`15.9`** | `0.0` | `53+0` | `421,710` / `6,517,802` / `86,092` |
+| 2026-12-30 | `CASA` | `8f17695b` | Gemini Helium (Medium) | `14.3` | `1.1` | **`15.4`** | `22.9` | `19+0` | `98,682` / `508,638` / `9,513` |
+| 2026-12-30 | `CASA` | `880fe498` | Gemini Helium (High) | `24.6` | `5.4` | **`30.0`** | `39.2` | `70+0` | `735,673` / `6,131,438` / `46,885` |
+| 2026-12-30 | `CASA` | `a58cf3e6` | Gemini Helium (Medium) | `9.4` | `5.6` | **`15.0`** | `0.0` | `60+0` | `479,394` / `3,997,159` / `35,247` |
+| 2026-12-30 | `CASA` | `38cecc7a` | Gemini Helium (XHigh) | `26.9` | `20.4` | **`47.3`** | `0.0` | `75+45` | `1,691,062` / `14,237,166` / `293,251` |
+| 2026-12-30 | `CASA` | `a350c7b9` | Gemini Helium (XHigh) | `1.8` | `5.9` | **`7.7`** | `0.0` | `13+17` | `300,549` / `2,495,107` / `86,693` |
+| 2026-12-30 | `CASA` | `ac92e97d` | Gemini Helium (XHigh) | `29.6` | `6.9` | **`36.5`** | `0.0` | `33+17` | `616,251` / `7,132,868` / `154,393` |
+| 2026-12-31 | `CASA` | `475fc021` | Gemini Helium (XHigh) | `12.8` | `10.4` | **`23.2`** | `0.0` | `44+40` | `1,066,403` / `9,932,579` / `239,414` |
+| 2026-12-31 | `CASA` | `37b280b6` | Gemini Helium (XHigh) | `12.8` | `8.8` | **`21.6`** | `0.0` | `48+41` | `942,823` / `11,299,190` / `277,418` |
+| 2026-12-31 | `CASA` | `b32b212c` | Gemini Helium (XHigh) | `3.7` | `5.9` | **`9.6`** | `0.0` | `31+14` | `561,036` / `5,286,153` / `171,342` |
