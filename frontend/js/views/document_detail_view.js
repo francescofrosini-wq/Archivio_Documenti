@@ -240,7 +240,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
           <button type="button" class="detail-tab-btn" data-tab="testata">🧾 Testata &amp; Fiscale</button>
           <button type="button" class="detail-tab-btn" data-tab="note">🔧 Note &amp; Correzioni (${noteCount})</button>
           <div class="tab-actions-right">
-            <button type="button" id="btnToggleBobina" class="sm ${showBobinaCol ? "active-toggle" : ""}" title="Mostra o nascondi la colonna Bobina">🧵 Bobina</button>
+            <button type="button" id="btnToggleBobina" class="sm ${showBobinaCol ? "active-toggle" : ""} ${showBobinaCol || ["DDT", "BOLLA_RESO", "CONTO_VISIONE"].includes(String(d.tipo_documento || "").toUpperCase()) ? "" : "hidden"}" title="Mostra o nascondi la colonna Bobina">🧵 Bobina</button>
             <button type="button" id="btnAddRow" class="sm ok" ${isReadOnlyMode() ? "disabled" : ""} title="Aggiungi una nuova riga articolo">+ Aggiungi riga</button>
           </div>
         </div>
@@ -515,9 +515,65 @@ function collectRows() {
   });
 }
 
+function isFatturaPAFile(doc) {
+  return /\.(xml|p7m)$/i.test(String(doc?.pdf_path || ""));
+}
+
+function renderFatturaPAPreviewPane(pane, data, ctx) {
+  let finalHtml = data.html || "";
+  if (data.mode === "XSL_CUSTOM" && data.xml_text && data.custom_xsl && typeof XSLTProcessor !== "undefined") {
+    try {
+      const parser = new DOMParser();
+      const xmlDoc = parser.parseFromString(data.xml_text, "application/xml");
+      const xslDoc = parser.parseFromString(data.custom_xsl, "application/xml");
+      const proc = new XSLTProcessor();
+      proc.importStylesheet(xslDoc);
+      const frag = proc.transformToFragment(xmlDoc, document);
+      const wrap = document.createElement("div");
+      wrap.appendChild(frag);
+      if (wrap.innerHTML.trim()) {
+        finalHtml = `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8" /><style>@media print{body{background:#fff!important;color:#111!important;}}</style></head><body>${wrap.innerHTML}</body></html>`;
+      }
+    } catch {
+      // Fallback automatico su HTML standard/ministeriale se l'XSL client fallisce
+    }
+  }
+  pane.innerHTML = `
+    <div class="pdf-toolbar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border);">
+      <span class="hint" style="font-weight:600;">📄 Anteprima FatturaPA (${esc(data.filename || "")})</span>
+      <div class="inline-row" style="gap:6px;">
+        <button type="button" id="btnPrintFatturaPA" class="sm primary">🖨️ Stampa</button>
+        <button type="button" id="btnCloseFatturaPA" class="sm icon-btn" title="Chiudi anteprima" aria-label="Chiudi anteprima">✕</button>
+      </div>
+    </div>
+    <iframe id="fatturapaPreviewFrame" title="Anteprima FatturaPA" sandbox="allow-same-origin allow-modals" style="width:100%;height:calc(100vh - 210px);min-height:480px;border:none;background:transparent;"></iframe>
+  `;
+  const frame = document.getElementById("fatturapaPreviewFrame");
+  if (frame) frame.srcdoc = finalHtml;
+  document.getElementById("btnPrintFatturaPA")?.addEventListener("click", () => {
+    try {
+      frame?.contentWindow?.focus();
+      frame?.contentWindow?.print();
+    } catch {
+      toast("Impossibile avviare la stampa dell'anteprima.");
+    }
+  });
+  document.getElementById("btnCloseFatturaPA")?.addEventListener("click", () => togglePdfPane(ctx, false));
+}
+
 async function initPdfPane(ctx) {
   const pane = document.getElementById("sidePdfPane");
   if (!pane || !activeDoc) return;
+  if (isFatturaPAFile(activeDoc)) {
+    try {
+      const curTheme = document.documentElement.getAttribute("data-theme") || "light";
+      const data = await apiJson(`/api/documents/${activeDoc.id}/fatturapa-preview?theme=${encodeURIComponent(curTheme)}`);
+      renderFatturaPAPreviewPane(pane, data, ctx);
+    } catch (err) {
+      pane.innerHTML = `<div class="alert-note critical" style="margin:12px;"><span>⛔</span><span>${esc(err.message || "Impossibile generare anteprima FatturaPA.")}</span></div>`;
+    }
+    return;
+  }
   await mountPdfViewer(pane, `/api/documents/${activeDoc.id}/pdf`, {
     onClose: () => togglePdfPane(ctx, false),
     onExtractPages: async () => {

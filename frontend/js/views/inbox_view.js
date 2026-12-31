@@ -47,10 +47,13 @@ function pdfKindLabel(raw) {
   const k = String(raw || "").toUpperCase();
   if (k === "FATTURAPA_XML") return "FatturaPA XML";
   if (k === "FATTURAPA_P7M") return "FatturaPA P7M";
-  if (k === "PDF_NATIVO" || k === "PDF") return "PDF nativo";
-  if (k === "SCANSIONE") return "Scansione";
-  if (k === "MISTO") return "Misto";
-  return raw || "PDF";
+  if (k === "METADATI_SDI") return "Metadati SDI";
+  if (k === "ARCHIVIO_ZIP") return "Archivio ZIP";
+  if (k === "NON_VALIDO") return "Non valido";
+  if (k === "PDF_NATIVO" || k === "PDF") return "PDF Nativo";
+  if (k === "SCANSIONE") return "PDF Scansione";
+  if (k === "MISTO") return "PDF Misto";
+  return raw || "File";
 }
 
 export async function renderInboxView(root, ctx) {
@@ -94,12 +97,12 @@ export async function renderInboxView(root, ctx) {
       <div class="dropzone-compact-main">
         <span class="dropzone-compact-ico">📄</span>
         <div>
-          <span class="dropzone-compact-title">Carica uno o più PDF, XML o P7M</span>
-          <span class="hint"> · Clicca o trascina i file ovunque nella finestra (lettura XML/P7M e precontrollo locale gratuiti)</span>
+          <span class="dropzone-compact-title">Carica uno o più PDF, XML, P7M o ZIP</span>
+          <span class="hint"> · Clicca o trascina i file ovunque nella finestra (lettura XML/P7M, ZIP e precontrollo locale gratuiti)</span>
         </div>
       </div>
       <span class="btn-inline sm primary dropzone-compact-cta">Scegli file</span>
-      <input id="batchUploadInput" type="file" accept=".pdf,.xml,.p7m,application/pdf,application/xml,text/xml" multiple class="hidden" />
+      <input id="batchUploadInput" type="file" accept=".pdf,.xml,.p7m,.zip,application/pdf,application/xml,text/xml,application/zip,application/x-zip-compressed" multiple class="hidden" />
     </div>
 
     <div id="precheckPanel" class="panel ${precheckData ? "" : "hidden"}" style="border-left:4px solid var(--primary);"></div>
@@ -126,7 +129,7 @@ export async function renderInboxView(root, ctx) {
         <table>
           <thead>
             <tr>
-              <th>#</th><th>Plico</th><th>File</th><th>Data locale</th><th>Tipo PDF</th><th>Stato</th><th>Esito / Motivo locale</th><th>Azioni / Documenti</th>
+              <th>#</th><th>Plico</th><th>File</th><th>Data locale</th><th>Tipo file</th><th>Stato</th><th>Esito / Motivo locale</th><th>Azioni / Documenti</th>
             </tr>
           </thead>
           <tbody id="queueTbody"></tbody>
@@ -262,13 +265,20 @@ function renderPrecheckPanel(ctx) {
   const usefulAfterManual = Math.max(0, (t.useful_pages || 0) - discardedManualCount);
 
   const filesHtml = (precheckData.files || []).map((f) => {
+    const removeKey = f.zip_source || f.filename;
+    const removeBtn = `<button type="button" class="sm icon-btn" data-remove-file="${esc(removeKey)}" title="Rimuovi ${esc(removeKey)} dal precontrollo" aria-label="Rimuovi ${esc(removeKey)}">✕</button>`;
+    const zipBadge = f.zip_source ? `<span class="badge info">📦 ${esc(f.zip_source)}</span>` : "";
+
     if (!f.ok) {
       const rawErr = String(f.error || "File non valido");
       const prefix = `${f.filename}:`;
       const cleanErr = rawErr.toLowerCase().startsWith(prefix.toLowerCase())
         ? rawErr.slice(prefix.length).trim()
         : rawErr;
-      return `<div class="alert-note critical" style="margin:6px 0;"><span>⛔</span><span><strong>${esc(f.filename)}</strong>: ${esc(cleanErr)}</span></div>`;
+      return `<div class="alert-note critical" style="margin:6px 0;justify-content:space-between;"><span>⛔ <strong>${esc(f.filename)}</strong> ${zipBadge}: ${esc(cleanErr)}</span>${removeBtn}</div>`;
+    }
+    if (f.ignored_metadata) {
+      return `<div class="alert-note" style="margin:6px 0;justify-content:space-between;"><span>ℹ️ <strong>${esc(f.filename)}</strong> <span class="badge info">${esc(pdfKindLabel(f.pdf_kind))}</span> ${zipBadge} — ${esc(f.info_reason || "Ignorato in locale a 0 €.")}</span>${removeBtn}</div>`;
     }
     const fileSkipped = (skipMap[f.filename] || []).length;
     const fileUseful = Math.max(0, (f.useful_pages || 0) - fileSkipped);
@@ -299,15 +309,19 @@ function renderPrecheckPanel(ctx) {
     return `
       <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin:8px 0;">
         <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
-          <div>
+          <div class="inline-row" style="gap:6px;flex-wrap:wrap;">
             <strong>${esc(f.filename)}</strong>
             <span class="badge info">${esc(pdfKindLabel(f.pdf_kind))}</span>
+            ${zipBadge}
           </div>
-          <div class="hint">
-            Pagine utili: <strong>${fileUseful}</strong> / ${f.total_pages}
-            ${f.blank_count ? ` · Fogli bianchi esclusi: <strong>${f.blank_count}</strong>` : ""}
-            ${fileSkipped ? ` · Scartate da te: <strong>${fileSkipped}</strong>` : ""}
-            · ${f.size_mb} MB
+          <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
+            <span class="hint">
+              Pagine utili: <strong>${fileUseful}</strong> / ${f.total_pages}
+              ${f.blank_count ? ` · Fogli bianchi esclusi: <strong>${f.blank_count}</strong>` : ""}
+              ${fileSkipped ? ` · Scartate da te: <strong>${fileSkipped}</strong>` : ""}
+              · ${f.size_mb} MB
+            </span>
+            ${removeBtn}
           </div>
         </div>
         ${dupNotice}
@@ -339,6 +353,20 @@ function renderPrecheckPanel(ctx) {
     btn.addEventListener("click", () => {
       poorPageDecisions[btn.dataset.poorKey] = btn.dataset.poorAct;
       renderPrecheckPanel(ctx);
+    });
+  });
+
+  box.querySelectorAll("[data-remove-file]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const targetName = btn.dataset.removeFile;
+      pendingFiles = pendingFiles.filter((pf) => pf.name !== targetName);
+      if (!pendingFiles.length) {
+        precheckData = null;
+        poorPageDecisions = {};
+        renderPrecheckPanel(ctx);
+        return;
+      }
+      await runPrecheckOnly(pendingFiles, ctx);
     });
   });
 
@@ -409,14 +437,28 @@ async function executeConfirmedUpload(files, ctx) {
 }
 
 export async function handleBatchUpload(files, ctx) {
-  const pre = await runPrecheckOnly(files, ctx);
+  let targetFiles = Array.from(files || []);
+  const wasIncremental = hasActivePrecheck();
+  if (wasIncremental) {
+    const merged = [...pendingFiles];
+    const seen = new Set(merged.map((f) => `${f.name}::${f.size}`));
+    for (const f of targetFiles) {
+      const key = `${f.name}::${f.size}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(f);
+      }
+    }
+    targetFiles = merged;
+  }
+  const pre = await runPrecheckOnly(targetFiles, ctx);
   if (!pre) return;
   // Se non ci sono avvisi (nessun blocco grande, nessun foglio bianco/scarso, nessun file invalido), avvia subito!
-  if (!pre.has_warnings) {
-    await executeConfirmedUpload(files, ctx);
+  if (!wasIncremental && !pre.has_warnings) {
+    await executeConfirmedUpload(targetFiles, ctx);
   } else {
     const actionTxt = isAiKeyMissing(ctx) ? "Metti in coda in attesa" : "Avvia elaborazione";
-    toast(`Controlla gli avvisi del precontrollo locale e premi ${actionTxt}.`);
+    toast(wasIncremental ? `Aggiunti file al precontrollo (${targetFiles.length} totali).` : `Controlla gli avvisi del precontrollo locale e premi ${actionTxt}.`);
   }
 }
 

@@ -68,6 +68,8 @@ export async function renderSettingsView(root, ctx) {
   const curDateFmt = s.localization?.date_format || getDateFormat();
   const curNumFmt = s.localization?.number_format || getNumberFormat();
   const curTextCase = s.localization?.text_case_mode || getTextCaseMode();
+  const curFatturaPreviewMode = s.fatturapa_preview?.mode || "STANDARD";
+  const hasCustomXsl = Boolean(s.fatturapa_preview?.has_custom_xsl);
   const autoProChecked = s.ai_auto_pro_on_squaring ? "checked" : "";
   const discardBlankChecked = s.discard_blank_default !== false ? "checked" : "";
   const critDis = criticalUnlocked ? "" : "disabled";
@@ -158,6 +160,19 @@ export async function renderSettingsView(root, ctx) {
             <option value="upper" ${curTextCase === "upper" ? "selected" : ""}>TUTTO MAIUSCOLO</option>
           </select>
         </div>
+        <div class="field"><label for="sFatturaPreviewMode">Modello anteprima FatturaPA (.xml/.p7m)</label>
+          <select id="sFatturaPreviewMode" name="fatturapa_preview_mode">
+            <option value="STANDARD" ${curFatturaPreviewMode === "STANDARD" ? "selected" : ""}>Standard Chiaro (Predefinito)</option>
+            <option value="MINISTERIALE" ${curFatturaPreviewMode === "MINISTERIALE" ? "selected" : ""}>Ministeriale / AssoSoftware</option>
+            <option value="XSL_CUSTOM" ${curFatturaPreviewMode === "XSL_CUSTOM" ? "selected" : ""}>XSL personalizzato</option>
+          </select>
+        </div>
+      </div>
+      <div id="customXslRow" class="inline-row ${curFatturaPreviewMode === "XSL_CUSTOM" ? "" : "hidden"}" style="gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center;">
+        <label for="sFatturaCustomXsl" class="hint">Foglio di stile .xsl:</label>
+        <input id="sFatturaCustomXsl" name="fatturapa_custom_xsl" type="file" accept=".xsl,.xslt" />
+        <span class="hint" id="customXslStatus">${hasCustomXsl ? "✅ XSL personalizzato salvato" : "Nessun XSL caricato (fallback Ministeriale)"}</span>
+        ${hasCustomXsl ? `<button type="button" id="btnClearCustomXsl" class="sm err">Rimuovi XSL</button>` : ""}
       </div>
       <button type="button" id="btnSaveLocale" class="primary sm">💾 Salva localizzazione &amp; aspetto</button>
     </div>
@@ -385,6 +400,12 @@ function bindSettingsEvents(ctx, root) {
     const shortcutProfile = document.getElementById("sShortcutProfile")?.value || "danea";
     const showTechnical = Boolean(document.getElementById("sShowTech")?.checked);
     const showClock = Boolean(document.getElementById("sShowClock")?.checked);
+    const fatturaPreviewMode = document.getElementById("sFatturaPreviewMode")?.value || "STANDARD";
+    const xslFile = document.getElementById("sFatturaCustomXsl")?.files?.[0] || null;
+    const xslPayload = { mode: fatturaPreviewMode };
+    if (xslFile) {
+      xslPayload.custom_xsl = await xslFile.text();
+    }
 
     await Promise.all([
       apiPostJson("/api/settings/localization", {
@@ -399,11 +420,22 @@ function bindSettingsEvents(ctx, root) {
         show_sidebar_clock: showClock,
         text_case_mode: textCaseMode,
       }),
+      apiPostJson("/api/settings/fatturapa-preview", xslPayload),
     ]);
     setLocalizationPrefs({ dateFormat, numberFormat, textCaseMode });
     broadcastEvent("LOCALIZATION_CHANGED", { dateFormat, numberFormat, textCaseMode });
     if (ctx.refreshStatus) await ctx.refreshStatus();
     toast("Preferenze di aspetto e localizzazione salvate");
+  }));
+
+  document.getElementById("sFatturaPreviewMode")?.addEventListener("change", (e) => {
+    document.getElementById("customXslRow")?.classList.toggle("hidden", e.target.value !== "XSL_CUSTOM");
+  });
+  document.getElementById("btnClearCustomXsl")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    await apiPostJson("/api/settings/fatturapa-preview", { clear_custom_xsl: true });
+    if (ctx.refreshStatus) await ctx.refreshStatus();
+    toast("XSL personalizzato rimosso");
+    await renderSettingsView(root, ctx);
   }));
 
   document.getElementById("btnSaveSecondaryTypes")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {

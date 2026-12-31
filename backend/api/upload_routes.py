@@ -22,8 +22,10 @@ from backend.config import (
 from backend.domain.accounting import compute_squaring, recalc_lines_and_total
 from backend.domain.smart_merge import save_extracted_document
 from backend.domain.validators import norm_doc_num_key, norm_vendor_key, normalize_tipo_doc
+from backend.ingestion.archive_unpacker import is_zip_filename, unpack_zip_bytes
 from backend.ingestion.fatturapa_parser import (
     FatturaPAError,
+    FatturaPAMetadataIgnored,
     is_fatturapa_filename,
     parse_fatturapa_bytes,
 )
@@ -697,6 +699,33 @@ def _precheck_single_content_sync(
         size_mb = round(len(content) / (1024 * 1024), 2) if content else 0.0
         try:
             parsed = parse_fatturapa_bytes(content, filename=fname)
+        except FatturaPAMetadataIgnored as exc:
+            return {
+                "ok": True,
+                "useful_pages": 0,
+                "blank_count": 0,
+                "poor_count": 0,
+                "is_large_batch": False,
+                "has_warning": False,
+                "item": {
+                    "filename": fname,
+                    "ok": True,
+                    "ignored_metadata": True,
+                    "info_reason": str(exc),
+                    "size_mb": size_mb,
+                    "is_duplicate": False,
+                    "duplicate_doc_id": None,
+                    "pdf_kind": "METADATI_SDI",
+                    "recommended_mode": "SINGOLO",
+                    "needs_ai": False,
+                    "total_pages": 0,
+                    "useful_pages": 0,
+                    "blank_pages": [],
+                    "poor_pages": [],
+                    "orientation_warnings": [],
+                    "is_large_batch": False,
+                },
+            }
         except FatturaPAError as exc:
             return {
                 "ok": False,
@@ -886,6 +915,84 @@ async def api_precheck_batch(
             )
             continue
         total_read_bytes += len(content)
+        if is_zip_filename(fname):
+            unpack_res = await asyncio.to_thread(unpack_zip_bytes, content, fname)
+            zip_size_mb = round(len(content) / (1024 * 1024), 2) if content else 0.0
+            if unpack_res.error:
+                has_warnings = True
+                items_out.append(
+                    {
+                        "filename": fname,
+                        "ok": False,
+                        "error": unpack_res.error,
+                        "size_mb": zip_size_mb,
+                        "pdf_kind": "NON_VALIDO",
+                        "recommended_mode": "SINGOLO",
+                    }
+                )
+                continue
+            if unpack_res.ignored_files:
+                preview_names = ", ".join(unpack_res.ignored_files[:5])
+                suffix = "…" if len(unpack_res.ignored_files) > 5 else ""
+                items_out.append(
+                    {
+                        "filename": fname,
+                        "ok": True,
+                        "ignored_metadata": True,
+                        "info_reason": (
+                            f"{fname}: ignorati {len(unpack_res.ignored_files)} file non documentali "
+                            f"({preview_names}{suffix})."
+                        ),
+                        "size_mb": zip_size_mb,
+                        "is_duplicate": False,
+                        "duplicate_doc_id": None,
+                        "pdf_kind": "ARCHIVIO_ZIP",
+                        "recommended_mode": "SINGOLO",
+                        "needs_ai": False,
+                        "total_pages": 0,
+                        "useful_pages": 0,
+                        "blank_pages": [],
+                        "poor_pages": [],
+                        "orientation_warnings": [],
+                        "is_large_batch": False,
+                    }
+                )
+            elif not unpack_res.extracted:
+                has_warnings = True
+                items_out.append(
+                    {
+                        "filename": fname,
+                        "ok": False,
+                        "error": f"{fname}: archivio ZIP vuoto (nessun file PDF, XML o P7M trovato).",
+                        "size_mb": zip_size_mb,
+                        "pdf_kind": "ARCHIVIO_ZIP",
+                        "recommended_mode": "SINGOLO",
+                    }
+                )
+                continue
+            for inner_name, inner_bytes in unpack_res.extracted:
+                res = await asyncio.to_thread(
+                    _precheck_single_content_sync,
+                    inner_name,
+                    inner_bytes,
+                    max_pages=max_pages,
+                    max_mb=max_mb,
+                    discard_blank=discard_blank,
+                )
+                res["item"]["zip_source"] = fname
+                items_out.append(res["item"])
+                if not res["ok"]:
+                    has_warnings = True
+                    continue
+                total_useful_pages += res["useful_pages"]
+                total_blank_pages += res["blank_count"]
+                total_poor_pages += res["poor_count"]
+                if res["is_large_batch"]:
+                    any_large_batch = True
+                if res["has_warning"]:
+                    has_warnings = True
+            continue
+
         res = await asyncio.to_thread(
             _precheck_single_content_sync,
             fname,
@@ -975,6 +1082,31 @@ async def api_upload_batch(
             set_activity(False, "ERRORE", detail_msg, 0)
             raise HTTPException(status_code=413, detail=detail_msg)
         total_read_bytes += len(content)
+        if is_zip_filename(fname):
+            unpack_res = await asyncio.to_thread(unpack_zip_bytes, content, fname)
+            if unpack_res.error:
+                set_activity(False, "ERRORE", unpack_res.error, 0)
+                raise HTTPException(status_code=400, detail=unpack_res.error)
+            if unpack_res.ignored_files:
+                preview_names = ", ".join(unpack_res.ignored_files[:5])
+                suffix = "…" if len(unpack_res.ignored_files) > 5 else ""
+                chunked_notices.append(
+                    f"{fname}: ignorati {len(unpack_res.ignored_files)} file non documentali ({preview_names}{suffix})."
+                )
+            for inner_name, inner_bytes in unpack_res.extracted:
+                parts, notices = await asyncio.to_thread(
+                    _prepare_upload_batch_item_sync,
+                    inner_name,
+                    inner_bytes,
+                    mode_norm=mode_norm,
+                    chunk_limit=chunk_limit,
+                    discard_blank=discard_blank,
+                    skip_set=skip_map.get(inner_name, set()),
+                )
+                incoming.extend(parts)
+                chunked_notices.extend(notices)
+            continue
+
         parts, notices = await asyncio.to_thread(
             _prepare_upload_batch_item_sync,
             fname,

@@ -30,6 +30,11 @@ from backend.pipeline.gemini_client import (
 )
 from backend.pipeline.template_selector import find_targeted_templates_for_vendor, format_templates_block
 from backend.storage import database as db
+from backend.ingestion.fatturapa_parser import FatturaPAError, is_fatturapa_filename
+from backend.ingestion.fatturapa_preview import (
+    extract_clean_xml_text,
+    render_fatturapa_preview_html,
+)
 from backend.storage.file_archive import (
     archive_document_file,
     move_archived_file,
@@ -228,6 +233,42 @@ def api_document_pdf(doc_id: int) -> FileResponse:
         filename=pdf_path.name,
         content_disposition_type="inline",
     )
+
+
+@router.get("/documents/{doc_id}/fatturapa-preview")
+def api_document_fatturapa_preview(doc_id: int, theme: str = Query(default="light")) -> Dict[str, Any]:
+    """Genera anteprima HTML leggibile (o XML/XSL per trasformazione client) per FatturaPA XML/P7M."""
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    archived = resolve_archived_path(doc.get("pdf_path"))
+    if not archived:
+        raise HTTPException(status_code=404, detail="File FatturaPA archiviato non disponibile.")
+    if not is_fatturapa_filename(archived.name):
+        raise HTTPException(status_code=400, detail="Il documento non è una FatturaPA XML/P7M.")
+    mode = (db.get_setting("fatturapa_preview_mode") or "STANDARD").strip().upper()
+    if mode not in ("STANDARD", "MINISTERIALE", "XSL_CUSTOM"):
+        mode = "STANDARD"
+    custom_xsl = db.get_setting("fatturapa_custom_xsl") or ""
+    raw_bytes = archived.read_bytes()
+    try:
+        html_out = render_fatturapa_preview_html(
+            raw_bytes,
+            filename=archived.name,
+            mode="MINISTERIALE" if mode == "XSL_CUSTOM" and not custom_xsl else mode,
+            theme=theme,
+        )
+        xml_text = extract_clean_xml_text(raw_bytes, filename=archived.name) if (mode == "XSL_CUSTOM" and custom_xsl) else ""
+    except FatturaPAError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "mode": mode,
+        "filename": archived.name,
+        "html": html_out,
+        "xml_text": xml_text,
+        "custom_xsl": custom_xsl if mode == "XSL_CUSTOM" else "",
+    }
 
 
 @router.put("/documents/{doc_id}", dependencies=[Depends(verify_local_mutation)])

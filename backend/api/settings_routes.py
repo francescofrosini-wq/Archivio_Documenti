@@ -7,13 +7,14 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from backend.api import sync_routes
 from backend.api.security import get_activity, verify_local_mutation
 from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, SQUARING_TOLERANCE_EUR, get_network_mode, get_paths
+from backend.ingestion.fatturapa_preview import VALID_PREVIEW_MODES, validate_custom_xsl
 from backend.domain.rules_engine import list_rules
 from backend.domain.validators import check_recipient_matches_company, generate_company_aliases
 from backend.pipeline.gemini_client import (
@@ -160,6 +161,10 @@ def api_status() -> Dict[str, Any]:
             "date_format": db.get_setting("locale_date_format") or "DD/MM/YYYY",
             "number_format": db.get_setting("locale_number_format") or "IT",
             "text_case_mode": db.get_setting("text_case_mode") or "original",
+        },
+        "fatturapa_preview": {
+            "mode": (db.get_setting("fatturapa_preview_mode") or "STANDARD").strip().upper(),
+            "has_custom_xsl": bool((db.get_setting("fatturapa_custom_xsl") or "").strip()),
         },
         "company_profile": db.get_company_profile(),
         "sync_folder": get_sync_folder(),
@@ -522,6 +527,34 @@ def api_save_localization(payload: LocalizationPayload) -> Dict[str, Any]:
         if tc in ALLOWED_TEXT_CASES:
             db.set_setting("text_case_mode", tc)
     return api_get_localization()
+
+
+class FatturaPAPreviewPayload(BaseModel):
+    mode: Optional[str] = None
+    custom_xsl: Optional[str] = None
+    clear_custom_xsl: bool = False
+
+
+@router.post("/settings/fatturapa-preview", dependencies=[Depends(verify_local_mutation)])
+def api_save_fatturapa_preview(payload: FatturaPAPreviewPayload) -> Dict[str, Any]:
+    if payload.clear_custom_xsl:
+        db.set_setting("fatturapa_custom_xsl", "")
+    elif payload.custom_xsl is not None:
+        try:
+            validated = validate_custom_xsl(payload.custom_xsl)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db.set_setting("fatturapa_custom_xsl", validated)
+    if payload.mode is not None:
+        m = str(payload.mode).strip().upper()
+        if m not in VALID_PREVIEW_MODES:
+            raise HTTPException(status_code=400, detail="Modello anteprima FatturaPA non valido.")
+        db.set_setting("fatturapa_preview_mode", m)
+    return {
+        "ok": True,
+        "mode": (db.get_setting("fatturapa_preview_mode") or "STANDARD").strip().upper(),
+        "has_custom_xsl": bool((db.get_setting("fatturapa_custom_xsl") or "").strip()),
+    }
 
 
 @router.get("/settings/secondary-types")

@@ -12,7 +12,16 @@ let docsCache = [];
 let searchTimer = null;
 
 function getFilters() {
-  return getTabState("docs_filters", { q: "", anno: "", mese: "", tipo: "", stato: "", sortField: "id", sortAsc: false });
+  return getTabState("docs_filters", { q: "", anno: "", mese: "", tipo: "", stato: "", quickTab: "ALL", sortField: "id", sortAsc: false });
+}
+
+function tipoBadgeClass(tipo) {
+  const t = String(tipo || "").toUpperCase();
+  if (t === "DDT") return "info";
+  if (t === "FATTURA") return "ok";
+  if (t === "NOTA_CREDITO" || t === "BOLLA_RESO") return "warn";
+  if (t === "DA_REVISIONARE") return "err";
+  return "";
 }
 
 function saveFilters(patch) {
@@ -31,6 +40,14 @@ export async function renderDocumentsView(root, ctx) {
         <a href="/cestino" class="btn-inline sm" data-nav="/cestino">🗑️ Cestino</a>
         <button type="button" id="btnDocsRefresh" class="sm icon-btn" title="Aggiorna elenco documenti" aria-label="Aggiorna elenco documenti">↻</button>
       </div>
+    </div>
+
+    <div class="kpi-bar" id="docsQuickTabs" style="margin-bottom:6px;">
+      <button type="button" class="kpi-btn ${(f.quickTab || "ALL") === "ALL" ? "active" : ""}" data-qtab="ALL">Tutti</button>
+      <button type="button" class="kpi-btn ${f.quickTab === "DDT" ? "active" : ""}" data-qtab="DDT">📦 DDT</button>
+      <button type="button" class="kpi-btn ${f.quickTab === "FATTURA" ? "active" : ""}" data-qtab="FATTURA">🧾 Fatture</button>
+      <button type="button" class="kpi-btn ${f.quickTab === "NC_RESI" ? "active" : ""}" data-qtab="NC_RESI">↩️ Note Credito / Resi</button>
+      <button type="button" class="kpi-btn ${f.quickTab === "TO_REVIEW" ? "active" : ""}" data-qtab="TO_REVIEW" style="color:var(--warn);">⚠️ Da controllare (<span id="kToCheck">0</span>)</button>
     </div>
 
     <div class="kpi-bar" id="docsKpiBar">
@@ -109,6 +126,7 @@ export function updateDocumentsKpi(statusData) {
   setTxt("kRev", c.da_revisionare);
   setTxt("kCieco", c.ddt_cieco);
   setTxt("kScartati", c.scartati);
+  setTxt("kToCheck", Number(c.squadratura || 0) + Number(c.da_revisionare || 0));
 
   const sel = document.getElementById("fAnno");
   const tree = statusData.tree || {};
@@ -128,15 +146,32 @@ function bindDocumentFilters(ctx) {
   });
   for (const [id, key] of [["fAnno", "anno"], ["fMese", "mese"], ["fTipo", "tipo"], ["fStato", "stato"]]) {
     document.getElementById(id)?.addEventListener("change", (e) => {
-      saveFilters({ [key]: e.target.value });
+      const patch = { [key]: e.target.value };
+      if (key === "tipo" || key === "stato") patch.quickTab = "ALL";
+      saveFilters(patch);
       syncKpiButtons();
       loadDocumentsTable(ctx);
     });
   }
+  document.querySelectorAll("#docsQuickTabs .kpi-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.qtab || "ALL";
+      const patch = { quickTab: tab, tipo: "", stato: "" };
+      if (tab === "DDT") patch.tipo = "DDT";
+      if (tab === "FATTURA") patch.tipo = "FATTURA";
+      saveFilters(patch);
+      const selTipo = document.getElementById("fTipo");
+      const selStato = document.getElementById("fStato");
+      if (selTipo) selTipo.value = patch.tipo;
+      if (selStato) selStato.value = patch.stato;
+      syncKpiButtons();
+      loadDocumentsTable(ctx);
+    });
+  });
   document.querySelectorAll("#docsKpiBar .kpi-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const st = btn.dataset.kpi || "";
-      saveFilters({ stato: st });
+      saveFilters({ stato: st, quickTab: "ALL" });
       const sel = document.getElementById("fStato");
       if (sel) sel.value = st;
       syncKpiButtons();
@@ -144,7 +179,7 @@ function bindDocumentFilters(ctx) {
     });
   });
   document.getElementById("btnClearFilters")?.addEventListener("click", () => {
-    saveFilters({ q: "", anno: "", mese: "", tipo: "", stato: "" });
+    saveFilters({ q: "", anno: "", mese: "", tipo: "", stato: "", quickTab: "ALL" });
     ["fSearch", "fAnno", "fMese", "fTipo", "fStato"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.value = "";
@@ -167,9 +202,14 @@ function bindDocumentFilters(ctx) {
 }
 
 function syncKpiButtons() {
-  const st = getFilters().stato || "";
+  const f = getFilters();
+  const st = f.stato || "";
+  const qt = f.quickTab || "ALL";
   document.querySelectorAll("#docsKpiBar .kpi-btn").forEach((btn) => {
     btn.classList.toggle("active", (btn.dataset.kpi || "") === st);
+  });
+  document.querySelectorAll("#docsQuickTabs .kpi-btn").forEach((btn) => {
+    btn.classList.toggle("active", (btn.dataset.qtab || "ALL") === qt);
   });
 }
 
@@ -196,7 +236,13 @@ function renderDocsRows(ctx) {
   if (!tb) return;
   const f = getFilters();
   const isNum = NUMERIC_SORT.has(f.sortField);
-  const rows = [...docsCache].sort((a, b) => {
+  const qtab = f.quickTab || "ALL";
+  const filtered = docsCache.filter((d) => {
+    if (qtab === "NC_RESI") return d.tipo_documento === "NOTA_CREDITO" || d.tipo_documento === "BOLLA_RESO";
+    if (qtab === "TO_REVIEW") return d.stato === "DA_REVISIONARE" || d.stato === "SQUADRATURA";
+    return true;
+  });
+  const rows = [...filtered].sort((a, b) => {
     if (isNum) return (Number(a[f.sortField] ?? 0) - Number(b[f.sortField] ?? 0)) * (f.sortAsc ? 1 : -1);
     return String(a[f.sortField] ?? "").localeCompare(String(b[f.sortField] ?? ""), "it") * (f.sortAsc ? 1 : -1);
   });
@@ -206,7 +252,7 @@ function renderDocsRows(ctx) {
     return `
     <tr class="clickable" data-doc-id="${d.id}">
       <td><strong>#${d.id}</strong></td>
-      <td>${esc(d.tipo_documento)}</td>
+      <td><span class="badge ${tipoBadgeClass(d.tipo_documento)}">${esc(d.tipo_documento)}</span></td>
       <td>${esc(applyTextCase(d.fornitore))}</td>
       <td>${esc(d.numero_ddt)}</td>
       <td>${esc(formatLocalDate(d.data_ddt))}</td>

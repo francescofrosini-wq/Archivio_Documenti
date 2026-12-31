@@ -1,7 +1,7 @@
 # Specifica V02-01 — Lettore Locale FatturaPA (XML / P7M)
 
-> **Versione target:** `v0.2.0` (`feat/sync-cifrato` → ramo dedicato `v0.2.0` quando aperto)
-> **Stato:** Bozza approvata per avvio implementazione
+> **Versione target:** `v0.2.0` (`feat/v0.2.0-fatturapa`)
+> **Stato:** Approvata (`V02-01` base già in `v0.1.5`; estensioni `MIG-19..MIG-22` approvate il `2026-12-31`)
 > **Obiettivo:** Leggere in locale le fatture elettroniche italiane (`.xml` e firmate `.xml.p7m`) con **costo AI = 0 €**, applicando in modo deterministico tutte le Regole di Dominio prima di qualsiasi chiamata a Gemini Flash.
 
 ---
@@ -91,4 +91,32 @@ Nessun fallback automatico su `DDT`. Mappatura esplicita da `DatiGeneraliDocumen
 ## Note
 
 - **2026-12-31:** Creazione specifica iniziale `V02-01` su richiesta utente (`AUTORIZZO`).
+- **2026-12-31 (`AUTORIZZO`):** Consolidate le estensioni post-collaudo `MIG-19`..`MIG-22` (`V02-01b`..`V02-01d`) sul branch `feat/v0.2.0-fatturapa`. La revisione complessiva *Lucchetto & Stati* (`IN MODIFICA` / `OK` / `SQUADRATURA`) resta separata in un capitolo dedicato trasversale.
 - **Dipendenza esterna opzionale:** prima di introdurre `defusedxml` o simili in `requirements.txt`, verificare il risultato di `pip-audit` secondo la regola dipendenze/VEX in `GEMINI.md`.
+
+---
+
+## 6. Estensioni Approvate Post-Collaudo (`MIG-19`..`MIG-22`)
+
+### 6.1 `V02-01b` — Supporto `.zip` (`MIG-19`) + Precontrollo incrementale & `FileMetadati` (`MIG-20`)
+- **Spacchettamento `.zip` lato backend** (`/api/upload/precheck` e `/api/upload/batch`):
+  - Tetti anti zip-bomb: max **`200` file** per archivio e max **`100 MB`** totali decompressi (+ controllo rapporto compressione anomalo e singolo file entro i limiti).
+  - Anti path-traversal: solo nome file pulito (`Path(name).name`), ignorate cartelle di sistema (`__MACOSX`, `.DS_Store`).
+  - Filtro estensioni: accettati solo `.pdf`, `.xml`, `.p7m` (niente `.zip` annidati o script/eseguibili); eventuali file extra non documentali (`.txt`, `.html`, ricevute) vengono **ignorati con nota informativa** senza bloccare le fatture valide.
+- **Precontrollo incrementale `/ingresso`:**
+  - Trascinando/selezionando altri file a precontrollo aperto, i nuovi file vengono **accodati automaticamente** a `pendingFiles` (evitando duplicati identici nome+dimensione), con pulsante **`✕` su ogni riga** per rimuovere il singolo file prima della conferma.
+- **Colonna `Tipo file` & `FileMetadati` SDI:**
+  - Colonna `Tipo PDF` rinominata in **`Tipo file`** (`PDF Nativo`, `PDF Scansione`, `PDF Misto`, `FatturaPA XML`, `FatturaPA P7M`, `Archivio ZIP`, `Metadati SDI`, `Non valido`).
+  - I file `..._MT_...xml` (`<FileMetadati>` SDI) vengono riconosciuti in locale e scartati a `0 €` con messaggio informativo da ufficio (`File metadati SDI: nessuna fattura da importare, ignorato a 0 €`).
+
+### 6.2 `V02-01c` — Anteprima & Stampa Affiancata FatturaPA (`MIG-21`)
+- In `/documenti/:id`, se il file archiviato è `.xml` o `.p7m` (sbustato in locale), sostituire `PDF.js` con un'**anteprima HTML leggibile** + pulsante **`🖨️ Stampa`** (stampa sempre su sfondo bianco pulito anche con tema Dark).
+- In `/impostazioni`, selettore **Modello anteprima FatturaPA** a 3 scelte:
+  1. **Standard Chiaro** *(predefinito)*
+  2. **Ministeriale / AssoSoftware**
+  3. **XSL personalizzato** (con parser XML sicuro anti-XXE).
+
+### 6.3 `V02-01d` — `Bobina` condizionale & `/documenti` a Tab (`MIG-22`)
+- **`🧵 Bobina` condizionale:** bottone/colonna visibili in barra solo su `DDT`, `BOLLA_RESO`, `CONTO_VISIONE` o se almeno una riga ha già un `codice_bobina` valorizzato (nascosti su Fatture/Note di Credito prive di bobine).
+- **Tab rapidi in `/documenti`:** barra in alto con **`Tutti` · `DDT` · `Fatture` · `Note Credito / Resi` · `⚠️ Da controllare`** (con contatore) + badge colorati per tipo e stato.
+- *(Nota: la revisione `IN MODIFICA` vs `OK` / `Lucchetto` è stralciata in un capitolo dedicato trasversale a tutta l'app.)*
