@@ -72,9 +72,11 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Su `CASA` — Ripartenza riflessione commerciale canali ingresso (`V02-02` / `V02-03`):**
-   - Valutare insieme: multi-Watch Folder, multi-Email/PEC, NAS/rete, chiavetta USB, eventuale bot/chat Telegram o WhatsApp.
-2. **Su `CASA` (`DEV 8766`):** eseguire `git pull`, `python dev/check_ambiente.py --verifica` (più allineamento `GLOBAL_GEMINI.md` `2026-12-31.1` in `%USERPROFILE%\.gemini\GEMINI.md` con `.bak`), poi cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della FatturaPA (`Doc #54`) inviata da `UFFICIO` (chiude `TC-50`).
+1. **Su `CASA` — Governance (`chiudi sessione` e `AUTORIZZO`):**
+   - Rileggere la nota in `docs/idee_e_promemoria.md` sull'errore formale di chiusura sessione (mancata richiesta di `AUTORIZZO` + esecuzione `git commit`/`push` senza gate esplicito) e chiarire il protocollo esatto.
+2. **Su `CASA` — Ripartenza riflessione commerciale canali ingresso (`V02-02` / `V02-03`):**
+   - Valutare insieme: multi-Watch Folder, multi-Email/PEC, NAS/rete, chiavetta USB, eventuale bot/chat Telegram per foto DDT/scontrini/note cantiere.
+3. **Su `CASA` (`DEV 8766`):** eseguire `git pull`, `python dev/check_ambiente.py --verifica` (più allineamento `GLOBAL_GEMINI.md` `2026-12-31.1` in `%USERPROFILE%\.gemini\GEMINI.md` con `.bak`), poi cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della FatturaPA (`Doc #54`) inviata da `UFFICIO` (chiude `TC-50`).
 
 ---
 

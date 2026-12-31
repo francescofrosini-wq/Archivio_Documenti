@@ -133,3 +133,5 @@
 - **Promemoria (Impostazioni — Sicurezza sblocco e modifica):** definire regole di sicurezza per sblocco/modifica (lucchetto documenti e opzioni sensibili) quando verrà fatta la revisione generale della pagina `/impostazioni`.
 
 - **Promemoria (Canali ingresso — Riflessione commerciale v0.2.0):** valutare prima dell'implementazione di `V02-02`/`V02-03`: (1) una o più Watch Folder; (2) una o più Email/PEC; (3) NAS/cartella di rete; (4) lettura diretta da chiavetta USB; (5) eventuale canale chat Telegram / WhatsApp per invio rapido documenti/foto.
+
+- **Promemoria (Governance — Chiusura sessione e `AUTORIZZO`):** da riaffrontare su `CASA`: in chiusura (`chiudi sessione`) l'assistente non può scaricare `git commit`/`push` sull'utente né eseguirli senza aver prima chiesto ed ottenuto **`AUTORIZZO`** esplicito dopo le verifiche previste da `flusso_rilascio_e_sessioni.md`.
