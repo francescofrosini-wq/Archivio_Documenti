@@ -41,7 +41,7 @@ if errorlevel 1 goto :ERR_VENV
 
 :INSTALL_DEPS
 echo [INFO] Installazione / aggiornamento dipendenze applicative...
-"%~dp0.venv\Scripts\python.exe" -m pip install -r "%~dp0requirements.txt"
+"%~dp0.venv\Scripts\python.exe" -m pip install --require-hashes --no-deps -r "%~dp0requirements.lock.txt"
 if errorlevel 1 goto :ERR_PIP
 
 echo.

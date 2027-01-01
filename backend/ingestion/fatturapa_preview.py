@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import html
-import xml.etree.ElementTree as ET
 from typing import Any, List
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from backend.ingestion.fatturapa_parser import (
     FatturaPAError,
-    _FORBIDDEN_XML_DECL_RE,
     _child_text,
     _decode_xml_bytes,
     _extract_party,
@@ -59,7 +60,7 @@ def _fmt_num(raw: str, decimals: int = 2) -> str:
         return s
 
 
-def _format_discounts(linea: ET.Element) -> str:
+def _format_discounts(linea: Any) -> str:
     parts: List[str] = []
     for sc in _find_children(linea, "ScontoMaggiorazione"):
         tipo = _child_text(sc, "Tipo").upper()
@@ -73,7 +74,7 @@ def _format_discounts(linea: ET.Element) -> str:
     return " ".join(parts)
 
 
-def _format_codes(linea: ET.Element) -> str:
+def _format_codes(linea: Any) -> str:
     codes: List[str] = []
     for cod in _find_children(linea, "CodiceArticolo"):
         val = _child_text(cod, "CodiceValore")
@@ -82,7 +83,7 @@ def _format_codes(linea: ET.Element) -> str:
     return " / ".join(codes)
 
 
-def _party_block_html(title: str, party_elem: ET.Element | None) -> str:
+def _party_block_html(title: str, party_elem: Any | None) -> str:
     if party_elem is None:
         return f'<section class="party"><h3>{_e(title)}</h3><p class="muted">—</p></section>'
     info = _extract_party(party_elem)
@@ -118,12 +119,10 @@ def _party_block_html(title: str, party_elem: ET.Element | None) -> str:
 def render_fatturapa_preview_html(raw_bytes: bytes, filename: str = "fattura.xml") -> str:
     """Converte byte FatturaPA XML o .p7m in una pagina HTML autonoma, escapata e stampabile."""
     xml_bytes, was_p7m = _extract_xml_bytes_if_p7m(raw_bytes, filename)
-    if _FORBIDDEN_XML_DECL_RE.search(xml_bytes[:4096]):
-        raise FatturaPAError("Dichiarazione XML DOCTYPE/ENTITY non consentita nell'anteprima.")
     text = _decode_xml_bytes(xml_bytes)
     try:
         root = ET.fromstring(text)
-    except ET.ParseError as exc:
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise FatturaPAError(f"XML FatturaPA non valido: {exc}") from exc
 
     header = _find_child(root, "FatturaElettronicaHeader")
@@ -217,7 +216,7 @@ def render_fatturapa_preview_html(raw_bytes: bytes, filename: str = "fattura.xml
                 "</tr>"
             )
 
-    p7m_badge = '<span class="pill">Firma P7M verificata strutturalmente</span>' if was_p7m else ""
+    p7m_badge = '<span class="pill">Busta P7M letta (firma digitale NON verificata)</span>' if was_p7m else ""
     meta_rows: List[str] = []
     if ddt_refs:
         meta_rows.append(f"<div><strong>DDT collegati:</strong> {_e(', '.join(ddt_refs))}</div>")

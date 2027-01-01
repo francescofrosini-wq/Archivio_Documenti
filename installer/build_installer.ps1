@@ -63,7 +63,7 @@ try {
         Get-ChildItem -Path $DstDir -Recurse -File -Filter "*.pyc" | Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
-    foreach ($RelFile in @("avvia.bat", "requirements.txt", "CHANGELOG.md")) {
+    foreach ($RelFile in @("avvia.bat", "requirements.txt", "requirements.lock.txt", "CHANGELOG.md")) {
         $SrcF = Join-Path $ProjectRoot $RelFile
         if (Test-Path $SrcF) {
             Copy-Item -Path $SrcF -Destination (Join-Path $StageDir $RelFile) -Force

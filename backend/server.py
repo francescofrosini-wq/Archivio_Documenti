@@ -20,6 +20,15 @@ from backend.storage import database as db
 from backend.version import APP_NAME, APP_VERSION
 
 INDEX_HTML_PATH = FRONTEND_DIR / "index.html"
+SHELL_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 def _open_browser_when_ready(url: str = "") -> None:
@@ -103,7 +112,15 @@ def _serve_frontend_shell() -> HTMLResponse:
     meta_tag = f'<meta name="archivio-local-token" content="{LOCAL_SESSION_TOKEN}" />'
     if "</head>" in html_text:
         html_text = html_text.replace("</head>", f"  {meta_tag}\n</head>", 1)
-    return HTMLResponse(content=html_text)
+    return HTMLResponse(
+        content=html_text,
+        headers={
+            "Content-Security-Policy": SHELL_CSP_HEADER,
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+        },
+    )
 
 
 for _web_path in MULTIWINDOW_WEB_PATHS:

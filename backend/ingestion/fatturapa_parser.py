@@ -1,17 +1,16 @@
 """Lettore locale deterministico FatturaPA XML / P7M (costo AI = 0 EUR, Regole 1-5)."""
 
+from __future__ import annotations
+
 import base64
 import re
-import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
+
 from backend.config import MAX_PDF_MB
-from backend.domain.accounting import (
-    compute_squaring,
-    is_within_squaring_tolerance,
-    recalc_lines_and_total,
-    round_half_up,
-)
+from backend.domain.accounting import compute_squaring, is_within_squaring_tolerance, recalc_lines_and_total, round_half_up
 
 # Limiti di sicurezza locali (anti-XML bomb / anti-oversize)
 MAX_FATTURAPA_BYTES = MAX_PDF_MB * 1024 * 1024
@@ -129,11 +128,11 @@ def _skip_element(data: bytes, pos: int, end: int) -> int:
 
 def _maybe_decode_base64_p7m(raw_bytes: bytes) -> bytes:
     """Supporta sia P7M DER binario puro sia P7M incapsulato in PEM/Base64."""
+    if raw_bytes[:1] == b"\x30":
+        return raw_bytes
     stripped = raw_bytes.strip()
     if not stripped:
         raise FatturaPAError("File P7M vuoto.")
-    if stripped[0] == 0x30:
-        return stripped
     if stripped.startswith(b"-----BEGIN"):
         lines = [ln.strip() for ln in stripped.splitlines() if ln.strip() and not ln.strip().startswith(b"-----")]
         stripped = b"".join(lines)
@@ -211,7 +210,7 @@ def _local_tag(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
-def _find_child(elem: Optional[ET.Element], name: str) -> Optional[ET.Element]:
+def _find_child(elem: Optional[Any], name: str) -> Optional[Any]:
     if elem is None:
         return None
     for child in elem:
@@ -220,13 +219,13 @@ def _find_child(elem: Optional[ET.Element], name: str) -> Optional[ET.Element]:
     return None
 
 
-def _find_children(elem: Optional[ET.Element], name: str) -> List[ET.Element]:
+def _find_children(elem: Optional[Any], name: str) -> List[Any]:
     if elem is None:
         return []
     return [child for child in elem if _local_tag(child.tag) == name]
 
 
-def _child_text(elem: Optional[ET.Element], name: str) -> str:
+def _child_text(elem: Optional[Any], name: str) -> str:
     child = _find_child(elem, name)
     if child is None or child.text is None:
         return ""
@@ -257,7 +256,7 @@ def _decode_xml_bytes(xml_bytes: bytes) -> str:
     raise FatturaPAError("Codifica caratteri XML non supportata.")
 
 
-def _extract_party(party_elem: Optional[ET.Element]) -> Dict[str, str]:
+def _extract_party(party_elem: Optional[Any]) -> Dict[str, str]:
     dati = _find_child(party_elem, "DatiAnagrafici")
     id_fisc = _find_child(dati, "IdFiscaleIVA")
     anag = _find_child(dati, "Anagrafica")
@@ -299,7 +298,7 @@ def _classify_sdi_tipo(codice_td: str) -> str:
     return "DA_REVISIONARE"
 
 
-def _build_sconti_string(linea: ET.Element) -> Tuple[str, List[str]]:
+def _build_sconti_string(linea: Any) -> Tuple[str, List[str]]:
     """Converte i nodi ScontoMaggiorazione in stringa sconti (Regola 1: '0' se assenti)."""
     sconti_pct: List[str] = []
     note_extra: List[str] = []
@@ -336,7 +335,7 @@ def parse_fatturapa_bytes(raw_bytes: bytes, filename: str = "fattura.xml") -> Di
 
     try:
         root = ET.fromstring(xml_text)
-    except ET.ParseError as exc:
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise FatturaPAError(f"{filename}: XML non valido o corrotto ({exc}).") from exc
 
     root_tag = _local_tag(root.tag)

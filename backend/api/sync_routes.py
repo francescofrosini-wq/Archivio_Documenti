@@ -48,22 +48,12 @@ from backend.config import APP_ID, ensure_data_dirs, get_env
 from backend.storage import database as db
 from backend.storage.secrets_dpapi import set_sync_vault_secret
 from backend.storage.sync.crypto import (
-    KDF_MODE_ARGON2ID,
-    KDF_MODE_RECOVERY,
-    SyncCryptoError,
-    VaultValidationError,
-    WrongKeyError,
-    create_vault,
-    unlock_vault,
-    validate_vault_dict,
+    KDF_MODE_ARGON2ID, KDF_MODE_RECOVERY, SyncCryptoError, VaultValidationError,
+    WrongKeyError, create_vault, unlock_vault, validate_vault_dict,
 )
 from backend.storage.sync.manager import (
-    SYNC_OP_LOCK,
-    export_encrypted_snapshot,
-    garbage_collect_blobs,
-    import_encrypted_snapshot,
-    restore_history_snapshot,
-    rotate_vault_secret,
+    SYNC_OP_LOCK, export_encrypted_snapshot, garbage_collect_blobs,
+    import_encrypted_snapshot, restore_history_snapshot, rotate_vault_secret,
 )
 from backend.storage.sync.state import STATE_INCOMPATIBLE, LocalSyncState, save_local_sync_state
 from backend.storage.sync.transport import TransportError
@@ -131,15 +121,28 @@ def api_sync_enc_pick_folder(payload: EncPickFolderPayload) -> Any:
         _PICK_FOLDER_LOCK.release()
 
 
+def _acquire_sync_locks(unlock_msg: str = "Operazione vault già in corso. Attendi qualche secondo.") -> Any:
+    if not _UNLOCK_LOCK.acquire(blocking=False):
+        return JSONResponse(status_code=409, content={"ok": False, "detail": unlock_msg})
+    if not SYNC_OP_LOCK.acquire(blocking=False):
+        _UNLOCK_LOCK.release()
+        return JSONResponse(status_code=409, content={"ok": False, "detail": "Un'altra operazione Sync è già in corso."})
+    return None
+
+
 @router.post("/folder", dependencies=[Depends(verify_local_mutation)])
 def api_sync_enc_set_folder(payload: EncFolderPayload) -> Any:
-    clean = str(payload.sync_enc_folder or "").strip()
-    if clean:
-        err = _validate_sync_folder_path(clean, mode="encrypted")
-        if err:
+    if busy := _acquire_sync_locks():
+        return busy
+    try:
+        clean = str(payload.sync_enc_folder or "").strip()
+        if clean and (err := _validate_sync_folder_path(clean, mode="encrypted")):
             return JSONResponse(status_code=400, content={"ok": False, "detail": err})
-    db.set_setting("sync_enc_folder", clean)
-    _clear_vault_cache()
+        db.set_setting("sync_enc_folder", clean)
+        _clear_vault_cache()
+    finally:
+        SYNC_OP_LOCK.release()
+        _UNLOCK_LOCK.release()
     return {"ok": True, "sync_enc_folder": clean, "status": get_sync_enc_summary(deep=False, use_cache=False)}
 
 
@@ -147,11 +150,8 @@ def api_sync_enc_set_folder(payload: EncFolderPayload) -> Any:
 def api_sync_enc_init(payload: EncInitPayload) -> Any:
     if not payload.acknowledge_loss:
         return JSONResponse(status_code=400, content={"ok": False, "detail": "Conferma la spunta di consapevolezza sulla perdita della chiave prima di procedere."})
-    if not _UNLOCK_LOCK.acquire(blocking=False):
-        return JSONResponse(status_code=409, content={"ok": False, "detail": "Operazione vault già in corso. Attendi qualche secondo."})
-    if not SYNC_OP_LOCK.acquire(blocking=False):
-        _UNLOCK_LOCK.release()
-        return JSONResponse(status_code=409, content={"ok": False, "detail": "Un'altra operazione Sync è già in corso."})
+    if busy := _acquire_sync_locks():
+        return busy
     try:
         folder, transport, err = _resolve_folder_and_transport()
         if not transport:
@@ -216,15 +216,15 @@ def api_sync_enc_init(payload: EncInitPayload) -> Any:
         else:
             dpapi_saved, warning = init_res
         db.add_log("INFO", "SYNC_ENC", f"Vault cifrato inizializzato ({kdf_mode}, env={active_env}).")
-        return {
-            "ok": True, "vault_id": vault["vault_id"], "env": active_env, "kdf_mode": kdf_mode,
-            "recovery_key": generated_rk if kdf_mode == KDF_MODE_RECOVERY else None,
-            "dpapi_saved": dpapi_saved, "warning": warning,
-            "status": get_sync_enc_summary(deep=False, use_cache=False),
-        }
     finally:
         SYNC_OP_LOCK.release()
         _UNLOCK_LOCK.release()
+    return {
+        "ok": True, "vault_id": vault["vault_id"], "env": active_env, "kdf_mode": kdf_mode,
+        "recovery_key": generated_rk if kdf_mode == KDF_MODE_RECOVERY else None,
+        "dpapi_saved": dpapi_saved, "warning": warning,
+        "status": get_sync_enc_summary(deep=False, use_cache=False),
+    }
 
 
 @router.post("/link", dependencies=[Depends(verify_local_mutation)])
@@ -404,11 +404,8 @@ def api_sync_enc_rotate(payload: EncRotatePayload) -> Any:
     elif (new_secret or confirm_val) and new_secret != confirm_val:
         return JSONResponse(status_code=400, content={"ok": False, "detail": "Conferma la nuova Recovery Key manuale (i due campi non coincidono)."})
 
-    if not _UNLOCK_LOCK.acquire(blocking=False):
-        return JSONResponse(status_code=409, content={"ok": False, "detail": "Verifica o rotazione chiave già in corso. Attendi qualche secondo."})
-    if not SYNC_OP_LOCK.acquire(blocking=False):
-        _UNLOCK_LOCK.release()
-        return JSONResponse(status_code=409, content={"ok": False, "detail": "Un'altra operazione Sync è già in corso."})
+    if busy := _acquire_sync_locks("Verifica o rotazione chiave già in corso. Attendi qualche secondo."):
+        return busy
     try:
         if get_sync_enc_folder() != folder or _sess.get_cache_epoch() != epoch:
             return JSONResponse(status_code=409, content={"ok": False, "detail": "Cartella o stato vault modificato durante la rotazione. Riprova."})

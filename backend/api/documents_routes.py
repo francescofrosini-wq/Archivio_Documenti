@@ -236,8 +236,8 @@ def api_document_pdf(doc_id: int) -> FileResponse:
     return FileResponse(
         path=str(pdf_path),
         media_type="application/pdf",
-        filename=pdf_path.name,
-        content_disposition_type="inline",
+        filename=pdf_path.name, content_disposition_type="inline",
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 

@@ -127,7 +127,7 @@ def unprotect_secret(enc: str) -> str:
             return base64.b64decode(enc[4:].encode("utf-8")).decode("utf-8")
         except Exception:
             return ""
-    return enc
+    return ""
 
 
 def set_api_key_in_db(api_key: str) -> None:
