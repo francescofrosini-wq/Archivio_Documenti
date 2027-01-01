@@ -42,6 +42,9 @@
   - `dev/chiudi_sessione.bat`: controlli `git status --porcelain` e `git log @{u}..HEAD --oneline` con esito `PUOI SPEGNERE` solo se tutto verde, salvato e inviato (altrimenti `NON SPEGNERE` exit `1`); rimossi `--snapshot`/`--aggiorna-lock` e `report_tempi_risorse.py` (resta backup serale Cassaforte).
   - `GLOBAL_GEMINI.md` (`v2027-01-01.5`), `regole_sviluppo_standard.md` (§2.3), `flusso_rilascio_e_sessioni.md`: `STATO_CORRENTE.md` aggiornata (con `AUTORIZZO`) e salvata subito con un proprio `commit + push`; `report_tempi_risorse.py` lanciato dalla chat prima del commit finale.
   - Chiusa revisione R1 con `tests/accettazione/test_accettazione_r1_micro_postazione.py` (`11 passed`) e ricevuta verde in `docs/revisioni/ricevuta_R1_micro_postazione_2027-01-01.md` (Claude Opus High).
+- **Decisioni prese (`2027-01-01` — utente):**
+  - **Base versioni:** la decide solo l'utente (comando esplicito + `AUTORIZZO`).
+  - **Tappa `T1a-v0.1.1`:** spostata dal `2027-01-05` al **`2027-01-08`** in `CRUSCOTTO_GLOBALE.md` e `docs/obiettivi_progetto.json`.
 
 ---
 

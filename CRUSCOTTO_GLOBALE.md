@@ -9,7 +9,7 @@
 
 | Progetto | Stato attuale | Branch / Versione | Prossima tappa | Scadenza | Semaforo |
 | :--- | :--- | :--- | :--- | :---: | :---: |
-| **Archivio Documenti Pro** | Sviluppo attivo (`PC Casa` ↔ `PC Ufficio`) | `feat/sync-cifrato` (`v0.1.5`, Schema `6`) | Collaudo reale `DEV 8766` (`MIG-14/19/20/21/22`) + `COM-21` | `2027-01-05` (`T1a`) / `2027-01-15` (`T1b`) | 🟡 |
+| **Archivio Documenti Pro** | Sviluppo attivo (`PC Casa` ↔ `PC Ufficio`) | `feat/sync-cifrato` (`v0.1.5`, Schema `6`) | Collaudo reale `DEV 8766` (`MIG-14/19/20/21/22`) + `COM-21` | `2027-01-08` (`T1a`) / `2027-01-15` (`T1b`) | 🟡 |
 
 ---
 
@@ -19,7 +19,7 @@ Fonte unica: [obiettivi_progetto.json](docs/obiettivi_progetto.json)
 
 | Codice | Tappa | Data obiettivo | Nota rapida |
 | :--- | :--- | :---: | :--- |
-| `T1a-v0.1.1` | Scansioni reali, template, guardie & QA | `2027-01-05` | Verificare chiusura `TC-02`/`TC-03` e `TC-50` in [piano_collaudo_reale.md](docs/collaudi/piano_collaudo_reale.md) |
+| `T1a-v0.1.1` | Scansioni reali, template, guardie & QA | `2027-01-08` | Spostata di +3 gg dal `2027-01-05` (decisione utente `2027-01-01`); verificare `TC-02`/`TC-03` e `TC-50` in [piano_collaudo_reale.md](docs/collaudi/piano_collaudo_reale.md) |
 | `T1b-v0.1.2` | Rifinitura collaudo, Lucchetto/Undo, Comoli METEL | `2027-01-15` | In linea (`v0.1.5` già su `feat/sync-cifrato` con Sync cifrato + `MIG-14/19/20/21/22`) |
 | `T1c-v0.2.0` | Ingressi automatici (XML/P7M, Watch Folder, PEC) | `2027-01-31` | — |
 | `T2-v0.3.0` | Riconciliazione, prezzi, bobine & Ponte Danea | `2027-03-31` | — |

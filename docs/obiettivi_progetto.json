@@ -15,8 +15,8 @@
       "codice": "T1a-v0.1.1",
       "titolo": "Scansioni Reali, 35-50+ Template, Guardie & Unione Orfani",
       "versioni": ["v0.1.1"],
-      "data_obiettivo": "2027-01-05",
-      "note": "Precontrollo scansioni, fogli bianchi, template multi-tipo, bottoni Copia e QA reale."
+      "data_obiettivo": "2027-01-08",
+      "note": "Precontrollo scansioni, fogli bianchi, template multi-tipo, bottoni Copia e QA reale. Spostata dal 2027-01-05 al 2027-01-08 (decisione utente 2027-01-01)."
     },
     {
       "codice": "T1b-v0.1.2",
