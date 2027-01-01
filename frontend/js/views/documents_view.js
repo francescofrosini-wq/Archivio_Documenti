@@ -33,6 +33,19 @@ export async function renderDocumentsView(root, ctx) {
       </div>
     </div>
 
+    <div class="kpi-bar" id="docsTypeTabs" role="tablist" aria-label="Filtra per tipo documento" style="margin-bottom:8px;">
+      ${[
+        ["", "Tutti i tipi"],
+        ["DDT", "DDT"],
+        ["FATTURA", "Fatture"],
+        ["NOTA_CREDITO", "Note di credito"],
+        ["BOLLA_RESO", "Bolle di reso"],
+        ["DA_REVISIONARE", "Da revisionare"],
+      ].map(([val, lbl]) =>
+        `<button type="button" role="tab" class="kpi-btn ${f.tipo === val ? "active" : ""}" data-type-tab="${val}" aria-selected="${f.tipo === val ? "true" : "false"}">${lbl}</button>`
+      ).join("")}
+    </div>
+
     <div class="kpi-bar" id="docsKpiBar">
       <button type="button" class="kpi-btn ${f.stato === "" ? "active" : ""}" data-kpi="">Operativi: <strong id="kTotal">0</strong></button>
       <button type="button" class="kpi-btn ${f.stato === "OK" ? "active" : ""}" data-kpi="OK" style="color:var(--ok);">✅ OK: <strong id="kOk">0</strong></button>
@@ -130,9 +143,20 @@ function bindDocumentFilters(ctx) {
     document.getElementById(id)?.addEventListener("change", (e) => {
       saveFilters({ [key]: e.target.value });
       syncKpiButtons();
+      syncTypeTabs();
       loadDocumentsTable(ctx);
     });
   }
+  document.querySelectorAll("#docsTypeTabs [data-type-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tp = btn.dataset.typeTab || "";
+      saveFilters({ tipo: tp });
+      const sel = document.getElementById("fTipo");
+      if (sel) sel.value = tp;
+      syncTypeTabs();
+      loadDocumentsTable(ctx);
+    });
+  });
   document.querySelectorAll("#docsKpiBar .kpi-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const st = btn.dataset.kpi || "";
@@ -150,6 +174,7 @@ function bindDocumentFilters(ctx) {
       if (el) el.value = "";
     });
     syncKpiButtons();
+    syncTypeTabs();
     loadDocumentsTable(ctx);
   });
   document.getElementById("btnDocsRefresh")?.addEventListener("click", () => loadDocumentsTable(ctx));
@@ -170,6 +195,15 @@ function syncKpiButtons() {
   const st = getFilters().stato || "";
   document.querySelectorAll("#docsKpiBar .kpi-btn").forEach((btn) => {
     btn.classList.toggle("active", (btn.dataset.kpi || "") === st);
+  });
+}
+
+function syncTypeTabs() {
+  const tp = getFilters().tipo || "";
+  document.querySelectorAll("#docsTypeTabs [data-type-tab]").forEach((btn) => {
+    const active = (btn.dataset.typeTab || "") === tp;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
   });
 }
 

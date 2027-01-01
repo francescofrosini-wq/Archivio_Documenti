@@ -74,6 +74,14 @@ function snapshotCurrentForm() {
   });
 }
 
+function isFatturaPaDoc(doc) {
+  if (!doc) return false;
+  const src = String(doc.source_type || "").toUpperCase();
+  if (src === "FATTURAPA_XML" || src === "FATTURAPA_P7M") return true;
+  const p = String(doc.pdf_path || "").toLowerCase();
+  return p.endsWith(".xml") || p.endsWith(".p7m");
+}
+
 function updateDirtyIndicator() {
   if (!baselineFormState || isReadOnlyMode()) {
     isDirty = false;
@@ -81,11 +89,20 @@ function updateDirtyIndicator() {
     isDirty = snapshotCurrentForm() !== baselineFormState;
   }
   const strip = document.getElementById("detailSummaryStrip");
+  const modeLbl = document.getElementById("detailModeLabel");
   const dirtyBadge = document.getElementById("dirtyBadge");
   const undoBtn = document.getElementById("btnUndoLocal");
   if (dirtyBadge) dirtyBadge.classList.toggle("hidden", !isDirty);
   if (undoBtn) undoBtn.disabled = !isDirty || isReadOnlyMode();
-  if (strip) strip.classList.toggle("editing", isDirty || !isReadOnlyMode());
+  if (strip) {
+    strip.classList.toggle("editing", isDirty && !isReadOnlyMode());
+    strip.classList.toggle("locked", isReadOnlyMode());
+  }
+  if (modeLbl) {
+    if (isReadOnlyMode()) modeLbl.textContent = "🔒 Sola lettura";
+    else if (isDirty) modeLbl.textContent = "✏️ Modifiche non salvate";
+    else modeLbl.textContent = "✅ Sbloccato (nessuna modifica)";
+  }
 }
 
 function switchTab(tabName) {
@@ -163,6 +180,8 @@ export async function renderDocumentDetailView(root, docId, ctx) {
   ).length;
   const lockedLabel = d.locked_at ? `Chiuso il ${formatLocalDate(d.locked_at)}` : "";
   showBobinaCol = (d.righe || []).some((r) => String(r.codice_bobina || "").trim().length > 0);
+  const showBobinaBtn = showBobinaCol || !["FATTURA", "NOTA_CREDITO"].includes(String(d.tipo_documento || "").toUpperCase());
+  const isXmlDoc = isFatturaPaDoc(d);
 
   document.title = `#${d.id} ${applyTextCase(d.fornitore || "")} — Archivio Documenti Pro`;
 
@@ -188,7 +207,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
         <div class="dropdown-wrap">
           <button type="button" id="btnActionsMenu" class="sm">Azioni ▾</button>
           <div id="actionsDropdown" class="dropdown-menu hidden">
-            <button type="button" id="btnOpenPdf">📄 Apri PDF in nuova scheda</button>
+            <button type="button" id="btnOpenPdf">${isXmlDoc ? "🧾 Apri / Stampa fattura XML" : "📄 Apri PDF in nuova scheda"}</button>
             <button type="button" id="btnCopyDocCard">📋 Copia scheda</button>
             <button type="button" id="btnMergeOrphan" ${isReadOnlyMode() ? "disabled" : ""}>🔗 Unisci a un altro documento</button>
             <button type="button" id="btnAnalyzeGaps">🔎 Analisi AI lacune</button>
@@ -206,9 +225,9 @@ export async function renderDocumentDetailView(root, docId, ctx) {
 
     <div id="detailSplit" class="detail-split ${pdfOpen ? "side-by-side" : ""} ${pdfLeft ? "pdf-left" : ""}">
       <div class="panel detail-main-pane">
-        <div id="detailSummaryStrip" class="detail-summary-strip ${isReadOnlyMode() ? "locked" : "editing"}">
+        <div id="detailSummaryStrip" class="detail-summary-strip ${isReadOnlyMode() ? "locked" : ""}">
           <div class="inline-row" style="gap:10px;">
-            <span><strong>${isReadOnlyMode() ? "🔒 Sola lettura" : "✏️ In modifica"}</strong>${lockedLabel ? ` · <span class="hint">${esc(lockedLabel)}</span>` : ""}</span>
+            <span><strong id="detailModeLabel">${isReadOnlyMode() ? "🔒 Sola lettura" : "✅ Sbloccato (nessuna modifica)"}</strong>${lockedLabel ? ` · <span class="hint">${esc(lockedLabel)}</span>` : ""}</span>
             <span class="hint">Tipo: <strong>${esc(d.tipo_documento)}</strong></span>
             <span class="hint">Data: <strong>${esc(formatLocalDate(d.data_ddt) || "—")}</strong></span>
             ${Number(d.pagato_al_ritiro || 0) === 1 ? `<span class="badge info">💳 Pagato al ritiro</span>` : ""}
@@ -240,7 +259,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
           <button type="button" class="detail-tab-btn" data-tab="testata">🧾 Testata &amp; Fiscale</button>
           <button type="button" class="detail-tab-btn" data-tab="note">🔧 Note &amp; Correzioni (${noteCount})</button>
           <div class="tab-actions-right">
-            <button type="button" id="btnToggleBobina" class="sm ${showBobinaCol ? "active-toggle" : ""}" title="Mostra o nascondi la colonna Bobina">🧵 Bobina</button>
+            <button type="button" id="btnToggleBobina" class="sm ${showBobinaCol ? "active-toggle" : ""} ${showBobinaBtn ? "" : "hidden"}" title="Mostra o nascondi la colonna Bobina">🧵 Bobina</button>
             <button type="button" id="btnAddRow" class="sm ok" ${isReadOnlyMode() ? "disabled" : ""} title="Aggiungi una nuova riga articolo">+ Aggiungi riga</button>
           </div>
         </div>
@@ -518,6 +537,22 @@ function collectRows() {
 async function initPdfPane(ctx) {
   const pane = document.getElementById("sidePdfPane");
   if (!pane || !activeDoc) return;
+  if (isFatturaPaDoc(activeDoc)) {
+    const previewUrl = `/api/documents/${activeDoc.id}/preview`;
+    pane.innerHTML = `
+      <div class="inline-row" style="justify-content:space-between;padding:4px 6px 8px;border-bottom:1px solid var(--border);margin-bottom:6px;gap:6px;flex-wrap:wrap;">
+        <strong>🧾 Anteprima FatturaPA (XML/P7M)</strong>
+        <div class="inline-row" style="gap:6px;">
+          <button type="button" id="btnOpenPreviewTab" class="sm primary">🖨️ Apri / Stampa</button>
+          <button type="button" id="btnClosePreviewPane" class="sm icon-btn" title="Chiudi anteprima" aria-label="Chiudi anteprima">✕</button>
+        </div>
+      </div>
+      <iframe src="${previewUrl}" title="Anteprima FatturaPA #${activeDoc.id}" sandbox="" style="width:100%;height:calc(100% - 44px);min-height:420px;border:1px solid var(--border);border-radius:6px;background:#fff;"></iframe>
+    `;
+    pane.querySelector("#btnOpenPreviewTab")?.addEventListener("click", () => window.open(previewUrl, "_blank"));
+    pane.querySelector("#btnClosePreviewPane")?.addEventListener("click", () => togglePdfPane(ctx, false));
+    return;
+  }
   await mountPdfViewer(pane, `/api/documents/${activeDoc.id}/pdf`, {
     onClose: () => togglePdfPane(ctx, false),
     onExtractPages: async () => {
@@ -714,7 +749,10 @@ function bindDetailEvents(ctx) {
   document.getElementById("dImponibile")?.addEventListener("input", recalcLive);
   document.getElementById("dTotDich")?.addEventListener("input", recalcLive);
 
-  document.getElementById("btnOpenPdf")?.addEventListener("click", () => window.open(`/api/documents/${activeDoc.id}/pdf`, "_blank"));
+  document.getElementById("btnOpenPdf")?.addEventListener("click", () => {
+    const target = isFatturaPaDoc(activeDoc) ? `/api/documents/${activeDoc.id}/preview` : `/api/documents/${activeDoc.id}/pdf`;
+    window.open(target, "_blank");
+  });
   document.getElementById("btnCopyDocCard")?.addEventListener("click", (e) => {
     if (!activeDoc) return;
     const d = activeDoc;

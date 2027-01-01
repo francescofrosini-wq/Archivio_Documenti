@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from openpyxl import Workbook
 from pydantic import BaseModel, Field
 from pypdf import PdfReader, PdfWriter
@@ -23,6 +23,8 @@ from backend.domain.reconciliation import reconcile_month
 from backend.domain.rules_engine import analyze_document_for_review
 from backend.domain.smart_merge import merge_orphan_into_document, save_extracted_document
 from backend.domain.validators import compute_ddt_key, norm_vendor_key, normalize_tipo_doc
+from backend.ingestion.fatturapa_parser import FatturaPAError, is_fatturapa_filename
+from backend.ingestion.fatturapa_preview import PREVIEW_CSP_HEADER, render_fatturapa_preview_html
 from backend.pipeline.gemini_client import (
     analyze_document_gaps_with_gemini,
     extract_pdf_with_gemini,
@@ -226,6 +228,33 @@ def api_document_pdf(doc_id: int) -> FileResponse:
         path=str(pdf_path),
         media_type="application/pdf",
         filename=pdf_path.name,
+        content_disposition_type="inline",
+    )
+
+
+@router.get("/documents/{doc_id}/preview")
+def api_document_preview(doc_id: int):
+    """Restituisce anteprima HTML sicura e stampabile per FatturaPA .xml/.p7m, oppure PDF inline per PDF."""
+    doc = db.get_document_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento non trovato.")
+    file_path = resolve_archived_path(doc.get("pdf_path"))
+    if not file_path:
+        raise HTTPException(status_code=404, detail="File archiviato non disponibile.")
+    src_type = str(doc.get("source_type") or "").upper()
+    if src_type in ("FATTURAPA_XML", "FATTURAPA_P7M") or is_fatturapa_filename(file_path.name):
+        try:
+            html_doc = render_fatturapa_preview_html(file_path.read_bytes(), filename=file_path.name)
+        except FatturaPAError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return HTMLResponse(
+            content=html_doc,
+            headers={"Content-Security-Policy": PREVIEW_CSP_HEADER, "X-Content-Type-Options": "nosniff"},
+        )
+    return FileResponse(
+        path=str(file_path),
+        media_type="application/pdf",
+        filename=file_path.name,
         content_disposition_type="inline",
     )
 
