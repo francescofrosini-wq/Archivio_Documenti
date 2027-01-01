@@ -17,7 +17,7 @@
 - **Aggiornato:** `2027-01-01 18:22` (`CASA` — **Chiusa sessione dopo micro-fix R1; prossimo passo: progettare Kit postazione**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
-- **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 11:40` — Gemini: settimanale `18%` [reset `11h 28m`], 5h `88%` [reset `32m`]; Claude/GPT: settimanale `37%` [reset `2d 7h`], 5h `100%`; crediti overages OFF)*
+- **Quota / Semaforo:** **`🟢 VERDE`** *(rilevazione `2027-01-01 18:57` — Piano `Google AI Ultra`; Gemini: settimanale `99%` [reset `6d 23h`], 5h `99%` [reset `4h 58m`]; Claude/GPT: settimanale `100%`, 5h `100%`; crediti AI: `1708`, overages da verificare manualmente [pallino a destra])*
 - **Ambiente & Test (`CASA` `2027-01-01 18:19`):** `pytest -q`: **`360 passed, 1 warning`** · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · `check_ambiente.py --verifica`: **`exit 0` (`v2027-01-01.5`)**
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per progettazione kit postazione (criteri d'ufficio con il revisore prima del codice) e riallineamento `~/.gemini/GEMINI.md` (`v2027-01-01.5`).
