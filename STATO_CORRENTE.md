@@ -9,7 +9,7 @@
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
 - **Branch / Commit:** `feat/sync-cifrato` / `35c25ca` *(pushato su `origin/feat/sync-cifrato`)*
-- **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a **`v2027-01-01.5`** (backup `.bak`, `check_ambiente.py --verifica` exit `0`). Su `UFFICIO`: copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica`).
+- **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a **`v2027-01-01.5`** (backup `.bak`, `check_ambiente.py --verifica` exit `0`). Su `UFFICIO`: (1) copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica`); (2) spegnere la **telemetria** (`OFF`).
 
 ---
 
@@ -45,6 +45,7 @@
 - **Decisioni prese (`2027-01-01` — utente):**
   - **Base versioni:** la decide solo l'utente (comando esplicito + `AUTORIZZO`).
   - **Tappa `T1a-v0.1.1`:** spostata dal `2027-01-05` al **`2027-01-08`** in `CRUSCOTTO_GLOBALE.md` e `docs/obiettivi_progetto.json`.
+  - **Abbonamento / Privacy:** scelta di **Ultra 5x** e **telemetria `OFF`** (da spegnere anche su `UFFICIO`).
 
 ---
 
