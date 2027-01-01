@@ -8,11 +8,12 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from backend.api import upload_routes
 from backend.config import DataPaths, get_paths, set_paths
 from backend.ingestion.fatturapa_parser import FatturaPAError
 from backend.ingestion.fatturapa_preview import PREVIEW_CSP_HEADER, render_fatturapa_preview_html
 from backend.server import app
-from backend.storage.database import get_conn, init_db
+from backend.storage.database import get_conn, get_document_detail, init_db, set_setting
 
 _SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <p:FatturaElettronica versione="FPR12" xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fattura/v1.2">
@@ -121,3 +122,22 @@ class TestFatturaPaPreview(unittest.TestCase):
         self.assertEqual(resp.headers.get("x-content-type-options"), "nosniff")
         self.assertIn("FT-2026-42", resp.text)
         self.assertNotIn("<script>alert(1)</script>", resp.text)
+
+    def test_valid_ok_fatturapa_xml_is_auto_locked_on_import(self) -> None:
+        set_setting("azienda_piva", "09876543210")
+        xml_file = Path(self._tmp.name) / "IT01234567890_LOCK1.xml"
+        xml_file.write_bytes(_SAMPLE_XML)
+        job = {
+            "id": 1,
+            "batch_id": "PL-LOCK-1",
+            "filename": xml_file.name,
+            "stored_path": str(xml_file),
+            "source_channel": "UPLOAD",
+        }
+        doc_ids = upload_routes._process_single_job(job)
+        self.assertEqual(len(doc_ids), 1)
+        doc = get_document_detail(doc_ids[0])
+        self.assertIsNotNone(doc)
+        self.assertEqual(doc["stato"], "OK")
+        self.assertTrue(doc["is_locked"])
+        self.assertTrue(str(doc.get("locked_at") or "").strip())

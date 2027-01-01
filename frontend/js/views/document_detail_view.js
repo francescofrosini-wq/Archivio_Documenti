@@ -226,8 +226,8 @@ export async function renderDocumentDetailView(root, docId, ctx) {
     <div id="detailSplit" class="detail-split ${pdfOpen ? "side-by-side" : ""} ${pdfLeft ? "pdf-left" : ""}">
       <div class="panel detail-main-pane">
         <div id="detailSummaryStrip" class="detail-summary-strip ${isReadOnlyMode() ? "locked" : ""}">
-          <div class="inline-row" style="gap:10px;">
-            <span><strong id="detailModeLabel">${isReadOnlyMode() ? "🔒 Sola lettura" : "✅ Sbloccato (nessuna modifica)"}</strong>${lockedLabel ? ` · <span class="hint">${esc(lockedLabel)}</span>` : ""}</span>
+          <div class="inline-row" style="gap:10px;flex-wrap:wrap;">
+            <span><strong id="detailModeLabel">${isReadOnlyMode() ? (isXmlDoc ? "🔒 Originale XML bloccato in sola lettura" : "🔒 Sola lettura") : "✅ Sbloccato (nessuna modifica)"}</strong>${lockedLabel ? ` · <span class="hint">${esc(lockedLabel)}</span>` : ""}${isReadOnlyMode() && isXmlDoc ? ` · <span class="hint">Per rettifiche commerciali usa Nota di Credito, oppure premi 🔓 Sblocca per note interne.</span>` : ""}</span>
             <span class="hint">Tipo: <strong>${esc(d.tipo_documento)}</strong></span>
             <span class="hint">Data: <strong>${esc(formatLocalDate(d.data_ddt) || "—")}</strong></span>
             ${Number(d.pagato_al_ritiro || 0) === 1 ? `<span class="badge info">💳 Pagato al ritiro</span>` : ""}
@@ -543,12 +543,22 @@ async function initPdfPane(ctx) {
       <div class="inline-row" style="justify-content:space-between;padding:4px 6px 8px;border-bottom:1px solid var(--border);margin-bottom:6px;gap:6px;flex-wrap:wrap;">
         <strong>🧾 Anteprima FatturaPA (XML/P7M)</strong>
         <div class="inline-row" style="gap:6px;">
-          <button type="button" id="btnOpenPreviewTab" class="sm primary">🖨️ Apri / Stampa</button>
+          <button type="button" id="btnPrintPreviewPane" class="sm primary" title="Stampa direttamente l'anteprima FatturaPA">🖨️ Stampa</button>
+          <button type="button" id="btnOpenPreviewTab" class="sm icon-btn" title="Apri anteprima in una nuova scheda" aria-label="Apri anteprima in nuova scheda">↗</button>
           <button type="button" id="btnClosePreviewPane" class="sm icon-btn" title="Chiudi anteprima" aria-label="Chiudi anteprima">✕</button>
         </div>
       </div>
-      <iframe src="${previewUrl}" title="Anteprima FatturaPA #${activeDoc.id}" sandbox="" style="width:100%;height:calc(100% - 44px);min-height:420px;border:1px solid var(--border);border-radius:6px;background:#fff;"></iframe>
+      <iframe id="fatturapaPreviewFrame" src="${previewUrl}" title="Anteprima FatturaPA #${activeDoc.id}" sandbox="allow-same-origin allow-modals" style="width:100%;height:calc(100% - 44px);min-height:420px;border:1px solid var(--border);border-radius:6px;background:#fff;"></iframe>
     `;
+    pane.querySelector("#btnPrintPreviewPane")?.addEventListener("click", () => {
+      const frame = pane.querySelector("#fatturapaPreviewFrame");
+      try {
+        frame?.contentWindow?.focus();
+        frame?.contentWindow?.print();
+      } catch {
+        window.open(previewUrl, "_blank");
+      }
+    });
     pane.querySelector("#btnOpenPreviewTab")?.addEventListener("click", () => window.open(previewUrl, "_blank"));
     pane.querySelector("#btnClosePreviewPane")?.addEventListener("click", () => togglePdfPane(ctx, false));
     return;

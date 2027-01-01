@@ -63,6 +63,7 @@ from backend.pipeline.template_selector import (
 from backend.storage.database import (
     add_log,
     find_document_by_sha256,
+    get_conn,
     get_setting,
     list_templates,
     record_template_outcome,
@@ -351,6 +352,15 @@ def _process_single_job(
             valuta=parsed["divisa"],
             batch_id=str(job.get("batch_id") or ""),
         )
+        if str(_saved_stato or "").upper() == "OK":
+            with get_conn() as conn:
+                conn.execute(
+                    "UPDATE documenti SET locked_at = datetime('now', 'localtime'), "
+                    "updated_at = datetime('now', 'localtime') "
+                    "WHERE id = ? AND COALESCE(locked_at, '') = ''",
+                    (doc_id,),
+                )
+            add_log("INFO", "FATTURAPA", f"{filename}: doc #{doc_id} bloccato automaticamente in sola lettura (originale XML/P7M OK).", documento_id=doc_id)
         add_log("INFO", "FATTURAPA", f"{filename}: archiviato in locale come doc #{doc_id} (costo AI = 0 EUR).", documento_id=doc_id)
         return [doc_id]
 

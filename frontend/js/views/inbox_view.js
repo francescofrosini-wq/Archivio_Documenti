@@ -221,7 +221,7 @@ export async function renderInboxView(root, ctx) {
   );
 
   renderPrecheckPanel(ctx);
-  renderLastBatchBox();
+  renderLastBatchBox(ctx);
   await refreshInboxQueue(ctx);
 }
 
@@ -415,21 +415,41 @@ function renderPrecheckPanel(ctx) {
   );
 }
 
-function renderLastBatchBox() {
+function renderLastBatchBox(ctx) {
   const box = document.getElementById("lastBatchBox");
   if (!box || !lastBatchSummary) return;
   const s = lastBatchSummary.summary || {};
+  const batchId = String(lastBatchSummary.batch_id || "");
+  const createdIds = [];
+  if (batchId && lastQueueSnapshot?.jobs) {
+    for (const j of lastQueueSnapshot.jobs) {
+      if (String(j.batch_id || "") !== batchId) continue;
+      for (const did of j.result_doc_ids || []) {
+        if (!createdIds.includes(did)) createdIds.push(did);
+      }
+    }
+  }
+  const doneLocalOnly = (s.ready_for_ai ?? 0) === 0 && (createdIds.length > 0 || (s.duplicates_skipped ?? 0) < (s.total_received ?? 0));
+  const titleTxt = doneLocalOnly
+    ? `✅ Elaborato subito in locale — costo AI zero (${esc(batchId || "locale")})`
+    : `📋 Esito scrematura locale ultimo lotto (${esc(batchId || "locale")})`;
+  box.style.borderLeft = doneLocalOnly ? "4px solid var(--ok)" : "";
+  const docLinksHtml = createdIds.length
+    ? `<div class="inline-row" style="gap:8px;flex-wrap:wrap;margin:8px 0;"><strong>Documenti pronti in archivio:</strong> ${createdIds.map((id) => `<a href="/documenti/${id}" data-nav="/documenti/${id}" class="btn-inline sm primary">Apri #${id} →</a>`).join(" ")}</div>`
+    : "";
   box.classList.remove("hidden");
   box.innerHTML = `
-    <div style="font-weight:700;margin-bottom:6px;">📋 Esito scrematura locale ultimo lotto (${esc(lastBatchSummary.batch_id || "locale")})</div>
-    <div style="margin-bottom:8px;">${esc(lastBatchSummary.message)}</div>
+    <div style="font-weight:700;margin-bottom:6px;">${titleTxt}</div>
+    <div style="margin-bottom:6px;">${esc(lastBatchSummary.message)}</div>
+    ${docLinksHtml}
     <div class="hint">
       Ricevuti: <strong>${s.total_received ?? 0}</strong> |
-      Ordinati per Gemini Flash: <strong>${s.ready_for_ai ?? 0}</strong> |
+      In coda per AI: <strong>${s.ready_for_ai ?? 0}</strong> |
       Duplicati fermati in locale: <strong>${s.duplicates_skipped ?? 0}</strong> |
-      Non validi / Non pertinenti: <strong>${(s.invalid_rejected ?? 0) + (s.irrelevant_filtered ?? 0)}</strong>
+      Metadati / scartati: <strong>${(s.invalid_rejected ?? 0) + (s.irrelevant_filtered ?? 0)}</strong>
     </div>
   `;
+  if (ctx?.bindNavLinks) ctx.bindNavLinks(box);
 }
 
 async function executeConfirmedUpload(files, ctx) {
@@ -453,11 +473,22 @@ async function executeConfirmedUpload(files, ctx) {
       updateActivityBanner("PRONTO", "", 0, false);
     }
     renderPrecheckPanel(ctx);
-    renderLastBatchBox();
-    toast(res.message || "Lotto accodato");
     broadcastEvent("QUEUE_UPDATED", { batch_id: res.batch_id });
     if (ctx.refreshStatus) await ctx.refreshStatus();
     if (document.getElementById("queueTbody")) await refreshInboxQueue(ctx);
+    renderLastBatchBox(ctx);
+    const createdNow = [];
+    for (const j of lastQueueSnapshot?.jobs || []) {
+      if (String(j.batch_id || "") !== String(res.batch_id || "")) continue;
+      for (const did of j.result_doc_ids || []) {
+        if (!createdNow.includes(did)) createdNow.push(did);
+      }
+    }
+    if ((res.summary?.ready_for_ai ?? 0) === 0 && createdNow.length) {
+      toast(`✅ Elaborato subito in locale! Creati: ${createdNow.map((id) => `#${id}`).join(", ")} (vedi Archivio Documenti).`);
+    } else {
+      toast(res.message || "Lotto accodato");
+    }
     if (res && res.missing_api_key) {
       updateActivityBanner("IN_ATTESA_API", res.message || "Manca la chiave Gemini AI.", 0, false);
     }
