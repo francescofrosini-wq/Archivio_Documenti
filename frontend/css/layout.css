@@ -52,7 +52,7 @@ body.hide-sidebar-clock #sidebarClock { display: none !important; }
 
 .app-shell.sidebar-unpinned .sidebar:hover {
   width: var(--sidebar-width);
-  z-index: 40;
+  z-index: 65;
   box-shadow: 10px 0 30px rgba(0, 0, 0, 0.48);
 }
 
@@ -347,8 +347,9 @@ body.is-dev-port::after {
   height: 15px;
   display: block;
 }
-#btnSaveAndLock {
-  min-width: 132px;
+#btnSaveAndLock,
+#btnUnlockDoc {
+  min-width: 108px;
   justify-content: center;
 }
 
@@ -944,7 +945,8 @@ body.font-size-xlarge .nav-link { height: 42px; min-height: 42px; }
 body.font-size-xlarge .detail-topbar button.sm,
 body.font-size-xlarge .detail-topbar .btn-inline.sm,
 body.font-size-xlarge .detail-footer-bar button.sm { padding: 4px 7px; }
-body.font-size-xlarge #btnSaveAndLock { min-width: 148px; }
+body.font-size-xlarge #btnSaveAndLock,
+body.font-size-xlarge #btnUnlockDoc { min-width: 124px; }
 body.font-size-xlarge .detail-rows-table .col-cod { min-width: 110px; }
 body.font-size-xlarge .detail-rows-table .col-cf { min-width: 86px; }
 body.font-size-xlarge .detail-rows-table .col-um { width: 58px; }

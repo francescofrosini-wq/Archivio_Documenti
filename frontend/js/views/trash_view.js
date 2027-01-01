@@ -18,9 +18,16 @@ export async function renderTrashView(root, ctx) {
       </div>
     </div>
     <div class="panel">
-      <p class="hint" style="margin-top:0;">
-        I documenti eliminati restano qui al sicuro finché non scegli di <strong>ripristinarli</strong> oppure di <strong>svuotare definitivamente</strong> il Cestino.
-      </p>
+      <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <p class="hint" style="margin:0;">
+          I documenti eliminati restano qui finché non scegli di <strong>ripristinarli</strong> oppure di <strong>svuotare definitivamente</strong> il Cestino.
+        </p>
+        <span id="trashStatsLabel" class="hint"></span>
+      </div>
+      <div id="trashOldBanner" class="alert-note hidden" style="margin-bottom:10px;">
+        <span class="alert-note-ico">⚠️</span>
+        <span id="trashOldBannerText" class="alert-note-text"></span>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -56,7 +63,9 @@ export async function renderTrashView(root, ctx) {
     );
     if (!ok2) return;
     const res = await apiDelete("/api/trash");
-    toast(`Cestino svuotato (${res.removed_count || 0} documenti rimossi)`);
+    const freedMb = ((res.freed_bytes || 0) / (1024 * 1024)).toFixed(2);
+    const filesInfo = res.removed_files_count ? `, ${res.removed_files_count} file (~${freedMb} MB) liberati` : "";
+    toast(`Cestino svuotato (${res.removed_count || 0} documenti rimossi${filesInfo})`);
     broadcastEvent("DOC_DELETED");
     if (ctx.refreshStatus) await ctx.refreshStatus();
     await loadTrashTable(ctx);
@@ -70,6 +79,26 @@ export async function loadTrashTable(ctx) {
   if (!tb) return;
   const d = await apiJson("/api/trash");
   const rows = d.documents || [];
+  const stats = d.stats || {};
+  const statsLbl = document.getElementById("trashStatsLabel");
+  if (statsLbl) {
+    const cnt = stats.count ?? rows.length;
+    const mb = Number(stats.total_mb || 0).toFixed(2);
+    const word = cnt === 1 ? "documento" : "documenti";
+    statsLbl.textContent = cnt ? `${cnt} ${word} · ~${mb} MB su disco` : "0 documenti";
+  }
+  const oldBanner = document.getElementById("trashOldBanner");
+  const oldBannerText = document.getElementById("trashOldBannerText");
+  const oldCount = Number(stats.old_count || 0);
+  if (oldBanner && oldBannerText) {
+    if (oldCount > 0) {
+      const days = Number(stats.old_days_threshold || 30);
+      oldBannerText.textContent = `Ci sono ${oldCount} documenti nel Cestino da oltre ${days} giorni (~${Number(stats.total_mb || 0).toFixed(2)} MB). Il Cestino non ha funzione di conservazione fiscale: svuotalo quando non ti servono più.`;
+      oldBanner.classList.remove("hidden");
+    } else {
+      oldBanner.classList.add("hidden");
+    }
+  }
   tb.innerHTML = rows.map((doc) => `
     <tr>
       <td><strong>#${doc.id}</strong></td>
@@ -91,11 +120,30 @@ export async function loadTrashTable(ctx) {
 
   tb.querySelectorAll("[data-restore-id]").forEach((btn) => {
     btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-      await apiPostJson(`/api/trash/${btn.dataset.restoreId}/restore`);
-      toast(`Documento #${btn.dataset.restoreId} ripristinato`);
-      broadcastEvent("DOC_UPDATED", { id: Number(btn.dataset.restoreId) });
-      if (ctx.refreshStatus) await ctx.refreshStatus();
-      await loadTrashTable(ctx);
+      const id = btn.dataset.restoreId;
+      try {
+        await apiPostJson(`/api/trash/${id}/restore`);
+        toast(`Documento #${id} ripristinato`);
+        broadcastEvent("DOC_UPDATED", { id: Number(id) });
+        if (ctx.refreshStatus) await ctx.refreshStatus();
+        await loadTrashTable(ctx);
+      } catch (err) {
+        const msg = String(err?.message || "");
+        if (msg.includes("Esiste già un documento identico")) {
+          const ok = await showConfirm(
+            "Documento già presente in archivio",
+            `${msg}\n\nVuoi comunque ripristinare una seconda copia?`
+          );
+          if (!ok) return;
+          await apiPostJson(`/api/trash/${id}/restore?force_duplicate=true`);
+          toast(`Copia #${id} ripristinata dal Cestino`, "warn");
+          broadcastEvent("DOC_UPDATED", { id: Number(id) });
+          if (ctx.refreshStatus) await ctx.refreshStatus();
+          await loadTrashTable(ctx);
+        } else {
+          toast(`Ripristino non riuscito: ${msg || err}`, "err");
+        }
+      }
     }));
   });
   tb.querySelectorAll("[data-purge-id]").forEach((btn) => {
@@ -105,8 +153,10 @@ export async function loadTrashTable(ctx) {
         `Eliminare DEFINITIVAMENTE il documento #${btn.dataset.purgeId}? Non sarà più recuperabile.`
       );
       if (!ok) return;
-      await apiDelete(`/api/documents/${btn.dataset.purgeId}?permanent=true`);
-      toast(`Documento #${btn.dataset.purgeId} eliminato definitivamente`);
+      const res = await apiDelete(`/api/documents/${btn.dataset.purgeId}?permanent=true`);
+      const freedMb = ((res.freed_bytes || 0) / (1024 * 1024)).toFixed(2);
+      const filesInfo = res.removed_files_count ? ` (file liberato: ~${freedMb} MB)` : "";
+      toast(`Documento #${btn.dataset.purgeId} eliminato definitivamente${filesInfo}`);
       broadcastEvent("DOC_DELETED", { id: Number(btn.dataset.purgeId) });
       if (ctx.refreshStatus) await ctx.refreshStatus();
       await loadTrashTable(ctx);

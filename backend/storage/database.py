@@ -221,16 +221,25 @@ def reset_database(include_rules: bool = False, include_settings: bool = False) 
     }
 
 
-def find_document_by_sha256(sha256_hex: str) -> Optional[Dict[str, Any]]:
-    """Cerca un documento attivo (escluso il Cestino) già archiviato tramite hash SHA-256."""
+def find_document_by_sha256(sha256_hex: str, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    """Cerca un documento archiviato tramite hash SHA-256 (di default esclude il Cestino)."""
     if not sha256_hex:
         return None
+    sha_norm = sha256_hex.strip().lower()
     with get_conn() as conn:
-        row = conn.execute(
-            "SELECT id, stato, fornitore, numero_ddt, tipo_documento, pdf_path "
-            "FROM documenti WHERE pdf_sha256 = ? AND COALESCE(deleted_at, '') = '' LIMIT 1",
-            (sha256_hex.strip().lower(),),
-        ).fetchone()
+        if include_deleted:
+            row = conn.execute(
+                "SELECT id, stato, fornitore, numero_ddt, tipo_documento, pdf_path, deleted_at "
+                "FROM documenti WHERE pdf_sha256 = ? "
+                "ORDER BY CASE WHEN COALESCE(deleted_at, '') = '' THEN 0 ELSE 1 END, id DESC LIMIT 1",
+                (sha_norm,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id, stato, fornitore, numero_ddt, tipo_documento, pdf_path "
+                "FROM documenti WHERE pdf_sha256 = ? AND COALESCE(deleted_at, '') = '' LIMIT 1",
+                (sha_norm,),
+            ).fetchone()
     return dict(row) if row else None
 
 
@@ -320,11 +329,66 @@ def get_document_detail(doc_id: int) -> Optional[Dict[str, Any]]:
         return doc
 
 
+def _remove_unreferenced_archive_files(conn: sqlite3.Connection, candidate_paths: List[str]) -> tuple[int, int]:
+    """Elimina i file fisici (PDF/XML/P7M) nell'archivio locale solo se nessun'altra riga DB li usa."""
+    from backend.storage.file_archive import resolve_archived_path
+
+    unique_candidates = {str(p or "").strip() for p in candidate_paths if str(p or "").strip()}
+    if not unique_candidates:
+        return 0, 0
+    still_used_raw = [
+        str(r[0] or "").strip()
+        for r in conn.execute("SELECT DISTINCT pdf_path FROM documenti WHERE COALESCE(pdf_path, '') <> ''").fetchall()
+    ]
+    still_used_resolved = set()
+    for raw in still_used_raw:
+        resolved = resolve_archived_path(raw)
+        if resolved:
+            still_used_resolved.add(resolved.resolve())
+        still_used_resolved.add(raw.lower())
+
+    removed_files = 0
+    freed_bytes = 0
+    seen_targets = set()
+    for raw in unique_candidates:
+        if raw.lower() in still_used_resolved:
+            continue
+        resolved = resolve_archived_path(raw)
+        if not resolved:
+            continue
+        target = resolved.resolve()
+        if target in seen_targets or target in still_used_resolved:
+            continue
+        seen_targets.add(target)
+        try:
+            if target.exists() and target.is_file():
+                sz = int(target.stat().st_size or 0)
+                target.unlink()
+                removed_files += 1
+                freed_bytes += sz
+        except OSError:
+            continue
+    return removed_files, freed_bytes
+
+
+def delete_document_with_stats(doc_id: int) -> tuple[bool, int, int]:
+    """Elimina definitivamente un documento e rimuove il file fisico se non più referenziato."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT pdf_path FROM documenti WHERE id = ?", (int(doc_id),)).fetchone()
+        if not row:
+            return False, 0, 0
+        pdf_path = str(row["pdf_path"] or "").strip()
+        cur = conn.execute("DELETE FROM documenti WHERE id = ?", (int(doc_id),))
+        if cur.rowcount <= 0:
+            return False, 0, 0
+        removed_files, freed_bytes = _remove_unreferenced_archive_files(conn, [pdf_path])
+        return True, removed_files, freed_bytes
+
+
 def delete_document(doc_id: int) -> bool:
     """Elimina definitivamente un documento e le sue righe (ON DELETE CASCADE)."""
-    with get_conn() as conn:
-        cur = conn.execute("DELETE FROM documenti WHERE id = ?", (int(doc_id),))
-        return cur.rowcount > 0
+    deleted, _files, _bytes = delete_document_with_stats(doc_id)
+    return deleted
 
 
 def soft_delete_document(doc_id: int) -> bool:
@@ -339,34 +403,63 @@ def soft_delete_document(doc_id: int) -> bool:
         return cur.rowcount > 0
 
 
-def restore_deleted_document(doc_id: int) -> bool:
-    """Ripristina un documento dal Cestino recuperabile gestendo eventuali collisioni di ddt_key."""
+def restore_deleted_document_checked(doc_id: int, force_duplicate: bool = False) -> Dict[str, Any]:
+    """Ripristina un documento dal Cestino bloccando duplicati attivi salvo conferma esplicita."""
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT ddt_key FROM documenti WHERE id = ? AND COALESCE(deleted_at, '') <> ''",
+            "SELECT ddt_key, pdf_sha256 FROM documenti WHERE id = ? AND COALESCE(deleted_at, '') <> ''",
             (int(doc_id),),
         ).fetchone()
         if not row:
-            return False
+            return {"ok": False, "reason": "not_found"}
         ddt_key_val = str(row["ddt_key"] or "").strip()
+        sha_val = str(row["pdf_sha256"] or "").strip().lower()
+
+        conflict_row = None
+        conflict_type = ""
         if ddt_key_val:
-            conflict = conn.execute(
-                "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ? AND COALESCE(deleted_at, '') = ''",
+            conflict_row = conn.execute(
+                "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ? AND COALESCE(deleted_at, '') = '' LIMIT 1",
                 (ddt_key_val, int(doc_id)),
             ).fetchone()
-            if conflict:
-                conn.execute(
-                    "UPDATE documenti SET ddt_key = NULL, deleted_at = '', "
-                    "updated_at = datetime('now', 'localtime') WHERE id = ?",
-                    (int(doc_id),),
-                )
-                return True
+            if conflict_row:
+                conflict_type = "ddt_key"
+        if not conflict_row and sha_val:
+            conflict_row = conn.execute(
+                "SELECT id FROM documenti WHERE pdf_sha256 = ? AND id <> ? AND COALESCE(deleted_at, '') = '' LIMIT 1",
+                (sha_val, int(doc_id)),
+            ).fetchone()
+            if conflict_row:
+                conflict_type = "sha256"
+
+        if conflict_row and not force_duplicate:
+            return {
+                "ok": False,
+                "reason": "conflict",
+                "conflict_type": conflict_type,
+                "conflict_doc_id": int(conflict_row["id"]),
+            }
+
+        if conflict_row and conflict_type == "ddt_key":
+            conn.execute(
+                "UPDATE documenti SET ddt_key = NULL, deleted_at = '', "
+                "updated_at = datetime('now', 'localtime') WHERE id = ?",
+                (int(doc_id),),
+            )
+            return {"ok": True, "restored_id": int(doc_id), "forced_duplicate": True}
+
         cur = conn.execute(
             "UPDATE documenti SET deleted_at = '', updated_at = datetime('now', 'localtime') "
             "WHERE id = ? AND COALESCE(deleted_at, '') <> ''",
             (int(doc_id),),
         )
-        return cur.rowcount > 0
+        return {"ok": cur.rowcount > 0, "restored_id": int(doc_id), "forced_duplicate": bool(conflict_row)}
+
+
+def restore_deleted_document(doc_id: int) -> bool:
+    """Wrapper retrocompatibile: ripristina dal Cestino solo in assenza di duplicati attivi."""
+    res = restore_deleted_document_checked(doc_id, force_duplicate=False)
+    return bool(res.get("ok"))
 
 
 def list_deleted_documents() -> List[Dict[str, Any]]:
@@ -374,27 +467,97 @@ def list_deleted_documents() -> List[Dict[str, Any]]:
     return list_documents(only_deleted=True)
 
 
+def get_trash_stats(old_days: int = 30) -> Dict[str, Any]:
+    """Calcola numero documenti, quanti superano `old_days` e peso totale su disco nel Cestino."""
+    from backend.storage.file_archive import resolve_archived_path
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, pdf_path, deleted_at, "
+            "CASE WHEN datetime(deleted_at) <= datetime('now', 'localtime', ?) THEN 1 ELSE 0 END AS is_old "
+            "FROM documenti WHERE COALESCE(deleted_at, '') <> ''",
+            (f"-{max(1, int(old_days))} days",),
+        ).fetchall()
+    seen_files = set()
+    total_bytes = 0
+    old_count = 0
+    for r in rows:
+        if int(r["is_old"] or 0) == 1:
+            old_count += 1
+        raw = str(r["pdf_path"] or "").strip()
+        if not raw:
+            continue
+        resolved = resolve_archived_path(raw)
+        if not resolved:
+            continue
+        target = resolved.resolve()
+        if target in seen_files:
+            continue
+        seen_files.add(target)
+        try:
+            if target.exists() and target.is_file():
+                total_bytes += int(target.stat().st_size or 0)
+        except OSError:
+            continue
+    return {
+        "count": len(rows),
+        "old_count": old_count,
+        "old_days_threshold": max(1, int(old_days)),
+        "total_bytes": total_bytes,
+        "total_mb": round(total_bytes / (1024 * 1024), 2),
+    }
+
+
+def empty_trash_with_stats() -> Dict[str, int]:
+    """Svuota il Cestino e rimuove i file fisici (PDF/XML/P7M) non più referenziati."""
+    with get_conn() as conn:
+        paths = [
+            str(r[0] or "").strip()
+            for r in conn.execute(
+                "SELECT pdf_path FROM documenti WHERE COALESCE(deleted_at, '') <> ''"
+            ).fetchall()
+        ]
+        cur = conn.execute("DELETE FROM documenti WHERE COALESCE(deleted_at, '') <> ''")
+        removed_count = int(cur.rowcount or 0)
+        removed_files, freed_bytes = _remove_unreferenced_archive_files(conn, paths)
+    return {
+        "removed_count": removed_count,
+        "removed_files_count": removed_files,
+        "freed_bytes": freed_bytes,
+    }
+
+
 def empty_trash() -> int:
     """Svuota definitivamente tutti i documenti presenti nel Cestino."""
-    with get_conn() as conn:
-        cur = conn.execute("DELETE FROM documenti WHERE COALESCE(deleted_at, '') <> ''")
-        return int(cur.rowcount or 0)
+    return int(empty_trash_with_stats()["removed_count"])
 
 
 def create_document_snapshot(doc_id: int, azione: str = "SALVA", keep: int = 10) -> Optional[int]:
-    """Salva uno snapshot completo (testata + righe) in document_snapshots per Undo Livello 2."""
+    """Salva uno snapshot completo (testata + righe) in document_snapshots per Undo Livello 2.
+    Lo snapshot `ORIGINALE_XML` è immutabile: viene creato una sola volta e non è mai eliminato dalla rotazione.
+    """
+    azione_norm = str(azione or "SALVA").strip().upper()
     doc = get_document_detail(doc_id)
     if not doc:
         return None
-    snap_json = json.dumps(doc, ensure_ascii=False)
     with get_conn() as conn:
+        if azione_norm == "ORIGINALE_XML":
+            existing_orig = conn.execute(
+                "SELECT id FROM document_snapshots WHERE documento_id = ? AND UPPER(azione) = 'ORIGINALE_XML' LIMIT 1",
+                (int(doc_id),),
+            ).fetchone()
+            if existing_orig:
+                return int(existing_orig["id"])
+        snap_json = json.dumps(doc, ensure_ascii=False)
         cur = conn.execute(
             "INSERT INTO document_snapshots (documento_id, azione, snapshot_json) VALUES (?, ?, ?)",
-            (int(doc_id), str(azione or "SALVA").upper(), snap_json),
+            (int(doc_id), azione_norm, snap_json),
         )
         snap_id = int(cur.lastrowid)
         old_rows = conn.execute(
-            "SELECT id FROM document_snapshots WHERE documento_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?",
+            "SELECT id FROM document_snapshots "
+            "WHERE documento_id = ? AND UPPER(azione) <> 'ORIGINALE_XML' "
+            "ORDER BY id DESC LIMIT -1 OFFSET ?",
             (int(doc_id), max(1, int(keep))),
         ).fetchall()
         for r in old_rows:
@@ -402,12 +565,83 @@ def create_document_snapshot(doc_id: int, azione: str = "SALVA", keep: int = 10)
     return snap_id
 
 
+def _normalize_doc_for_original_cmp(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Estrae una firma confrontabile dei campi modificabili di testata e righe."""
+    def _s(v: Any) -> str:
+        return str(v if v is not None else "").strip()
+
+    def _f(v: Any) -> Optional[float]:
+        if v is None or v == "":
+            return None
+        try:
+            return round(float(v), 4)
+        except (TypeError, ValueError):
+            return None
+
+    righe = []
+    for r in (doc.get("righe") or []):
+        righe.append((
+            _s(r.get("codice_articolo")),
+            _s(r.get("codice_fornitore")),
+            _s(r.get("descrizione")),
+            _f(r.get("quantita")),
+            _s(r.get("um")),
+            _f(r.get("prezzo_unitario")),
+            _f(r.get("moltiplicatore")),
+            _s(r.get("sconti") or "0"),
+            _s(r.get("codice_bobina")),
+            _s(r.get("note")),
+        ))
+    return {
+        "fornitore": _s(doc.get("fornitore")),
+        "destinatario_nome": _s(doc.get("destinatario_nome")),
+        "destinatario_piva": _s(doc.get("destinatario_piva")),
+        "tipo_documento": _s(doc.get("tipo_documento")).upper(),
+        "numero_ddt": _s(doc.get("numero_ddt")),
+        "data_ddt": _s(doc.get("data_ddt")),
+        "imponibile": _f(doc.get("imponibile")),
+        "iva_importo": _f(doc.get("iva_importo")),
+        "totale_ivato": _f(doc.get("totale_ivato")),
+        "totale_dichiarato": _f(doc.get("totale_dichiarato")),
+        "data_scadenza": _s(doc.get("data_scadenza")),
+        "riferimenti_ddt": _s(doc.get("riferimenti_ddt")),
+        "pagato_al_ritiro": int(doc.get("pagato_al_ritiro") or 0),
+        "nota_a_mano": _s(doc.get("nota_a_mano")),
+        "valuta": _s(doc.get("valuta") or "EUR").upper(),
+        "righe": righe,
+    }
+
+
+def get_original_xml_comparison(doc_id: int, current_doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Restituisce id dello snapshot ORIGINALE_XML e se la scheda corrente diverge davvero."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, snapshot_json FROM document_snapshots "
+            "WHERE documento_id = ? AND UPPER(azione) = 'ORIGINALE_XML' "
+            "ORDER BY id ASC LIMIT 1",
+            (int(doc_id),),
+        ).fetchone()
+    if not row:
+        return {"has_original_xml_snapshot": False, "original_xml_snapshot_id": None, "xml_modified_from_original": None}
+    try:
+        orig_doc = json.loads(row["snapshot_json"])
+        is_mod = _normalize_doc_for_original_cmp(current_doc) != _normalize_doc_for_original_cmp(orig_doc)
+    except Exception:
+        is_mod = None
+    return {
+        "has_original_xml_snapshot": True,
+        "original_xml_snapshot_id": int(row["id"]),
+        "xml_modified_from_original": is_mod,
+    }
+
+
 def list_document_snapshots(doc_id: int) -> List[Dict[str, Any]]:
-    """Elenca le versioni salvate (ultime 10) disponibili per il ripristino Undo Livello 2."""
+    """Elenca le versioni salvate (ultime 10 + eventuale ORIGINALE_XML immutabile)."""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT id, documento_id, azione, created_at FROM document_snapshots "
-            "WHERE documento_id = ? ORDER BY id DESC",
+            "WHERE documento_id = ? "
+            "ORDER BY CASE WHEN UPPER(azione) = 'ORIGINALE_XML' THEN 1 ELSE 0 END ASC, id DESC",
             (int(doc_id),),
         ).fetchall()
     return [dict(r) for r in rows]

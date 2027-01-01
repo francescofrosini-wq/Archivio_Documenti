@@ -106,9 +106,17 @@ def api_documents_list(
     return {"ok": True, "documents": rows}
 
 
+def _attach_xml_cmp(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not doc or not doc.get("id"):
+        return doc
+    cmp_info = db.get_original_xml_comparison(int(doc["id"]), doc)
+    doc.update(cmp_info)
+    return doc
+
+
 @router.get("/documents/{doc_id}")
 def api_document_detail(doc_id: int) -> Dict[str, Any]:
-    doc = db.get_document_detail(doc_id)
+    doc = _attach_xml_cmp(db.get_document_detail(doc_id))
     if not doc:
         raise HTTPException(status_code=404, detail="Documento non trovato.")
     return {"ok": True, "document": doc}
@@ -413,7 +421,7 @@ def api_document_update(doc_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
                     ),
                 )
 
-    updated = db.get_document_detail(doc_id)
+    updated = _attach_xml_cmp(db.get_document_detail(doc_id))
     db.add_log("INFO", "UPDATE_DOC", f"Aggiornato documento #{doc_id} (stato={stato_final}, tot={tot_calc:.2f}).", documento_id=doc_id)
     return {"ok": True, "document": updated}
 
@@ -486,7 +494,7 @@ def api_document_restore_snapshot(doc_id: int, payload: Optional[RestoreSnapshot
     if not restored:
         raise HTTPException(status_code=404, detail="Nessuna versione precedente disponibile per questo documento.")
     db.add_log("INFO", "UNDO_SNAPSHOT", f"Ripristinato snapshot documento #{doc_id} (snap={snap_id or 'ultimo'}).", documento_id=doc_id)
-    return {"ok": True, "document": restored}
+    return {"ok": True, "document": _attach_xml_cmp(restored)}
 
 
 @router.delete("/documents/{doc_id}", dependencies=[Depends(verify_local_mutation)])
@@ -498,10 +506,23 @@ def api_document_delete(doc_id: int, permanent: bool = Query(default=False)) -> 
     if doc.get("is_locked") and not doc.get("is_deleted"):
         raise HTTPException(status_code=423, detail="Documento chiuso con lucchetto: sbloccalo prima di spostarlo nel Cestino o eliminarlo.")
     if permanent:
-        if not db.delete_document(doc_id):
+        deleted, removed_files, freed_bytes = db.delete_document_with_stats(doc_id)
+        if not deleted:
             raise HTTPException(status_code=404, detail="Documento non trovato.")
-        db.add_log("WARN", "DELETE_DOC", f"Eliminato definitivamente documento #{doc_id}", documento_id=doc_id)
-        return {"ok": True, "deleted_id": doc_id, "trashed": False, "permanent": True}
+        db.add_log(
+            "WARN",
+            "DELETE_DOC",
+            f"Eliminato definitivamente documento #{doc_id} (file rimossi={removed_files}, byte liberati={freed_bytes}).",
+            documento_id=doc_id,
+        )
+        return {
+            "ok": True,
+            "deleted_id": doc_id,
+            "trashed": False,
+            "permanent": True,
+            "removed_files_count": removed_files,
+            "freed_bytes": freed_bytes,
+        }
     if not db.soft_delete_document(doc_id):
         raise HTTPException(status_code=404, detail="Documento non trovato o già nel Cestino.")
     db.add_log("WARN", "TRASH_DOC", f"Documento #{doc_id} spostato nel Cestino.", documento_id=doc_id)
@@ -510,25 +531,50 @@ def api_document_delete(doc_id: int, permanent: bool = Query(default=False)) -> 
 
 @router.get("/trash")
 def api_trash_list() -> Dict[str, Any]:
-    """Elenca i documenti nel Cestino recuperabile."""
-    return {"ok": True, "documents": db.list_deleted_documents()}
+    """Elenca i documenti nel Cestino recuperabile con statistiche di età e spazio."""
+    return {
+        "ok": True,
+        "documents": db.list_deleted_documents(),
+        "stats": db.get_trash_stats(old_days=30),
+    }
 
 
 @router.post("/trash/{doc_id}/restore", dependencies=[Depends(verify_local_mutation)])
-def api_trash_restore(doc_id: int) -> Dict[str, Any]:
-    """Ripristina un documento dal Cestino recuperabile."""
-    if not db.restore_deleted_document(doc_id):
+def api_trash_restore(doc_id: int, force_duplicate: bool = Query(default=False)) -> Dict[str, Any]:
+    """Ripristina un documento dal Cestino bloccando duplicati attivi salvo conferma esplicita."""
+    res = db.restore_deleted_document_checked(doc_id, force_duplicate=force_duplicate)
+    if not res.get("ok"):
+        if res.get("reason") == "conflict":
+            conflict_id = int(res.get("conflict_doc_id") or 0)
+            raise HTTPException(
+                status_code=409,
+                detail=f"Esiste già un documento identico in archivio (#{conflict_id}). Apri quello già presente oppure conferma se vuoi ripristinarne comunque una copia.",
+            )
         raise HTTPException(status_code=404, detail="Documento non trovato nel Cestino.")
-    db.add_log("INFO", "RESTORE_DOC", f"Documento #{doc_id} ripristinato dal Cestino.", documento_id=doc_id)
-    return {"ok": True, "restored_id": doc_id, "document": db.get_document_detail(doc_id)}
+    db.add_log(
+        "INFO",
+        "RESTORE_DOC",
+        f"Documento #{doc_id} ripristinato dal Cestino (copia forzata={bool(res.get('forced_duplicate'))}).",
+        documento_id=doc_id,
+    )
+    return {
+        "ok": True,
+        "restored_id": doc_id,
+        "forced_duplicate": bool(res.get("forced_duplicate")),
+        "document": db.get_document_detail(doc_id),
+    }
 
 
 @router.delete("/trash", dependencies=[Depends(verify_local_mutation)])
 def api_trash_empty() -> Dict[str, Any]:
-    """Svuota definitivamente tutti i documenti presenti nel Cestino."""
-    removed = db.empty_trash()
-    db.add_log("WARN", "EMPTY_TRASH", f"Cestino svuotato definitivamente ({removed} documenti rimossi).")
-    return {"ok": True, "removed_count": removed}
+    """Svuota definitivamente tutti i documenti presenti nel Cestino e i relativi file orfani."""
+    stats = db.empty_trash_with_stats()
+    db.add_log(
+        "WARN",
+        "EMPTY_TRASH",
+        f"Cestino svuotato definitivamente ({stats['removed_count']} documenti, {stats['removed_files_count']} file rimossi).",
+    )
+    return {"ok": True, **stats}
 
 
 @router.post("/documents/{doc_id}/extract-pdf-pages", dependencies=[Depends(verify_local_mutation)])

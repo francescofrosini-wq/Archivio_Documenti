@@ -2,6 +2,14 @@
 
 import { apiDelete, apiJson, apiPostJson, apiPutJson } from "../api.js";
 import {
+  clearDraft,
+  createDraftDebouncer,
+  formatDraftTime,
+  isDraftStale,
+  loadDraft,
+  saveDraft,
+} from "../draft_store.js";
+import {
   applyTextCase,
   formatLocalDate,
   formatLocalEuro,
@@ -43,6 +51,85 @@ let undoStack = [];
 let redoStack = [];
 let lastCommittedFormState = null;
 let undoDebounceTimer = null;
+
+const docDraftDebouncer = createDraftDebouncer(() => {
+  if (!activeDoc || isReadOnlyMode() || !isDirty) return;
+  saveDraft("doc", activeDoc.id, snapshotCurrentForm(), activeDoc.updated_at || "");
+}, 2000);
+
+function friendlySnapshotAction(azione) {
+  const up = String(azione || "").toUpperCase();
+  if (up === "ORIGINALE_XML") return "Originale XML importato";
+  if (up === "SALVA") return "Prima del salvataggio";
+  if (up === "PRE_UNISCI") return "Prima dell'unione";
+  if (up === "PRE_RIELABORA") return "Prima della rielaborazione";
+  return up || "Versione salvata";
+}
+
+function isXmlDocModified(doc, snapshots) {
+  if (!isFatturaPaDoc(doc)) return false;
+  if (doc?.has_original_xml_snapshot && typeof doc.xml_modified_from_original === "boolean") {
+    return doc.xml_modified_from_original;
+  }
+  return (snapshots || []).some((s) => String(s.azione || "").toUpperCase() === "SALVA");
+}
+
+function syncXmlBannerVisibility() {
+  const banner = document.getElementById("xmlModifiedBanner");
+  if (!banner) return;
+  banner.classList.toggle("hidden", !isXmlDocModified(activeDoc, activeSnapshots));
+}
+
+function openVersionsModal(docId, reloadDetail) {
+  document.getElementById("versionsModalOverlay")?.remove();
+  const overlay = document.createElement("div");
+  overlay.id = "versionsModalOverlay";
+  overlay.className = "modal-overlay";
+  const rowsHtml = (activeSnapshots || []).map((s) => {
+    const isOrig = String(s.azione || "").toUpperCase() === "ORIGINALE_XML";
+    const dt = s.created_at ? formatLocalDate(s.created_at) : "";
+    const label = friendlySnapshotAction(s.azione);
+    return `
+      <div class="inline-row" style="justify-content:space-between;padding:8px 10px;border:1px solid var(--border);border-radius:6px;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+        <div>
+          <strong>${isOrig ? "🧾 " : "↩ "}${esc(label)}</strong>
+          ${dt ? `<div class="hint">${esc(dt)}</div>` : ""}
+        </div>
+        <button type="button" class="sm ${isOrig ? "primary" : ""}" data-snap-restore-id="${s.id}" ${isReadOnlyMode() ? "disabled" : ""}>Ripristina</button>
+      </div>
+    `;
+  }).join("") || `<p class="hint">Nessuna versione salvata disponibile.</p>`;
+
+  overlay.innerHTML = `
+    <div class="modal-card" style="max-width:480px;width:92%;">
+      <div class="inline-row" style="justify-content:space-between;margin-bottom:10px;">
+        <h3 style="margin:0;">↩ Versioni salvate (#${esc(docId)})</h3>
+        <button type="button" class="sm icon-btn" id="btnCloseVersionsModal" aria-label="Chiudi">✕</button>
+      </div>
+      <div style="max-height:320px;overflow-y:auto;">${rowsHtml}</div>
+      ${isReadOnlyMode() ? `<p class="hint" style="margin:8px 0 0;">Documento bloccato: sbloccalo prima di ripristinare una versione.</p>` : ""}
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector("#btnCloseVersionsModal")?.addEventListener("click", close);
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) close();
+  });
+  overlay.querySelectorAll("[data-snap-restore-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const snapId = Number(btn.dataset.snapRestoreId);
+      const ok = await showConfirm("Ripristina versione", "Ripristinare questa versione salvata? I campi attuali non salvati verranno sostituiti.");
+      if (!ok) return;
+      await apiPostJson(`/api/documents/${docId}/restore-snapshot`, { snapshot_id: snapId });
+      if (activeDoc) clearDraft("doc", activeDoc.id);
+      close();
+      toast("Versione ripristinata ↩");
+      broadcastEvent("DOC_UPDATED", { id: docId });
+      await reloadDetail();
+    });
+  });
+}
 let isApplyingSnapshot = false;
 
 const SVG_UNDO_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
@@ -236,10 +323,17 @@ function updateDirtyIndicator() {
   if (saveBtn) saveBtn.disabled = !isDirty || isReadOnlyMode();
   updateUndoButtons();
   if (lockBtn) {
-    lockBtn.textContent = isDirty ? "🔒 Salva e blocca" : "🔒 Blocca";
+    lockBtn.textContent = "🔒 Blocca";
     lockBtn.title = isDirty
-      ? "Salva le modifiche e blocca il documento (Ctrl+Enter)"
-      : "Blocca subito in sola lettura senza salvare modifiche (Ctrl+Enter)";
+      ? "Ci sono modifiche non salvate: chiedi se salvare e bloccare (Ctrl+Enter)"
+      : "Blocca il documento in sola lettura (Ctrl+Enter)";
+  }
+  if (activeDoc && !isReadOnlyMode()) {
+    if (isDirty) docDraftDebouncer.schedule();
+    else {
+      docDraftDebouncer.cancel();
+      clearDraft("doc", activeDoc.id);
+    }
   }
   if (strip) {
     strip.classList.toggle("editing", isDirty && !isReadOnlyMode());
@@ -264,6 +358,7 @@ function switchTab(tabName) {
 
 export function cleanupDocumentDetailView() {
   clearUndoDebounce();
+  docDraftDebouncer.cancel();
   document.querySelector(".workspace")?.classList.remove("workspace-fill");
   if (keyHandlerBound) {
     window.removeEventListener("keydown", keyHandlerBound);
@@ -331,7 +426,10 @@ export async function renderDocumentDetailView(root, docId, ctx) {
   showBobinaCol = (d.righe || []).some((r) => String(r.codice_bobina || "").trim().length > 0);
   const showBobinaBtn = showBobinaCol || !["FATTURA", "NOTA_CREDITO"].includes(String(d.tipo_documento || "").toUpperCase());
   const isXmlDoc = isFatturaPaDoc(d);
-  const xmlWasModified = isXmlDoc && activeSnapshots.some((s) => String(s.azione || "").toUpperCase() === "SALVA");
+  const xmlWasModified = isXmlDocModified(d, activeSnapshots);
+  const pendingDraft = !isReadOnlyMode() ? loadDraft("doc", d.id) : null;
+  const draftStale = pendingDraft ? isDraftStale(pendingDraft, d.updated_at) : false;
+  const draftTime = pendingDraft ? formatDraftTime(pendingDraft.savedAt) : "";
 
   document.title = `#${d.id} ${applyTextCase(d.fornitore || "")} — Archivio Documenti Pro`;
 
@@ -364,7 +462,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
             <button type="button" id="btnProposeTpl">🧩 Proponi Template</button>
             <button type="button" id="btnReprocessFlash" ${isReadOnlyMode() ? "disabled" : ""}>🔄 Rielabora Flash</button>
             <button type="button" id="btnReprocessPro" ${isReadOnlyMode() ? "disabled" : ""}>⚡ Rielabora PRO</button>
-            <button type="button" id="btnRestoreSnapshot" ${!isReadOnlyMode() && activeSnapshots.length ? "" : "disabled"}>↩ Ripristina versione prec. (${activeSnapshots.length})</button>
+            <button type="button" id="btnRestoreSnapshot" ${activeSnapshots.length ? "" : "disabled"}>↩ Versioni (${activeSnapshots.length})</button>
             <hr style="border:none;border-top:1px solid var(--border);margin:3px 0;" />
             <button type="button" id="btnQuickDiscard" class="warn" ${isReadOnlyMode() ? "disabled" : ""}>🗑️ Segna Scartato</button>
             <button type="button" id="btnDeleteDoc" class="err" ${isReadOnlyMode() ? "disabled" : ""}>💥 Sposta nel Cestino</button>
@@ -388,15 +486,26 @@ export async function renderDocumentDetailView(root, docId, ctx) {
           </div>
         </div>
 
-        ${xmlWasModified ? `
-          <div class="alert-note no-print" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:8px;">
+        ${pendingDraft ? `
+          <div id="draftRestoreBanner" class="alert-note no-print" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:8px;">
             <div class="alert-note-msg">
-              <span class="alert-note-ico">⚠️</span>
-              <span class="alert-note-text"><strong>Scheda modificata rispetto all'XML originale</strong> — il file FatturaPA originale SDI è conservato intatto.</span>
+              <span class="alert-note-ico">📝</span>
+              <span class="alert-note-text"><strong>Trovata bozza non salvata</strong>${draftTime ? ` delle ${esc(draftTime)}` : ""}${draftStale ? ` — attenzione: nel frattempo questo documento è stato aggiornato` : ""}.</span>
             </div>
-            ${!isReadOnlyMode() && activeSnapshots.length ? `<button type="button" id="btnRestoreSnapshotBanner" class="sm">↩ Ripristina versione prec.</button>` : ""}
+            <div class="inline-row" style="gap:6px;">
+              <button type="button" id="btnRestoreDraft" class="sm primary">↩ Ripristina bozza</button>
+              <button type="button" id="btnDiscardDraft" class="sm">Scarta</button>
+            </div>
           </div>
         ` : ""}
+
+        <div id="xmlModifiedBanner" class="alert-note no-print ${xmlWasModified ? "" : "hidden"}" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:8px;">
+          <div class="alert-note-msg">
+            <span class="alert-note-ico">⚠️</span>
+            <span class="alert-note-text"><strong>Scheda modificata rispetto all'XML originale</strong> — il file FatturaPA originale SDI è conservato intatto.</span>
+          </div>
+          ${!isReadOnlyMode() && (d.original_xml_snapshot_id || activeSnapshots.length) ? `<button type="button" id="btnRestoreXmlOriginal" class="sm">↺ ${d.original_xml_snapshot_id ? "Torna all'XML originale" : "Versioni"}</button>` : ""}
+        </div>
 
         ${hasCriticalBanner && motivoStr ? `
           <div id="detailMotivo" class="alert-note ${d.stato === "DA_REVISIONARE" ? "critical" : ""}" style="justify-content:space-between;flex-wrap:wrap;">
@@ -836,6 +945,8 @@ async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false, loc
   }
 
   isDirty = false;
+  clearDraft("doc", activeDoc.id);
+  docDraftDebouncer.cancel();
   broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
   if (ctx.refreshStatus) await ctx.refreshStatus();
   if (reload) {
@@ -862,12 +973,13 @@ async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false, loc
         activeSnapshots = snapRes.snapshots || [];
         const snapBtn = document.getElementById("btnRestoreSnapshot");
         if (snapBtn) {
-          snapBtn.textContent = `↩ Ripristina versione prec. (${activeSnapshots.length})`;
-          snapBtn.disabled = isReadOnlyMode() || !activeSnapshots.length;
+          snapBtn.textContent = `↩ Versioni (${activeSnapshots.length})`;
+          snapBtn.disabled = !activeSnapshots.length;
         }
       } catch {
         // Non bloccante
       }
+      syncXmlBannerVisibility();
       updateDirtyIndicator();
     }
   }
@@ -991,6 +1103,11 @@ function bindDetailEvents(ctx) {
   document.getElementById("btnSaveAndLock")?.addEventListener("click", (e) =>
     withBusy(e.currentTarget, async () => {
       if (isDirty) {
+        const confirmSave = await showConfirm(
+          "Modifiche non salvate",
+          "Hai modifiche non ancora salvate su questo documento. Vuoi salvarle e bloccare il documento in sola lettura?"
+        );
+        if (!confirmSave) return;
         await saveCurrentDoc(ctx, { lockAfter: true });
         return;
       }
@@ -1053,16 +1170,37 @@ function bindDetailEvents(ctx) {
   });
 
   document.getElementById("btnMergeOrphan")?.addEventListener("click", () => openMergeOrphanPanel(activeDoc, ctx));
-  const doRestoreSnapshot = async () => {
-    const ok = await showConfirm("Ripristina versione precedente", "Ripristinare lo snapshot salvato prima dell'ultima modifica su questo documento?");
+  document.getElementById("btnRestoreDraft")?.addEventListener("click", () => {
+    const draft = loadDraft("doc", activeDoc.id);
+    if (draft && typeof draft.payload === "string") {
+      applyFormSnapshot(draft.payload);
+      toast("Bozza ripristinata (ricordati di salvare)");
+    }
+    document.getElementById("draftRestoreBanner")?.remove();
+  });
+  document.getElementById("btnDiscardDraft")?.addEventListener("click", () => {
+    clearDraft("doc", activeDoc.id);
+    document.getElementById("draftRestoreBanner")?.remove();
+    toast("Bozza scartata");
+  });
+
+  document.getElementById("btnRestoreSnapshot")?.addEventListener("click", () => {
+    openVersionsModal(activeDoc.id, reloadDetail);
+  });
+  document.getElementById("btnRestoreXmlOriginal")?.addEventListener("click", async () => {
+    const origId = activeDoc?.original_xml_snapshot_id;
+    if (!origId) {
+      openVersionsModal(activeDoc.id, reloadDetail);
+      return;
+    }
+    const ok = await showConfirm("Torna all'XML originale", "Ripristinare esattamente i dati letti dall'XML originale FatturaPA?");
     if (!ok) return;
-    await apiPostJson(`/api/documents/${activeDoc.id}/restore-snapshot`, {});
-    toast("Versione precedente ripristinata ↩");
+    await apiPostJson(`/api/documents/${activeDoc.id}/restore-snapshot`, { snapshot_id: origId });
+    clearDraft("doc", activeDoc.id);
+    toast("Dati ripristinati dall'XML originale ↺");
     broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
     await reloadDetail();
-  };
-  document.getElementById("btnRestoreSnapshot")?.addEventListener("click", doRestoreSnapshot);
-  document.getElementById("btnRestoreSnapshotBanner")?.addEventListener("click", doRestoreSnapshot);
+  });
 
   const discardDoc = async () => {
     document.getElementById("dStato").value = "SCARTATO";

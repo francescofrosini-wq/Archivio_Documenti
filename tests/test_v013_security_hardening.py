@@ -257,8 +257,11 @@ class TestV013SecurityHardening(unittest.TestCase):
         )
         self.assertNotEqual(id1, id2)
 
-        # Ripristino del doc cestinato con stessa ddt_key deve riuscire senza crash
-        self.assertTrue(db.restore_deleted_document(id1))
+        # Ripristino silenzioso con stessa ddt_key viene bloccato (MIG-24); con force_duplicate=True riesce senza crash
+        self.assertFalse(db.restore_deleted_document(id1))
+        forced_res = db.restore_deleted_document_checked(id1, force_duplicate=True)
+        self.assertTrue(forced_res["ok"])
+        self.assertTrue(forced_res["forced_duplicate"])
 
         # merge_orphan_into_document deve usare soft-delete (recuperabile dal Cestino)
         id3, _s3, _m3 = save_extracted_document(

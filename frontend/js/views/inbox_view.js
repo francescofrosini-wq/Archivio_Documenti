@@ -315,7 +315,12 @@ function renderPrecheckPanel(ctx) {
       : "";
     const dupNotice = f.is_duplicate
       ? `<div class="hint" style="color:var(--warn);">Già presente in archivio come documento #${f.duplicate_doc_id} (verrà saltato).</div>`
-      : "";
+      : f.in_trash
+        ? `<div class="alert-note" style="margin:6px 0;justify-content:space-between;flex-wrap:wrap;">
+             <span class="alert-note-msg"><span class="alert-note-ico">🗑️</span><span class="alert-note-text">File identico già presente nel <strong>Cestino</strong> (#${f.trashed_doc_id}). Vuoi ripristinarlo invece di caricarne un'altra copia?</span></span>
+             <button type="button" class="sm ok" data-restore-trash-id="${f.trashed_doc_id}">↩ Ripristina dal Cestino</button>
+           </div>`
+        : "";
     const orientNotice = (f.orientation_warnings || []).length
       ? `<div class="hint">Orientamento: ${(f.orientation_warnings || []).map((o) => esc(o.warning)).join(" · ")}</div>`
       : "";
@@ -376,6 +381,21 @@ function renderPrecheckPanel(ctx) {
     ${noticesHtml}
     ${filesHtml}
   `;
+
+  box.querySelectorAll("[data-restore-trash-id]").forEach((btn) => {
+    btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+      const tid = btn.dataset.restoreTrashId;
+      try {
+        await apiPostJson(`/api/trash/${tid}/restore`);
+        toast(`Documento #${tid} ripristinato dal Cestino`);
+        broadcastEvent("DOC_UPDATED", { id: Number(tid) });
+        if (ctx.refreshStatus) await ctx.refreshStatus();
+        await runPrecheckOnly(pendingFiles, ctx);
+      } catch (err) {
+        toast(err?.message || "Ripristino dal Cestino non riuscito", "warn");
+      }
+    }));
+  });
 
   box.querySelectorAll("[data-remove-file]").forEach((btn) => {
     btn.addEventListener("click", async () => {

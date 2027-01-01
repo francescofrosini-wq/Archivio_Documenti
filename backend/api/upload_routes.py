@@ -361,6 +361,12 @@ def _process_single_job(
                     (doc_id,),
                 )
             add_log("INFO", "FATTURAPA", f"{filename}: doc #{doc_id} bloccato automaticamente in sola lettura (originale XML/P7M OK).", documento_id=doc_id)
+        try:
+            from backend.storage.database import create_document_snapshot
+
+            create_document_snapshot(doc_id, azione="ORIGINALE_XML")
+        except Exception:
+            pass
         add_log("INFO", "FATTURAPA", f"{filename}: archiviato in locale come doc #{doc_id} (costo AI = 0 EUR).", documento_id=doc_id)
         return [doc_id]
 
@@ -759,19 +765,28 @@ def _precheck_single_content_sync(
         dup = find_document_by_sha256(sha)
         if not dup and payload_sha and payload_sha != sha:
             dup = find_document_by_sha256(payload_sha)
+        trashed_dup = None
+        if not dup:
+            cand = find_document_by_sha256(sha, include_deleted=True)
+            if not cand and payload_sha and payload_sha != sha:
+                cand = find_document_by_sha256(payload_sha, include_deleted=True)
+            if cand and str(cand.get("deleted_at") or "").strip():
+                trashed_dup = cand
         return {
             "ok": True,
             "useful_pages": 1,
             "blank_count": 0,
             "poor_count": 0,
             "is_large_batch": False,
-            "has_warning": bool(dup or not parsed["squadratura_ok"] or parsed["tipo_documento"] == "DA_REVISIONARE"),
+            "has_warning": bool(dup or trashed_dup or not parsed["squadratura_ok"] or parsed["tipo_documento"] == "DA_REVISIONARE"),
             "item": {
                 "filename": fname,
                 "ok": True,
                 "size_mb": size_mb,
                 "is_duplicate": bool(dup),
                 "duplicate_doc_id": int(dup["id"]) if dup else None,
+                "in_trash": bool(trashed_dup),
+                "trashed_doc_id": int(trashed_dup["id"]) if trashed_dup else None,
                 "pdf_kind": parsed["source_format"],
                 "recommended_mode": "SINGOLO",
                 "needs_ai": False,
@@ -797,6 +812,11 @@ def _precheck_single_content_sync(
             },
         }
     dup = find_document_by_sha256(sha)
+    trashed_dup = None
+    if not dup:
+        cand = find_document_by_sha256(sha, include_deleted=True)
+        if cand and str(cand.get("deleted_at") or "").strip():
+            trashed_dup = cand
     q_rep = analyze_pdf_quality(
         integrity["reader"],
         size_mb=integrity["size_mb"],
@@ -806,6 +826,8 @@ def _precheck_single_content_sync(
         discard_blank=discard_blank,
     )
     rep_dict = q_rep.to_dict()
+    rep_dict["in_trash"] = bool(trashed_dup)
+    rep_dict["trashed_doc_id"] = int(trashed_dup["id"]) if trashed_dup else None
     return {
         "ok": True,
         "useful_pages": q_rep.useful_pages,
@@ -813,7 +835,7 @@ def _precheck_single_content_sync(
         "poor_count": len(q_rep.poor_pages),
         "is_large_batch": q_rep.is_large_batch,
         "has_warning": bool(
-            q_rep.is_large_batch or q_rep.blank_pages or q_rep.poor_pages or q_rep.orientation_warnings or dup
+            q_rep.is_large_batch or q_rep.blank_pages or q_rep.poor_pages or q_rep.orientation_warnings or dup or trashed_dup
         ),
         "item": {
             "filename": fname,

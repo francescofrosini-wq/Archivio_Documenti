@@ -8,18 +8,18 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
-- **Branch / Commit:** `feat/sync-cifrato` / *(vedi `git log -n 1` post-commit `DEV-14`)* *(tag `v0.1.5` su `79b79b3`; escluso solo diff CRLF/LF locale su `requirements.lock.txt`)*
+- **Branch / Commit:** `feat/sync-cifrato` / `9a58b41` *(tag `v0.1.5` su `79b79b3`; pushato su `origin/feat/sync-cifrato`; escluso solo diff CRLF/LF locale su `requirements.lock.txt`)*
 - **Azioni extra fuori Git:** su `CASA`, `dev\check_ambiente.py --verifica` (`.venv`) **`exit 0`** — governance globale `%USERPROFILE%\.gemini\GEMINI.md` allineata (`v2026-12-30.2`, `SHA-256 LF: 3a33cab98df1...`). Al prossimo rientro su `PC Ufficio`, verificare allineamento `~/.gemini/GEMINI.md`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 09:11` (`CASA` — **Chiuso blocco `DEV-14` collaudato su `DEV 8766`: Undo/Redo 200 passi, footer fisso, stampa XML in nuova scheda, fix falso `motivo_revisione` FatturaPA, note `MIG-24/25/26` + `DEV-15`**)
+- **Aggiornato:** `2027-01-01 10:54` (`CASA` — **Chiusi `MIG-24`, `MIG-25` (Passo 1 documento) e `MIG-26` con verifica automatica `220/220` + live su Chrome `DEV 8766`**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
-- **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 06:57` — Gemini: settimanale `21%` [reset `16h 11m`], 5h `100%`; Claude/GPT: settimanale `37%` [reset `2d 12h`], 5h `100%`; crediti overages OFF)*
-- **Ambiente & Test (`CASA` `2027-01-01`):** `check_frontend_js.py`: **`17/17 OK`** · `Ruff`: **`All checks passed!`** · `pytest`: **`215 passed, 1 warning`** (`32.08s`) · `test_frontend_form_a11y.py`: **`2 passed`**.
-- **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
+- **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 09:13` — Gemini: settimanale `18%` [reset `13h 56m`], 5h `88%` [reset `3h`]; Claude/GPT: settimanale `37%` [reset `2d 10h`], 5h `100%`; crediti overages OFF)*
+- **Ambiente & Test (`CASA` `2027-01-01`):** `check_frontend_js.py`: **`18/18 OK`** · `Ruff`: **`All checks passed!`** · `pytest`: **`220 passed, 1 warning`** · **Chrome live `DEV 8766`**: `/cestino` + `/documenti/102` OK (zero errori console).
+- **Server DEV (`8766`):** **acceso** (su `http://127.0.0.1:8766`, dati isolati `ArchivioDocumentiPro_DEV`). `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** per discutere `MIG-24` (Cestino), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot), `DEV-15` (sistema informativo cliente) oppure fase 2 `MIG-21b` (modelli XML/XSL).
 
 ---
