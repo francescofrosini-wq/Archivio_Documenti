@@ -24,8 +24,14 @@ from backend.domain.smart_merge import save_extracted_document
 from backend.domain.validators import norm_doc_num_key, norm_vendor_key, normalize_tipo_doc
 from backend.ingestion.fatturapa_parser import (
     FatturaPAError,
+    FatturaPAMetadataError,
     is_fatturapa_filename,
     parse_fatturapa_bytes,
+)
+from backend.ingestion.zip_extractor import (
+    ZipExtractionError,
+    extract_supported_files_from_zip,
+    is_zip_filename,
 )
 from backend.pipeline.gemini_client import (
     extract_prepared_group_with_flash,
@@ -697,6 +703,33 @@ def _precheck_single_content_sync(
         size_mb = round(len(content) / (1024 * 1024), 2) if content else 0.0
         try:
             parsed = parse_fatturapa_bytes(content, filename=fname)
+        except FatturaPAMetadataError as exc:
+            return {
+                "ok": True,
+                "useful_pages": 0,
+                "blank_count": 0,
+                "poor_count": 0,
+                "is_large_batch": False,
+                "has_warning": False,
+                "item": {
+                    "filename": fname,
+                    "ok": True,
+                    "ignored_info": True,
+                    "info_message": str(exc),
+                    "size_mb": size_mb,
+                    "is_duplicate": False,
+                    "duplicate_doc_id": None,
+                    "pdf_kind": "METADATI_SDI",
+                    "recommended_mode": "SINGOLO",
+                    "needs_ai": False,
+                    "total_pages": 0,
+                    "useful_pages": 0,
+                    "blank_pages": [],
+                    "poor_pages": [],
+                    "orientation_warnings": [],
+                    "is_large_batch": False,
+                },
+            }
         except FatturaPAError as exc:
             return {
                 "ok": False,
@@ -849,6 +882,8 @@ async def api_precheck_batch(
     max_upload_bytes = MAX_PDF_MB * 1024 * 1024
     max_total_bytes = MAX_BATCH_TOTAL_MB * 1024 * 1024
     total_read_bytes = 0
+    zip_notices: List[str] = []
+    expanded_count = 0
     for f in files:
         fname = f.filename or "documento.pdf"
         remaining_bytes = max_total_bytes - total_read_bytes
@@ -865,13 +900,13 @@ async def api_precheck_batch(
                 }
             )
             continue
-        file_cap = min(max_upload_bytes, remaining_bytes)
+        file_cap = max_total_bytes - total_read_bytes if is_zip_filename(fname) else min(max_upload_bytes, remaining_bytes)
         content, too_large = await _read_upload_limited(f, file_cap)
         if too_large:
             has_warnings = True
             err_msg = (
                 f"{fname}: file troppo grande (limite {MAX_PDF_MB} MB)."
-                if file_cap == max_upload_bytes
+                if file_cap == max_upload_bytes and not is_zip_filename(fname)
                 else f"{fname}: dimensione totale del lotto oltre il limite ({MAX_BATCH_TOTAL_MB} MB)."
             )
             items_out.append(
@@ -885,26 +920,73 @@ async def api_precheck_batch(
                 }
             )
             continue
-        total_read_bytes += len(content)
-        res = await asyncio.to_thread(
-            _precheck_single_content_sync,
-            fname,
-            content,
-            max_pages=max_pages,
-            max_mb=max_mb,
-            discard_blank=discard_blank,
-        )
-        items_out.append(res["item"])
-        if not res["ok"]:
-            has_warnings = True
-            continue
-        total_useful_pages += res["useful_pages"]
-        total_blank_pages += res["blank_count"]
-        total_poor_pages += res["poor_count"]
-        if res["is_large_batch"]:
-            any_large_batch = True
-        if res["has_warning"]:
-            has_warnings = True
+
+        if is_zip_filename(fname):
+            rem_files = max(0, MAX_BATCH_FILES - expanded_count)
+            try:
+                zres = await asyncio.to_thread(
+                    extract_supported_files_from_zip,
+                    content,
+                    fname,
+                    max_files=rem_files,
+                    max_file_bytes=max_upload_bytes,
+                    max_total_bytes=remaining_bytes,
+                )
+            except ZipExtractionError as exc:
+                has_warnings = True
+                items_out.append(
+                    {
+                        "filename": fname,
+                        "ok": False,
+                        "error": str(exc),
+                        "size_mb": round(len(content) / (1024 * 1024), 2),
+                        "pdf_kind": "NON_VALIDO",
+                        "recommended_mode": "SINGOLO",
+                    }
+                )
+                continue
+            zip_notices.extend(zres.notices)
+            if not zres.entries:
+                zip_notices.append(f"{fname}: nessun file PDF, XML o P7M trovato nell'archivio ZIP.")
+            candidates = [(e.filename, e.content) for e in zres.entries]
+        else:
+            candidates = [(fname, content)]
+
+        for cand_name, cand_bytes in candidates:
+            if expanded_count >= MAX_BATCH_FILES:
+                has_warnings = True
+                items_out.append(
+                    {
+                        "filename": cand_name,
+                        "ok": False,
+                        "error": f"{cand_name}: superato il limite di {MAX_BATCH_FILES} file nel lotto.",
+                        "size_mb": round(len(cand_bytes) / (1024 * 1024), 2),
+                        "pdf_kind": "NON_VALIDO",
+                        "recommended_mode": "SINGOLO",
+                    }
+                )
+                continue
+            expanded_count += 1
+            total_read_bytes += len(cand_bytes)
+            res = await asyncio.to_thread(
+                _precheck_single_content_sync,
+                cand_name,
+                cand_bytes,
+                max_pages=max_pages,
+                max_mb=max_mb,
+                discard_blank=discard_blank,
+            )
+            items_out.append(res["item"])
+            if not res["ok"]:
+                has_warnings = True
+                continue
+            total_useful_pages += res["useful_pages"]
+            total_blank_pages += res["blank_count"]
+            total_poor_pages += res["poor_count"]
+            if res["is_large_batch"]:
+                any_large_batch = True
+            if res["has_warning"]:
+                has_warnings = True
 
     recommended_mode = "PLICO" if any(i.get("recommended_mode") == "PLICO" for i in items_out if i.get("ok")) else "SINGOLO"
     return {
@@ -913,6 +995,7 @@ async def api_precheck_batch(
         "recommended_mode": recommended_mode,
         "has_warnings": has_warnings,
         "any_large_batch": any_large_batch,
+        "notices": zip_notices,
         "totals": {
             "files": len(items_out),
             "useful_pages": total_useful_pages,
@@ -955,6 +1038,7 @@ async def api_upload_batch(
     max_upload_bytes = MAX_PDF_MB * 1024 * 1024
     max_total_bytes = MAX_BATCH_TOTAL_MB * 1024 * 1024
     total_read_bytes = 0
+    expanded_count = 0
     for f in files:
         fname = f.filename or "documento.pdf"
         remaining_bytes = max_total_bytes - total_read_bytes
@@ -964,28 +1048,55 @@ async def api_upload_batch(
                 status_code=413,
                 detail=f"Dimensione totale del lotto oltre il limite di {MAX_BATCH_TOTAL_MB} MB.",
             )
-        file_cap = min(max_upload_bytes, remaining_bytes)
+        file_cap = max_total_bytes - total_read_bytes if is_zip_filename(fname) else min(max_upload_bytes, remaining_bytes)
         content, too_large = await _read_upload_limited(f, file_cap)
         if too_large:
             detail_msg = (
                 f"{fname}: file troppo grande (oltre il limite di {MAX_PDF_MB} MB)."
-                if file_cap == max_upload_bytes
+                if file_cap == max_upload_bytes and not is_zip_filename(fname)
                 else f"Dimensione totale del lotto oltre il limite di {MAX_BATCH_TOTAL_MB} MB."
             )
             set_activity(False, "ERRORE", detail_msg, 0)
             raise HTTPException(status_code=413, detail=detail_msg)
-        total_read_bytes += len(content)
-        parts, notices = await asyncio.to_thread(
-            _prepare_upload_batch_item_sync,
-            fname,
-            content,
-            mode_norm=mode_norm,
-            chunk_limit=chunk_limit,
-            discard_blank=discard_blank,
-            skip_set=skip_map.get(fname, set()),
-        )
-        incoming.extend(parts)
-        chunked_notices.extend(notices)
+
+        if is_zip_filename(fname):
+            rem_files = max(0, MAX_BATCH_FILES - expanded_count)
+            try:
+                zres = await asyncio.to_thread(
+                    extract_supported_files_from_zip,
+                    content,
+                    fname,
+                    max_files=rem_files,
+                    max_file_bytes=max_upload_bytes,
+                    max_total_bytes=remaining_bytes,
+                )
+            except ZipExtractionError as exc:
+                chunked_notices.append(str(exc))
+                continue
+            chunked_notices.extend(zres.notices)
+            if not zres.entries:
+                chunked_notices.append(f"{fname}: nessun file PDF, XML o P7M trovato nell'archivio ZIP.")
+            candidates = [(e.filename, e.content) for e in zres.entries]
+        else:
+            candidates = [(fname, content)]
+
+        for cand_name, cand_bytes in candidates:
+            if expanded_count >= MAX_BATCH_FILES:
+                chunked_notices.append(f"{cand_name}: superato il limite di {MAX_BATCH_FILES} file nel lotto.")
+                break
+            expanded_count += 1
+            total_read_bytes += len(cand_bytes)
+            parts, notices = await asyncio.to_thread(
+                _prepare_upload_batch_item_sync,
+                cand_name,
+                cand_bytes,
+                mode_norm=mode_norm,
+                chunk_limit=chunk_limit,
+                discard_blank=discard_blank,
+                skip_set=skip_map.get(cand_name, set()),
+            )
+            incoming.extend(parts)
+            chunked_notices.extend(notices)
 
     if not incoming:
         msg = "Nessuna pagina utile da elaborare (tutti i fogli erano bianchi o scartati)."

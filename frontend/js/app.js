@@ -424,11 +424,11 @@ function initSidebarAndGlobals() {
     const dropped = Array.from(e.dataTransfer?.files || []);
     const files = dropped.filter((f) => {
       const name = String(f?.name || "").toLowerCase();
-      return name.endsWith(".pdf") || name.endsWith(".xml") || name.endsWith(".p7m");
+      return name.endsWith(".pdf") || name.endsWith(".xml") || name.endsWith(".p7m") || name.endsWith(".zip");
     });
     if (!files.length) {
       if (dropped.length) {
-        toast("Formato non supportato: carica file PDF, XML o P7M.");
+        toast("Formato non supportato: carica file PDF, XML, P7M o ZIP.");
       }
       return;
     }

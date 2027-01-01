@@ -43,14 +43,38 @@ function syncPrecheckGuards(ctx) {
   }
 }
 
+function fileFingerprint(f) {
+  return `${String(f?.name || "")}::${Number(f?.size || 0)}::${Number(f?.lastModified || 0)}`;
+}
+
+function mergePendingFiles(existing, incoming) {
+  const seen = new Set((existing || []).map(fileFingerprint));
+  const merged = [...(existing || [])];
+  let added = 0;
+  let skipped = 0;
+  for (const f of incoming || []) {
+    const fp = fileFingerprint(f);
+    if (seen.has(fp)) {
+      skipped += 1;
+      continue;
+    }
+    seen.add(fp);
+    merged.push(f);
+    added += 1;
+  }
+  return { merged, added, skipped };
+}
+
 function pdfKindLabel(raw) {
   const k = String(raw || "").toUpperCase();
   if (k === "FATTURAPA_XML") return "FatturaPA XML";
   if (k === "FATTURAPA_P7M") return "FatturaPA P7M";
+  if (k === "METADATI_SDI") return "Metadati SDI";
+  if (k === "NON_VALIDO") return "Non valido";
   if (k === "PDF_NATIVO" || k === "PDF") return "PDF nativo";
   if (k === "SCANSIONE") return "Scansione";
   if (k === "MISTO") return "Misto";
-  return raw || "PDF";
+  return raw || "File";
 }
 
 export async function renderInboxView(root, ctx) {
@@ -90,16 +114,16 @@ export async function renderInboxView(root, ctx) {
       </div>
     </div>
 
-    <div id="inboxDropzone" class="dropzone-card" role="button" tabindex="0" aria-label="Carica PDF, XML o P7M">
+    <div id="inboxDropzone" class="dropzone-card" role="button" tabindex="0" aria-label="Carica PDF, XML, P7M o ZIP">
       <div class="dropzone-compact-main">
         <span class="dropzone-compact-ico">📄</span>
         <div>
-          <span class="dropzone-compact-title">Carica uno o più PDF, XML o P7M</span>
-          <span class="hint"> · Clicca o trascina i file ovunque nella finestra (lettura XML/P7M e precontrollo locale gratuiti)</span>
+          <span class="dropzone-compact-title">Carica uno o più PDF, XML, P7M o ZIP</span>
+          <span class="hint"> · Clicca o trascina i file ovunque nella finestra (lettura XML/P7M, estrazione ZIP e precontrollo locale gratuiti)</span>
         </div>
       </div>
       <span class="btn-inline sm primary dropzone-compact-cta">Scegli file</span>
-      <input id="batchUploadInput" type="file" accept=".pdf,.xml,.p7m,application/pdf,application/xml,text/xml" multiple class="hidden" />
+      <input id="batchUploadInput" type="file" accept=".pdf,.xml,.p7m,.zip,application/pdf,application/xml,text/xml,application/zip" multiple class="hidden" />
     </div>
 
     <div id="precheckPanel" class="panel ${precheckData ? "" : "hidden"}" style="border-left:4px solid var(--primary);"></div>
@@ -126,7 +150,7 @@ export async function renderInboxView(root, ctx) {
         <table>
           <thead>
             <tr>
-              <th>#</th><th>Plico</th><th>File</th><th>Data locale</th><th>Tipo PDF</th><th>Stato</th><th>Esito / Motivo locale</th><th>Azioni / Documenti</th>
+              <th>#</th><th>Plico</th><th>File</th><th>Data locale</th><th>Tipo file</th><th>Stato</th><th>Esito / Motivo locale</th><th>Azioni / Documenti</th>
             </tr>
           </thead>
           <tbody id="queueTbody"></tbody>
@@ -261,14 +285,26 @@ function renderPrecheckPanel(ctx) {
   const t = precheckData.totals || {};
   const usefulAfterManual = Math.max(0, (t.useful_pages || 0) - discardedManualCount);
 
+  const pendingByName = new Set(pendingFiles.map((pf) => pf.name));
+  const noticesHtml = (precheckData.notices || []).map((n) => (
+    `<div class="alert-note" style="margin:4px 0;"><span>ℹ️</span><span>${esc(n)}</span></div>`
+  )).join("");
+
   const filesHtml = (precheckData.files || []).map((f) => {
+    const canRemove = pendingByName.has(f.filename);
+    const removeBtn = canRemove
+      ? `<button type="button" class="sm icon-btn" data-remove-file="${esc(f.filename)}" title="Togli ${esc(f.filename)} dal precontrollo" aria-label="Togli ${esc(f.filename)}">✕</button>`
+      : "";
+    if (f.ignored_info) {
+      return `<div class="alert-note" style="margin:6px 0;justify-content:space-between;align-items:center;"><span>ℹ️ <strong>${esc(f.filename)}</strong> <span class="badge info">${esc(pdfKindLabel(f.pdf_kind))}</span> — ${esc(f.info_message || "File informativo ignorato automaticamente.")}</span>${removeBtn}</div>`;
+    }
     if (!f.ok) {
       const rawErr = String(f.error || "File non valido");
       const prefix = `${f.filename}:`;
       const cleanErr = rawErr.toLowerCase().startsWith(prefix.toLowerCase())
         ? rawErr.slice(prefix.length).trim()
         : rawErr;
-      return `<div class="alert-note critical" style="margin:6px 0;"><span>⛔</span><span><strong>${esc(f.filename)}</strong>: ${esc(cleanErr)}</span></div>`;
+      return `<div class="alert-note critical" style="margin:6px 0;justify-content:space-between;align-items:center;"><span>⛔ <strong>${esc(f.filename)}</strong>: ${esc(cleanErr)}</span>${removeBtn}</div>`;
     }
     const fileSkipped = (skipMap[f.filename] || []).length;
     const fileUseful = Math.max(0, (f.useful_pages || 0) - fileSkipped);
@@ -303,11 +339,14 @@ function renderPrecheckPanel(ctx) {
             <strong>${esc(f.filename)}</strong>
             <span class="badge info">${esc(pdfKindLabel(f.pdf_kind))}</span>
           </div>
-          <div class="hint">
-            Pagine utili: <strong>${fileUseful}</strong> / ${f.total_pages}
-            ${f.blank_count ? ` · Fogli bianchi esclusi: <strong>${f.blank_count}</strong>` : ""}
-            ${fileSkipped ? ` · Scartate da te: <strong>${fileSkipped}</strong>` : ""}
-            · ${f.size_mb} MB
+          <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
+            <span class="hint">
+              Pagine utili: <strong>${fileUseful}</strong> / ${f.total_pages}
+              ${f.blank_count ? ` · Fogli bianchi esclusi: <strong>${f.blank_count}</strong>` : ""}
+              ${fileSkipped ? ` · Scartate da te: <strong>${fileSkipped}</strong>` : ""}
+              · ${f.size_mb} MB
+            </span>
+            ${removeBtn}
           </div>
         </div>
         ${dupNotice}
@@ -332,8 +371,26 @@ function renderPrecheckPanel(ctx) {
         <button type="button" id="btnConfirmUpload" class="${confirmBtnCls}">${confirmLabel}</button>
       </div>
     </div>
+    ${noticesHtml}
     ${filesHtml}
   `;
+
+  box.querySelectorAll("[data-remove-file]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const targetName = btn.dataset.removeFile;
+      pendingFiles = pendingFiles.filter((pf) => pf.name !== targetName);
+      for (const k of Object.keys(poorPageDecisions)) {
+        if (k.startsWith(`${targetName}::`)) delete poorPageDecisions[k];
+      }
+      if (!pendingFiles.length) {
+        precheckData = null;
+        poorPageDecisions = {};
+        renderPrecheckPanel(ctx);
+      } else {
+        await runPrecheckOnly(pendingFiles, ctx);
+      }
+    });
+  });
 
   box.querySelectorAll("[data-poor-key]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -409,11 +466,22 @@ async function executeConfirmedUpload(files, ctx) {
 }
 
 export async function handleBatchUpload(files, ctx) {
-  const pre = await runPrecheckOnly(files, ctx);
+  let targetFiles = files;
+  if (hasActivePrecheck()) {
+    const { merged, added, skipped } = mergePendingFiles(pendingFiles, files);
+    targetFiles = merged;
+    if (added > 0) {
+      toast(`Aggiunti ${added} file al precontrollo${skipped ? ` (${skipped} già presenti saltati)` : ""}.`);
+    } else if (skipped > 0) {
+      toast("File già presenti nel precontrollo.");
+      return;
+    }
+  }
+  const pre = await runPrecheckOnly(targetFiles, ctx);
   if (!pre) return;
-  // Se non ci sono avvisi (nessun blocco grande, nessun foglio bianco/scarso, nessun file invalido), avvia subito!
-  if (!pre.has_warnings) {
-    await executeConfirmedUpload(files, ctx);
+  // Se non ci sono avvisi (nessun blocco grande, nessun foglio bianco/scarso, nessun file invalido, nessuna nota zip), avvia subito!
+  if (!pre.has_warnings && !(pre.notices || []).length) {
+    await executeConfirmedUpload(targetFiles, ctx);
   } else {
     const actionTxt = isAiKeyMissing(ctx) ? "Metti in coda in attesa" : "Avvia elaborazione";
     toast(`Controlla gli avvisi del precontrollo locale e premi ${actionTxt}.`);

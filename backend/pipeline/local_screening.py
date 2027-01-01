@@ -12,6 +12,7 @@ from backend.config import MAX_PDF_MB, MAX_PDF_PAGES
 from backend.domain.rules_engine import apply_rules_to_text
 from backend.ingestion.fatturapa_parser import (
     FatturaPAError,
+    FatturaPAMetadataError,
     is_fatturapa_filename,
     parse_fatturapa_bytes,
 )
@@ -407,6 +408,34 @@ def screen_and_sort_batch(
             size_mb = round(len(item.content) / (1024 * 1024), 2) if item.content else 0.0
             try:
                 parsed = parse_fatturapa_bytes(item.content, filename=fname)
+            except FatturaPAMetadataError as exc:
+                irrelevant.append(
+                    ScreeningResult(
+                        filename=fname,
+                        source_channel=item.source_channel,
+                        file_sha256=file_sha,
+                        size_mb=size_mb,
+                        total_pages=0,
+                        text_pages=0,
+                        is_valid=True,
+                        is_duplicate=False,
+                        duplicate_doc_id=None,
+                        duplicate_source="",
+                        is_scanned=False,
+                        is_relevant=False,
+                        needs_ai=False,
+                        skip_to_review=False,
+                        tipo_locale="METADATI_SDI",
+                        doc_date_local="",
+                        date_source="NONE",
+                        reason=str(exc),
+                        extracted_text="",
+                        pdf_bytes=b"",
+                        original_index=idx,
+                        pdf_kind="METADATI_SDI",
+                    )
+                )
+                continue
             except FatturaPAError as exc:
                 invalid.append(
                     ScreeningResult(

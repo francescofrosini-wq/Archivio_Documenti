@@ -34,6 +34,10 @@ class FatturaPAError(ValueError):
     """Errore deterministico di estrazione o parsing FatturaPA XML/P7M."""
 
 
+class FatturaPAMetadataError(FatturaPAError):
+    """File di metadati SDI (FileMetadati / _MT_) informativo, non è una fattura né un errore."""
+
+
 def is_fatturapa_filename(filename: str) -> bool:
     """Restituisce True se l'estensione del file è .xml o .p7m (es. .xml.p7m)."""
     low = (filename or "").strip().lower()
@@ -335,8 +339,13 @@ def parse_fatturapa_bytes(raw_bytes: bytes, filename: str = "fattura.xml") -> Di
     except ET.ParseError as exc:
         raise FatturaPAError(f"{filename}: XML non valido o corrotto ({exc}).") from exc
 
-    if "FatturaElettronica" not in _local_tag(root.tag):
-        raise FatturaPAError(f"{filename}: file XML non riconosciuto come FatturaPA (root '{_local_tag(root.tag)}').")
+    root_tag = _local_tag(root.tag)
+    if root_tag == "FileMetadati" or "FileMetadati" in root_tag:
+        raise FatturaPAMetadataError(
+            f"{filename}: file metadati SDI (FileMetadati) — ignorato automaticamente in locale."
+        )
+    if "FatturaElettronica" not in root_tag:
+        raise FatturaPAError(f"{filename}: file XML non riconosciuto come FatturaPA (root '{root_tag}').")
 
     header = _find_child(root, "FatturaElettronicaHeader")
     body = _find_child(root, "FatturaElettronicaBody")

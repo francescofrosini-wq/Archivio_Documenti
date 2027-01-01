@@ -7,71 +7,47 @@
 ---
 
 ## 🔁 Passaggio PC
-- **Ultimo PC:** `UFFICIO` *(valore reale `$env:COMPUTERNAME` rilevato il 2026-12-31)*
-- **Branch / Commit:** `feat/sync-cifrato` / `0d7c4f03e88a23c670f2b08798c1376cb839954a` *(allineato a `origin/feat/sync-cifrato`; codice pulito, aggiornato solo questo memo in locale)*
-- **Azioni extra fuori Git:** nessuna *(su `UFFICIO` allineati `C:\Users\franc\.gemini\GEMINI.md` `2026-12-30.2` con backup `.bak`, Python `3.14.11` e Node.js LTS `26.15.1` → `check_ambiente.py --verifica` `exit 0`)*.
+- **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il 2026-12-31)*
+- **Branch / Commit:** `feat/sync-cifrato` / `3a44061e94ffcee4a50130922494f956bf5a64c3` *(tag `v0.1.5` su `79b79b3`; **modifiche locali NON ancora committate**: `MIG-19` + `MIG-20` + `MIG-23` + `STATO_CORRENTE.md`, più diff CRLF/LF locale su `requirements.lock.txt`)*
+- **Azioni extra fuori Git:** su `CASA`, `dev\check_ambiente.py --verifica` (`.venv`) **`exit 0`** — governance globale `%USERPROFILE%\.gemini\GEMINI.md` allineata (`v2026-12-30.2`, `SHA-256 LF: 3a33cab98df1...`) e tutti i programmi `[OK]`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2026-12-31 15:55` (`UFFICIO` — **Fix `CRLF` `setup_venv.bat` (`pytest 201/201`), sbloccato upload frontend `.xml`/`.p7m`, collaudo reale FatturaPA XML (`Doc #54` `OK`, `0,00 €`) + Sync inverso `UFFICIO → CASA` riuscito**)
-- **Branch attivo:** `feat/sync-cifrato` (`HEAD=0d7c4f03e88a23c670f2b08798c1376cb839954a`, allineato a `origin/feat/sync-cifrato`)
-- **Versione app / Schema DB:** `v0.1.4` / `SCHEMA_VERSION = 6` *(zero migrazioni DB; `sync_meta` cifrato dentro `sync_snapshot.enc`)*
-- **Quota / Semaforo:** **`🟢 VERDE` (mirato)** *(rilevazione `2026-12-31 16:24` — Gemini: settimanale `28% left` [reset `1d 6h`], 5h `88% left` [reset `2h 21m`]; Claude/GPT: settimanale `37% left` [reset `3d 3h`], 5h `100% left`; `Available AI credits: 4318`, overages OFF)*
-- **Stato test & qualità (`UFFICIO` `2026-12-31 14:52`):** **`Ruff`: All checks passed!** · **`check_frontend_js.py`: 17/17 OK** · **`pytest`: `201 passed, 1 warning`** (`30.19s` — `installer\setup_venv.bat` convertito in `CRLF`) · **Governance `2026-12-30.2`: `CONGELATA`.**
+- **Aggiornato:** `2026-12-31 23:30` (`CASA` — **Chiusura sessione: `DEV 8766` spento, coda completata `3/3` con `0 errori`, `MIG-19` + `MIG-20` verdi `208/208` pytest, `MIG-23` annotata**)
+- **Branch attivo:** `feat/sync-cifrato` (`HEAD=3a44061e94ffcee4a50130922494f956bf5a64c3`, allineato a `origin/feat/sync-cifrato` prima delle modifiche locali)
+- **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
+- **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 06:57` — Gemini: settimanale `21%` [reset `16h 11m`], 5h `100%`; Claude/GPT: settimanale `37%` [reset `2d 12h`], 5h `100%`; crediti overages OFF)*
+- **Ambiente & Test (`CASA` `2026-12-31`):** `check_ambiente.py --verifica`: **`exit 0`** · `check_frontend_js.py`: **`17/17 OK`** · `Ruff`: **`All checks passed!`** · `pytest`: **`208 passed, 1 warning`** (`42.92s`).
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
-- **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** *(o **`Gemini Hydrogen (Medium)`**)* per fix `CRLF` `setup_venv.bat` + collaudo inverso `DEV` (`UFFICIO → CASA`) e FatturaPA (`V02-01`).
+- **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** per commit/push `MIG-19`+`MIG-20`+`MIG-23`, poi piccolo lotto **`MIG-14`** (`🗑️ Togli` / `⏭ Posticipa` su `IN_CODA`).
 
 ---
 
-## ✅ Chiuso / Diagnosi fatta (`2026-12-31` pomeriggio — `UFFICIO`)
-- **Collaudo reale FatturaPA `.xml` + Sync inverso `UFFICIO → CASA` (`DEV 8766` — `2026-12-31` pomeriggio):**
-  - Risolto blocco frontend che filtrava solo `.pdf` in [app.js](frontend/js/app.js) e [inbox_view.js](frontend/js/views/inbox_view.js) (`accept=".pdf,.xml,.p7m,..."`, `17/17` JS OK, `12 passed`).
-  - Importata in locale a costo AI `0 €` FatturaPA `.xml` reale (`Doc #54` `CAPECCHI MASSIMILIANO` `2026/FE05332/10871`, `97,54 €` + `21,46 €` = `119,00 €`, `stato: OK`, `squadratura: 0.00 €`); file `FileMetadati` SDI scartati in locale senza chiamare AI.
-  - Eseguito con successo al primo colpo **`⬆️ Invia modifiche`** (`UFFICIO → CASA`) su `/impostazioni`; server `DEV 8766` spento.
-  - Annotati in [docs/idee_e_promemoria.md](docs/idee_e_promemoria.md) i riscontri reali **`MIG-19`..`MIG-22`** (supporto `.zip`, precontrollo incrementale + `FileMetadati`, anteprima/stampa XML affiancata, `In modifica` vs `OK` + `Bobina` condizionale + Tab `/documenti`).
-- **Allineamento postazione `UFFICIO` completato (`exit 0`):**
-  - Passaggio da `fix/v0.1.4` a `feat/sync-cifrato` (`0d7c4f0`).
-  - Copiato `docs\governance\GLOBAL_GEMINI.md` (`2026-12-30.2`) in `%USERPROFILE%\.gemini\GEMINI.md` (con backup `.bak`), aggiornati Python (`3.14.11`) e Node.js LTS (`26.15.1`) → `check_ambiente.py --verifica` **`exit 0`**.
-- **Collaudo reale `DEV 8766` riuscito (`CASA → UFFICIO`):**
-  - Verifica Chrome senza errori JS su `/impostazioni`, `/ingresso`, `/documenti` ([recording.mp4](file:///C:/Users/franc/.gemini/antigravity/brain/e7f12057-10dd-47fc-a3e5-e1d5d8955181/recording.mp4)).
-  - Verificati dal vivo i blocchi anti-sovrapposizione percorsi tra Sezione 4 (spostata su `...\TEST_DEV`) e Sezione 4b (`Z:\Lavoro Dropbox\SyncApps\ArchivioDocumentiPro\DEV`).
-  - Sbloccato vault `DEV` (`c7a23d8d-...`, `RECOVERY_KEY_256` da RoboForm) e completato `⬇️ Ricevi aggiornamenti` → **`🟢 ALLINEATO`** (`revisione #1`, `23` documenti, `CASA-1a3e3adc` → `UFFICIO-bcf61727`).
-  - Individuata la causa della barra rossa in Chrome che copriva le notifiche: estensione dismessa **`HTTPS Everywhere`**.
-
-## ✅ Chiuso / Diagnosi fatta (`2026-12-31` mattina — `CASA`)
-- **Micro-patch dei 9 `🟡 MEDIO` (committata e pushata in `769719e` su `origin/feat/sync-cifrato`):**
-  - **`N1` (`manager.py`):** rimosso `local_state.last_revision == 0 or` (ora richiede `local_state.last_revision > 0`) e rimosso `and not recovering_mismatch` dal ricontrollo anti-race pre-publish.
-  - **`N2` (`manager.py`, `manager_import.py`):** esteso `try/except (TransportError, sqlite3.Error, OSError, RuntimeError, ValueError)` a `snapshot_exists`, hash DB/file, backup preventivo, export regole, `create_sanitized_db_and_hash`, `tmp_plain.write_bytes` e salvataggio stato post-import.
-  - **`N3` (`bundle.py`, `manager_import.py`, `manager_maintenance.py`):** introdotti `_restore_db_from_backup` e `CommitMergeError` — se il merge fallisce dopo `src_staged.backup(dst_live)` viene ripristinato anche il DB live dal backup preventivo con messaggio veritiero.
-  - **`N4` (`transport.py`, `manager.py`):** aggiunto `delete_snapshot()` e rimozione best-effort di `sync_snapshot.enc` se il **primo** export fallisce prima di `write_manifest`.
-  - **`N-B1` (`upload_routes.py`):** `_release_sync_worker()` rilancia `start_queue_worker_if_needed()` se `_WORKER_RERUN_REQUESTED` è attivo, stop non richiesto e ci sono job `in_coda`.
-  - **`N-B2` (`sync_session.py`, `sync_routes.py`):** introdotti `get_cached_vault_epoch()` e `run_if_cache_unchanged()`; `/init`, `/link`, `/unlock` e `/rotate` controllano atomicamente `folder`/`epoch` prima di scrivere cache RAM, `local_sync_state` o segreto DPAPI.
-  - **`N-B3` (`scan_quality.py`):** inclusi `PA`/`RGBa` su sfondo bianco, fix reale bug Pillow su `im.point` (niente `float(v)` simbolico) e su `I;16L`/`I;16B`/`I;16N` (conversione a `I` prima di `point`), gestione `F` uniforme `0.0`/`1.0`, range `[0.001, 0.01]` senza min-max stretching distruttivo, sanitizzazione `NaN`/`Inf` con `get_flattened_data()`.
-  - **`C-M2` (`dev/migrate_legacy_sync.py`):** introdotto `_is_link_or_junction()` (`is_symlink()` + `is_junction()`) su `source_dir`, `target_dir`, DB, manifest, `archivio_documenti/` e ogni file interno (incluse verifiche anti-TOCTOU).
-  - **`C-M4` (`sync_encrypted_templates.js`, `sync_encrypted_panel.js`):** mappato `"ERRORE_RETE"` in `describeEncryptedSyncState` (anche nel `catch` iniziale) e preservati `vault_id`, `kdf_mode`, `remote_revision`, `remote_created_at_utc` nel `catch` di `reloadPanel`.
-  - **4 nuovi test mirati verdi:** `test_n1_n2_n3_n4_resilience_fixes`, `test_nb2_epoch_guards_link_unlock_and_rotate`, `test_nb1_release_sync_worker_reruns_pending_jobs`, `test_nb3_scan_quality_alpha_float_nan_and_16bit_variants` + test `is_junction` in `test_migrate_legacy_sync.py`.
-- **Verifica automatica completa:** `pytest` `191 passed, 1 warning` · `Ruff` pulito · `check_frontend_js.py` `17/17 OK` · `--controllo-segreti` `exit 0`.
-- **Patch degli 8 punti `🟡 MEDIO` emersi da `COM-21` delta (applicata in locale con `AUTORIZZO`, NON ancora committata):**
-  - `scan_quality.py`: scansione `F` via `array('f')` + `bytearray` immune al bug `getextrema()` sui `NaN` e a bassa RAM.
-  - `state.py`: `save_local_sync_state()` in transazione SQLite unica atomica.
-  - `sync_routes.py`: `/init` protegge `save_local_sync_state()` restituendo sempre `recovery_key` con warning; `/link` intercetta errori DB con HTTP 500 pulito.
-  - `transport.py` + `manager.py`: `prune_history()` incapsula `OSError` in `TransportError`; `save_local_sync_state()` post-export protetto con messaggio onesto (`published=True`).
-  - `manager_helpers.py` + `manager_import.py` + `manager_maintenance.py`: `_rollback_applied_files()` ritorna `bool` e i messaggi segnalano chiaramente se un PDF aperto impedisce il ripristino.
-  - `upload_routes.py`: `get_queue_counts()` protetto in `finally:`; `request_queue_stop()` azzera rerun; `_preserve_stop=True` e opzioni worker preservate.
-  - `sync_encrypted_panel.js`: `st.folder` preservato nel `catch` di `reloadPanel` (mantiene `folderDirty`), guardia contro scollegamento silenzioso durante `ERRORE_RETE` iniziale, `err?.message`.
-  - `dev/migrate_legacy_sync.py`: anti-TOCTOU post-`getpass` su sottocartelle intermedie di `archivio_documenti/` e su `target_dir` (link/junction + ancora vuota).
-  - Rafforzati i 5 file di test (`test_resource_limits.py`, `test_queue_stop_and_progress.py`, `test_migrate_legacy_sync.py`, `test_sync_api.py`, `test_sync_transport_state.py`).
-- **Precedente `COM-21` su `233670d`:** `3/3 VALIDO` (`0 🔴 CRITICO`, `9 🟡 MEDIO` poi patchati in `769719e`) — [COM-21_ricontrollo_233670d.md](file:///C:/Users/franc/.gemini/antigravity/brain/37b280b6-b70c-47db-8396-b2aacfe3bcd2/COM-21_ricontrollo_233670d.md).
-- **Ricontrollo `COM-21` delta su `233670d..769719e` (`2026-12-31 06:30`):** `0 🔴 CRITICO`; `N1`/`N3`/`N4` chiusi, `N2`/`N-B1`/`N-B2`/`N-B3`/`C-M2`/`C-M4` parziali (`8` punti codice + gap test `🟡 MEDIO`) — [COM-21_delta_233670d_769719e.md](file:///C:/Users/franc/.gemini/antigravity/brain/75c9e748-f7dd-460e-a9ed-c68c20c10dfc/COM-21_delta_233670d_769719e.md). *(Nota verifica meccanica: `17/17` file letti interi e `gemini-helium-xhigh` su `19/19` + `12/12` turni; exit `INVALIDO` dello script solo per `run_command` sola-lettura usati per `git diff`/probe Pillow.)*
+## ✅ Chiuso / Diagnosi fatta (`2026-12-31` sera — `CASA`)
+- **Collaudo reale coda & split automatico (`DEV 8766`):**
+  - `Coda completata: 3 file elaborati, 0 errori.` (`#6` `PLICO_9_9_test_5.pdf`, `#7` `PLICO_38_38_test_2 - Parte 2 di 2 (pag. 26-38).pdf`, `#8` `PLICO_38_38_test_2 - Parte 1 di 2 (pag. 1-25).pdf` — tutti **`COMPLETATO`**).
+  - Confermato dal vivo che confermando l'avviso del precontrollo anche il secondo plico entra regolarmente in coda.
+  - Chiarito che `Ctrl+F5` svuota solo la RAM locale del browser (precontrollo non ancora inviato), mentre la coda già confermata resta viva sul DB.
+- **Implementati `MIG-19` + `MIG-20` in locale (pronti per commit & push):**
+  - [zip_extractor.py](backend/ingestion/zip_extractor.py): estrazione locale sicura `.zip` (solo `.pdf`/`.xml`/`.p7m`, anti-*zip-bomb*, limiti file/byte/rapporto compressione, anti-*path traversal*, blocco symlink e `.zip` annidati, dedup omonimi).
+  - [fatturapa_parser.py](backend/ingestion/fatturapa_parser.py) + [local_screening.py](backend/pipeline/local_screening.py): introdotto `FatturaPAMetadataError` per `<FileMetadati>` SDI (`METADATI_SDI`, informativo neutro, non errore critico rosso).
+  - [upload_routes.py](backend/api/upload_routes.py): integrazione `.zip` + `METADATI_SDI` sia in `/precheck-batch` sia in `/upload-batch`.
+  - [app.js](frontend/js/app.js) + [inbox_view.js](frontend/js/views/inbox_view.js): supporto `.zip` in upload/drag&drop, precontrollo **incrementale** (dedup `name+size+lastModified` + tasto `✕` per singola riga), nota informativa per `FileMetadati`/avvisi zip e colonna **`Tipo PDF` → `Tipo file`**.
+  - [test_zip_extractor.py](tests/test_zip_extractor.py): `7` nuovi test automatici verdi (`pytest`: **`208 passed, 1 warning`**).
+- **Annotata `MIG-23` in [docs/idee_e_promemoria.md](docs/idee_e_promemoria.md):** limiter morbido coda AI (`IN_CODA`), persistenza banner avanzamento dopo `Ctrl+F5` e regole overflow per *Watch Folder* (`V02-02`: presa a ondate, `_non_validi/`, `IN_ATTESA_AI`).
+- **Collaudo reale Sync Cifrato bidirezionale chiuso (`UFFICIO → CASA` `DEV 8766`):** rilevata automaticamente `revisione #2` (`Apri Sync`) → ricevuta `Doc #54` FatturaPA `.xml` (`Perfetto`).
+- **Verifica governance e ambiente `CASA`:** `dev\check_ambiente.py --verifica` → **`exit 0`** (`v2026-12-30.2`, `SHA-256 LF: 3a33cab98df1...`).
 
 ---
 
 ## ⏳ Da fare ora
-1. **Su `CASA` (`DEV 8766`):** eseguire `git pull` su `feat/sync-cifrato` e cliccare **`⬇️ Ricevi aggiornamenti`** su `/impostazioni` per verificare la ricezione della nuova FatturaPA (`Doc #54`) inviata da `UFFICIO`.
-2. **Definire e pianificare i nuovi punti `MIG-19`..`MIG-22`** emersi dal collaudo reale prima di chiudere `v0.2.0` (e valutare eventuale merge `feat/sync-cifrato` / `v0.1.4`).
+1. **Commit & push su `feat/sync-cifrato`** delle modifiche locali già verificate (`MIG-19`, `MIG-20`, `MIG-23`, `STATO_CORRENTE.md` — escluso `requirements.lock.txt` se solo CRLF/LF).
+2. **Prossimo lotto piccolo (`MIG-14`):** pulsanti **`🗑️ Togli`** e **`⏭ Posticipa`** sulle righe **`IN_CODA`** (+ visibilità banner live dopo `Ctrl+F5` di `MIG-23`).
+3. **Lotto 2 `MIG-21` + `MIG-22` (`🟡 MEDIO`):** anteprima/stampa affiancata FatturaPA `.xml`/`.p7m` + `IN MODIFICA` vs `OK`, `Bobina` condizionale e Tab `/documenti`.
+4. **Pulizia minore:** aggiornare [CRUSCOTTO_GLOBALE.md](CRUSCOTTO_GLOBALE.md) (ancora a `v0.1.4` / attesa `PC Ufficio`).
 
 ---
 
 ## ❓ Decisioni aperte
-1. Nella nuova chat: partire dal test di ricezione su `CASA` (`⬇️ Ricevi aggiornamenti`) oppure dalla progettazione di `MIG-19`..`MIG-22`?
+1. Alla riapertura: commit & push di `MIG-19`+`MIG-20`+`MIG-23` e poi partenza con **`MIG-14`**?
