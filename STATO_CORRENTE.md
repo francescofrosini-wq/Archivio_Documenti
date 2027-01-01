@@ -8,19 +8,19 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `7d9020b` *(micro-fix R1 pronto in locale in attesa di ricevuta del revisore)*
-- **Azioni extra fuori Git:** Su `CASA` e `UFFICIO`: dopo il commit di R1, copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica` exit `0`).
+- **Branch / Commit:** `feat/sync-cifrato` / `35c25ca` *(pushato su `origin/feat/sync-cifrato`)*
+- **Azioni extra fuori Git:** Su `CASA` e `UFFICIO`: copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica` exit `0`).
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 18:02` (`CASA` — **Micro-fix R1 pronto in locale, in attesa di ricevuta del revisore prima del commit**)
+- **Aggiornato:** `2027-01-01 18:14` (`CASA` — **Chiuso e pushato micro-fix R1 (`35c25ca` su `origin/feat/sync-cifrato`)**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 11:40` — Gemini: settimanale `18%` [reset `11h 28m`], 5h `88%` [reset `32m`]; Claude/GPT: settimanale `37%` [reset `2d 7h`], 5h `100%`; crediti overages OFF)*
-- **Ambiente & Test (`CASA` `2027-01-01 17:21`):** `pytest -q`: **`349 passed, 1 warning`** (`test_accettazione_g3_governance.py`: **`33 passed`**) · `ruff check .`: **`All checks passed!`**
+- **Ambiente & Test (`CASA` `2027-01-01 18:08`):** `pytest -q`: **`360 passed, 1 warning`** (`test_accettazione_r1_micro_postazione.py`: **`11 passed`**) · `ruff check .`: **`All checks passed!`**
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
-- **Modello consigliato per prossimo blocco:** **`High`** per verifica finale e ricevuta del revisore sul **micro-fix R1**.
+- **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per progettazione kit postazione (criteri d'ufficio con il revisore prima del codice) e riallineamento `~/.gemini/GEMINI.md` (`v2027-01-01.5`).
 
 ---
 
@@ -37,15 +37,17 @@
   - Creato `docs/governance/template_ricevuta_revisione.md`, aggiunto `DEV-18` (`verifica_ricevuta`) in `docs/idee_e_promemoria.md`.
   - Chiusa revisione G3 con `tests/accettazione/test_accettazione_g3_governance.py` (`33 passed`) e ricevuta verde in `docs/revisioni/ricevuta_G3_governance_2027-01-01.md` (Claude Opus High).
 
-- **Micro-fix R1 (pronto in locale, in attesa di ricevuta revisore prima del commit):**
-  - `dev/inizia_sessione.bat`: `:LOCAL_DIRTY` ora salta a `:END_ERR` (stop immediato) e `:END_ERR` stampa `[BLOCCO] PC NON PRONTO`.
-  - `dev/chiudi_sessione.bat`: controlli `git status --porcelain` e `git log @{u}..HEAD --oneline` con esito `PUOI SPEGNERE` solo se tutto verde, salvato e inviato (altrimenti `NON SPEGNERE` exit `1`).
-  - `GLOBAL_GEMINI.md` (`v2027-01-01.5`), `regole_sviluppo_standard.md`, `flusso_rilascio_e_sessioni.md`: `STATO_CORRENTE.md` aggiornata (con `AUTORIZZO`) e salvata subito con un proprio `commit + push`.
+- **`35c25ca` (Micro-fix R1 cambio postazione senza sorprese — pushato su `origin/feat/sync-cifrato`):**
+  - `dev/inizia_sessione.bat`: `:LOCAL_DIRTY` salta a `:END_ERR` (stop immediato) e `:END_ERR` stampa `[BLOCCO] PC NON PRONTO`.
+  - `dev/chiudi_sessione.bat`: controlli `git status --porcelain` e `git log @{u}..HEAD --oneline` con esito `PUOI SPEGNERE` solo se tutto verde, salvato e inviato (altrimenti `NON SPEGNERE` exit `1`); rimossi `--snapshot`/`--aggiorna-lock` e `report_tempi_risorse.py` (resta backup serale Cassaforte).
+  - `GLOBAL_GEMINI.md` (`v2027-01-01.5`), `regole_sviluppo_standard.md` (§2.3), `flusso_rilascio_e_sessioni.md`: `STATO_CORRENTE.md` aggiornata (con `AUTORIZZO`) e salvata subito con un proprio `commit + push`; `report_tempi_risorse.py` lanciato dalla chat prima del commit finale.
+  - Chiusa revisione R1 con `tests/accettazione/test_accettazione_r1_micro_postazione.py` (`11 passed`) e ricevuta verde in `docs/revisioni/ricevuta_R1_micro_postazione_2027-01-01.md` (Claude Opus High).
 
 ---
 
 ## ⏳ Da fare ora
-1. **Chiusura micro-fix R1:** ottenere ricevuta verde del revisore in `docs/revisioni/`, eseguire commit + push e riallineare `~/.gemini/GEMINI.md` (`v2027-01-01.5`) su `CASA` e `UFFICIO`.
+1. **Allineamento locale `~/.gemini/GEMINI.md` (`v2027-01-01.5`):** copiare su `CASA` (`--verifica` → `.bak` → `AUTORIZZO` → copia → `--verifica` exit `0`) e su `UFFICIO` al prossimo cambio PC.
+2. **Kit postazione:** progettare i criteri d'ufficio con il revisore riusando `dev/kit_emergenza_pc` (rimozione extra librerie, copia regole globali, falso allarme Inno Setup, `genera_cruscotto.py`).
 2. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
 3. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
 4. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`).
