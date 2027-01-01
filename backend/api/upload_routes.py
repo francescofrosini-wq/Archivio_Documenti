@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
-from backend.api.security import set_activity, verify_local_mutation
+from backend.api.security import get_activity, set_activity, verify_local_mutation
 from backend.config import (
     DEFAULT_LARGE_BATCH_MB,
     DEFAULT_LARGE_BATCH_PAGES,
@@ -39,6 +39,7 @@ from backend.pipeline.gemini_client import (
 )
 from backend.pipeline.job_queue import (
     claim_next_pending_job,
+    defer_job_in_queue,
     discard_job_from_queue,
     enqueue_screened_batch,
     force_send_filtered_job,
@@ -46,6 +47,7 @@ from backend.pipeline.job_queue import (
     list_jobs,
     mark_job_completed,
     mark_job_failed,
+    resume_deferred_job,
     retry_failed_jobs,
     retry_missing_key_and_pending_jobs,
 )
@@ -1300,6 +1302,7 @@ def api_queue_status(
         "ok": True,
         "worker_running": is_queue_worker_running(),
         "stop_requested": is_queue_stop_requested(),
+        "activity": get_activity(),
         "counts": get_queue_counts(batch_id=batch_id),
         "jobs": list_jobs(batch_id=batch_id, status=status, limit=limit),
     }
@@ -1392,6 +1395,37 @@ def api_job_force_send(job_id: int, sync_mode: bool = Query(default=False)) -> D
         "job_id": job_id,
         "sync_result": sync_res,
         "message": f"Job #{job_id} ({job['filename']}) rimesso in coda con invio forzato a Gemini Flash.",
+    }
+
+
+@router.post("/jobs/{job_id}/defer", dependencies=[Depends(verify_local_mutation)])
+def api_job_defer(job_id: int) -> Dict[str, Any]:
+    """Posticipa un job IN_CODA così che il worker lo salti finché non viene rimesso in coda."""
+    job = defer_job_in_queue(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job #{job_id} non trovato o non in coda.")
+    return {"ok": True, "job_id": job_id, "message": f"Job #{job_id} ({job['filename']}) posticipato."}
+
+
+@router.post("/jobs/{job_id}/resume", dependencies=[Depends(verify_local_mutation)])
+def api_job_resume(job_id: int) -> Dict[str, Any]:
+    """Rimette in coda (IN_CODA) un job POSTICIPATO e avvia il worker se la chiave AI è configurata."""
+    job = resume_deferred_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job #{job_id} non trovato o non posticipato.")
+    started = False
+    api_key, key_src = get_effective_api_key()
+    if api_key and key_src != "NONE":
+        started = start_queue_worker_if_needed()
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "started": started,
+        "message": (
+            f"Job #{job_id} ({job['filename']}) rimesso in coda e avviato."
+            if started
+            else f"Job #{job_id} ({job['filename']}) rimesso in coda."
+        ),
     }
 
 

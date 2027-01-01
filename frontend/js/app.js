@@ -251,6 +251,7 @@ export async function refreshStatus() {
 
     const qSig = JSON.stringify([
       qCounts.in_coda || 0,
+      qCounts.posticipati || 0,
       qCounts.in_elaborazione || 0,
       qCounts.completati || 0,
       qCounts.duplicati || 0,

@@ -143,9 +143,11 @@ export async function renderInboxView(root, ctx) {
         <strong>Coda persistente (ordine cronologico)</strong>
         <div class="inline-row" style="gap:8px;flex-wrap:wrap;">
           <button type="button" id="btnStopQueue" class="warn sm hidden">⏹ Ferma coda</button>
+          <span id="deferredCountBadge" class="badge warn hidden">0 posticipati</span>
           <span id="workerBadge" class="badge info">IN ATTESA</span>
         </div>
       </div>
+      <div id="queueActivityNotice" class="alert-note hidden" style="margin-bottom:8px;"></div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -516,6 +518,30 @@ export async function refreshInboxQueue(ctx) {
         wb.className = "badge ok";
       }
     }
+    const deferredBadge = document.getElementById("deferredCountBadge");
+    if (deferredBadge) {
+      const defCnt = Number(c.posticipati || 0);
+      deferredBadge.classList.toggle("hidden", defCnt <= 0);
+      deferredBadge.textContent = `${defCnt} posticipat${defCnt === 1 ? "o" : "i"}`;
+    }
+
+    const qNotice = document.getElementById("queueActivityNotice");
+    if (qNotice) {
+      const act = d.activity || {};
+      const phase = String(act.phase || "").toUpperCase();
+      const msg = String(act.message || "").trim();
+      const showLast = !act.active && msg && ["COMPLETATO", "FERMATA", "ERRORE"].includes(phase);
+      if (showLast) {
+        const ico = phase === "ERRORE" ? "⛔" : (phase === "FERMATA" ? "⏹" : "✅");
+        qNotice.className = phase === "ERRORE" ? "alert-note critical" : "alert-note";
+        qNotice.style.marginBottom = "8px";
+        qNotice.innerHTML = `<span class="alert-note-ico">${ico}</span><span class="alert-note-text"><strong>Ultimo esito coda (${esc(phase)}):</strong> ${esc(msg)}</span>`;
+      } else {
+        qNotice.className = "alert-note hidden";
+        qNotice.innerHTML = "";
+      }
+    }
+
     const stopBtn = document.getElementById("btnStopQueue");
     if (stopBtn) {
       stopBtn.classList.toggle("hidden", !d.worker_running);
@@ -577,11 +603,17 @@ export async function refreshInboxQueue(ctx) {
       const forceBtn = j.can_force_send
         ? `<button type="button" class="sm primary" data-force-job="${j.id}">▶ Forza invio a Gemini</button>`
         : "";
-      const canDiscard = j.status === "IN_CODA" || j.status === "ERRORE";
+      const deferBtn = j.status === "IN_CODA"
+        ? `<button type="button" class="sm" data-defer-job="${j.id}" title="Posticipa questo file senza toglierlo dalla coda">⏭ Posticipa</button>`
+        : "";
+      const resumeBtn = j.status === "POSTICIPATO"
+        ? `<button type="button" class="sm primary" data-resume-job="${j.id}" title="Rimetti questo file in coda">▶ Rimetti in coda</button>`
+        : "";
+      const canDiscard = j.status === "IN_CODA" || j.status === "POSTICIPATO" || j.status === "ERRORE";
       const discardBtn = canDiscard
         ? `<button type="button" class="sm" data-discard-job="${j.id}" data-discard-name="${esc(j.filename)}" title="Togli questo file dalla coda">🗑️ Togli</button>`
         : "";
-      const actionsHtml = [forceBtn, discardBtn, docLinks].filter(Boolean).join(" ") || "--";
+      const actionsHtml = [forceBtn, deferBtn, resumeBtn, discardBtn, docLinks].filter(Boolean).join(" ") || "--";
       const reason = j.error_message ? `Errore: ${j.error_message}` : (j.local_reason || "");
       const kindTxt = j.source_type && j.source_type !== "PDF"
         ? pdfKindLabel(j.source_type)
@@ -612,6 +644,26 @@ export async function refreshInboxQueue(ctx) {
         withBusy(e.currentTarget, async () => {
           const res = await apiPostJson(`/api/jobs/${btn.dataset.forceJob}/force-send`);
           toast(res.message || "Invio forzato avviato");
+          broadcastEvent("QUEUE_UPDATED");
+          await refreshInboxQueue(ctx);
+        })
+      );
+    });
+    tb.querySelectorAll("[data-defer-job]").forEach((btn) => {
+      btn.addEventListener("click", (e) =>
+        withBusy(e.currentTarget, async () => {
+          const res = await apiPostJson(`/api/jobs/${btn.dataset.deferJob}/defer`);
+          toast(res.message || "File posticipato");
+          broadcastEvent("QUEUE_UPDATED");
+          await refreshInboxQueue(ctx);
+        })
+      );
+    });
+    tb.querySelectorAll("[data-resume-job]").forEach((btn) => {
+      btn.addEventListener("click", (e) =>
+        withBusy(e.currentTarget, async () => {
+          const res = await apiPostJson(`/api/jobs/${btn.dataset.resumeJob}/resume`);
+          toast(res.message || "File rimesso in coda");
           broadcastEvent("QUEUE_UPDATED");
           await refreshInboxQueue(ctx);
         })
