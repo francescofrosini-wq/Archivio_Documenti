@@ -9,7 +9,7 @@
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
 - **Branch / Commit:** `feat/sync-cifrato` / `35c25ca` *(pushato su `origin/feat/sync-cifrato`)*
-- **Azioni extra fuori Git:** Su `CASA` e `UFFICIO`: copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica` exit `0`).
+- **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a **`v2027-01-01.5`** (backup `.bak`, `check_ambiente.py --verifica` exit `0`). Su `UFFICIO`: copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica`).
 
 ---
 
@@ -46,7 +46,7 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Allineamento locale `~/.gemini/GEMINI.md` (`v2027-01-01.5`):** copiare su `CASA` (`--verifica` → `.bak` → `AUTORIZZO` → copia → `--verifica` exit `0`) e su `UFFICIO` al prossimo cambio PC.
+1. **Allineamento locale `~/.gemini/GEMINI.md` su `UFFICIO`:** copiare `docs/governance/GLOBAL_GEMINI.md` `v2027-01-01.5` al prossimo cambio PC (`CASA` già allineato a `exit 0`).
 2. **Kit postazione:** progettare i criteri d'ufficio con il revisore riusando `dev/kit_emergenza_pc` (rimozione extra librerie, copia regole globali, falso allarme Inno Setup, `genera_cruscotto.py`).
 2. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
 3. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
