@@ -14,8 +14,8 @@ import argparse
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONTROLLI: tuple[str, ...] = ("test", "ruff", "segreti")
@@ -38,7 +38,15 @@ def comando_per(nome: str) -> list[str]:
     if nome == "ruff":
         return [py, "-m", "ruff", "check", "."]
     if nome == "segreti":
-        return [py, str(PROJECT_ROOT / "dev" / "check_ambiente.py"), "--controllo-segreti"]
+        check_amb = PROJECT_ROOT / "dev" / "check_ambiente.py"
+        if check_amb.is_file():
+            return [py, str(check_amb), "--controllo-segreti"]
+        check_seg = PROJECT_ROOT / "dev" / "controllo_segreti.py"
+        if check_seg.is_file():
+            return [py, str(check_seg)]
+        raise FileNotFoundError(
+            "Nessuno script anti-segreti trovato (dev/check_ambiente.py o dev/controllo_segreti.py)."
+        )
     raise ValueError(f"Controllo pre-commit sconosciuto: {nome!r}")
 
 

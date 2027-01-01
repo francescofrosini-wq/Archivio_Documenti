@@ -3,7 +3,7 @@
 - **Data/ora:** 2027-01-01 19:39
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **Gemini Helium (XHigh)** *(test base C1 scritti da precedente sessione `RUOLO REVISORE` Claude Opus 5.5 High; test integrativi C1b e verifica finale eseguiti da Gemini Helium XHigh)*
 - **Branch / base:** `feat/sync-cifrato`, modifiche locali non committate sopra `b86d211`
-- **Esito:** 🟢 **VERDE**
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-01 21:36: impronta `dev/controllo_commit.py` variata da `3766E19B1FCD412A` a `BF22B5055FE0378D`; ri-verificata in `docs/revisioni/ricevuta_F2_kit_postazione_e_C1_2027-01-01.md`)*
 
 ---
 
