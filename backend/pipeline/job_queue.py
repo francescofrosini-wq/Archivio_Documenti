@@ -306,22 +306,19 @@ def force_send_filtered_job(job_id: int) -> Optional[Dict[str, Any]]:
     """Rete di salvataggio: forza l'invio a Gemini Flash di un job SCARTATO_LOCALE (se il PDF di staging è presente)."""
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM job_queue WHERE id = ?", (int(job_id),)).fetchone()
-        if not row:
+        if not row or str(row["status"] or "").upper() != JOB_STATUS_FILTERED:
             return None
         spath = str(row["stored_path"] or "").strip()
         if not spath or not Path(spath).exists():
             raise ValueError("File PDF temporaneo non più disponibile per questo elemento scartato.")
-        prev_reason = str(row["local_reason"] or "").strip()
-        new_reason = f"Invio forzato manualmente dall'utente (era: {prev_reason})"[:500]
-        conn.execute(
-            """
-            UPDATE job_queue
-            SET status = ?, needs_ai = 1, error_message = '', local_reason = ?,
-                updated_at = datetime('now', 'localtime')
-            WHERE id = ?
-            """,
-            (JOB_STATUS_PENDING, new_reason, int(job_id)),
+        new_reason = f"Invio forzato manualmente dall'utente (era: {str(row['local_reason'] or '').strip()})"[:500]
+        cur = conn.execute(
+            "UPDATE job_queue SET status = ?, needs_ai = 1, error_message = '', local_reason = ?, "
+            "updated_at = datetime('now', 'localtime') WHERE id = ? AND status = ?",
+            (JOB_STATUS_PENDING, new_reason, int(job_id), JOB_STATUS_FILTERED),
         )
+        if cur.rowcount != 1:
+            return None
         updated = conn.execute("SELECT * FROM job_queue WHERE id = ?", (int(job_id),)).fetchone()
     add_log("INFO", "JOB_QUEUE", f"Job #{job_id}: forzato invio manuale a Gemini Flash.")
     return dict(updated) if updated else None

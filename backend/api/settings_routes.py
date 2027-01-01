@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from backend.api import sync_routes
+from backend.api import sync_routes, upload_routes
 from backend.api.security import get_activity, verify_local_mutation
 from backend.config import DEFAULT_LARGE_BATCH_MB, DEFAULT_LARGE_BATCH_PAGES, SQUARING_TOLERANCE_EUR, get_network_mode, get_paths
 from backend.domain.rules_engine import list_rules
@@ -250,18 +250,17 @@ def api_add_company_alias(payload: AddCompanyAliasPayload) -> Dict[str, Any]:
                 squad = doc.get("squadratura")
                 remaining_reasons = _strip_recipient_mismatch_reasons(str(doc.get("motivo_revisione") or ""))
                 if remaining_reasons:
-                    next_stato = "DA_REVISIONARE"
-                    next_motivo = " | ".join(remaining_reasons)
-                elif tipo_d not in ("DA_REVISIONARE", "CONTO_VISIONE"):
-                    if squad is not None and float(squad) > SQUARING_TOLERANCE_EUR and tipo_d not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
-                        next_stato = "SQUADRATURA"
-                        next_motivo = f"Squadratura di {float(squad):.2f} €."
-                    else:
-                        next_stato = "OK"
-                        next_motivo = ""
+                    next_stato, next_motivo = "DA_REVISIONARE", " | ".join(remaining_reasons)
+                elif tipo_d in ("DA_REVISIONARE", "CONTO_VISIONE"):
+                    next_stato, next_motivo = "DA_REVISIONARE", ""
+                elif tipo_d == "DDT" and not doc.get("righe"):
+                    next_stato, next_motivo = "DA_REVISIONARE", "DDT privo di righe articolo estratte: richiesta verifica manuale."
+                elif bool(doc.get("ddt_cieco")):
+                    next_stato, next_motivo = "DDT CIECO", ""
+                elif squad is not None and float(squad) > SQUARING_TOLERANCE_EUR and tipo_d not in ("OFFERTA", "PREVENTIVO", "LISTINO"):
+                    next_stato, next_motivo = "SQUADRATURA", f"Squadratura di {float(squad):.2f} €."
                 else:
-                    next_stato = "DA_REVISIONARE"
-                    next_motivo = " | ".join(remaining_reasons)
+                    next_stato, next_motivo = "OK", ""
                 with db.get_conn() as conn:
                     conn.execute(
                         "UPDATE documenti SET stato = ?, motivo_revisione = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
@@ -414,10 +413,9 @@ def api_db_maintenance() -> Dict[str, Any]:
 @router.post("/db/reset", dependencies=[Depends(verify_local_mutation)])
 def api_db_reset(payload: ResetDbPayload) -> Any:
     if not payload.confirm:
-        return JSONResponse(
-            status_code=400,
-            content={"ok": False, "detail": "Conferma esplicitamente il reset dell'archivio (confirm=true)."},
-        )
+        return JSONResponse(status_code=400, content={"ok": False, "detail": "Conferma esplicitamente il reset dell'archivio (confirm=true)."})
+    if upload_routes.is_queue_worker_running():
+        return JSONResponse(status_code=409, content={"ok": False, "detail": "Elaborazione coda in corso: attendi la fine prima di azzerare l'archivio."})
     res = db.reset_database(include_rules=payload.include_rules, include_settings=payload.include_settings)
     if payload.include_settings:
         sync_routes._clear_vault_cache()

@@ -63,7 +63,12 @@ def api_create_rule(payload: RulePayload) -> Dict[str, Any]:
 
 @router.put("/rules/{rule_id}", dependencies=[Depends(verify_local_mutation)])
 def api_update_rule(rule_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
-    updated = rules_engine.update_rule(rule_id, payload, motivo=str(payload.get("motivo") or "Modifica UI"))
+    try:
+        updated = rules_engine.update_rule(rule_id, payload, motivo=str(payload.get("motivo") or "Modifica UI"))
+    except ValueError as exc:
+        msg = str(exc)
+        status = 409 if "duplicat" in msg.lower() else 400
+        raise HTTPException(status_code=status, detail=msg) from exc
     if not updated:
         raise HTTPException(status_code=404, detail="Regola non trovata.")
     return {"ok": True, "rule": updated}

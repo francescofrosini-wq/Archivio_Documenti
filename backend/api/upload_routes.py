@@ -654,34 +654,31 @@ def start_queue_worker_if_needed(
         _WORKER_RERUN_OPTS = None
 
     def _run() -> None:
-        global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED
+        global _WORKER_RUNNING, _WORKER_RERUN_REQUESTED, _WORKER_RERUN_OPTS
+        opts = (force_pro, split_scanned, intake_mode, discard_blank)
         try:
             while True:
-                process_pending_queue_sync(
-                    batch_id=None,
-                    force_pro=force_pro,
-                    split_scanned=split_scanned,
-                    intake_mode=intake_mode,
-                    discard_blank=discard_blank,
-                )
+                process_pending_queue_sync(batch_id=None, force_pro=opts[0], split_scanned=opts[1], intake_mode=opts[2], discard_blank=opts[3])
                 with _WORKER_LOCK:
                     should_recheck = _WORKER_RERUN_REQUESTED and not is_queue_stop_requested()
-                    _WORKER_RERUN_REQUESTED = False
+                    next_opts, _WORKER_RERUN_REQUESTED, _WORKER_RERUN_OPTS = _WORKER_RERUN_OPTS, False, None
                     if not should_recheck:
                         _WORKER_RUNNING = False
                         return
-                # Ricontrolla fuori dal lock se ci sono ancora job accodati durante il giro appena concluso
+                if next_opts is not None:
+                    opts = next_opts
                 if int(get_queue_counts().get("in_coda") or 0) <= 0:
                     with _WORKER_LOCK:
                         if _WORKER_RERUN_REQUESTED and not is_queue_stop_requested():
-                            _WORKER_RERUN_REQUESTED = False
+                            if _WORKER_RERUN_OPTS is not None:
+                                opts = _WORKER_RERUN_OPTS
+                            _WORKER_RERUN_REQUESTED, _WORKER_RERUN_OPTS = False, None
                             continue
                         _WORKER_RUNNING = False
                         return
         except Exception:
             with _WORKER_LOCK:
-                _WORKER_RUNNING = False
-                _WORKER_RERUN_REQUESTED = False
+                _WORKER_RUNNING, _WORKER_RERUN_REQUESTED, _WORKER_RERUN_OPTS = False, False, None
             raise
 
     threading.Thread(target=_run, daemon=True, name="archivio-queue-worker").start()

@@ -112,7 +112,7 @@ def create_rule(data: Dict[str, Any], motivo: str = "Creazione") -> Dict[str, An
 
 
 def update_rule(rule_id: int, data: Dict[str, Any], motivo: str = "Modifica") -> Optional[Dict[str, Any]]:
-    """Aggiorna una regola esistente salvando uno snapshot nella cronologia versioni."""
+    """Aggiorna una regola esistente validando i campi, la collisione rule_hash e salvando la versione."""
     with get_conn() as conn:
         cur_row = conn.execute("SELECT * FROM regole WHERE id = ?", (int(rule_id),)).fetchone()
         if not cur_row:
@@ -121,28 +121,55 @@ def update_rule(rule_id: int, data: Dict[str, Any], motivo: str = "Modifica") ->
         for key in ("nome", "attiva", "priorita", "ambito", "pattern_match", "is_regex", "azione_tipo", "azione_valore"):
             if key in data:
                 merged[key] = data[key]
-        merged["attiva"] = 1 if merged.get("attiva", True) else 0
-        merged["is_regex"] = 1 if merged.get("is_regex", False) else 0
-        merged["priorita"] = int(merged.get("priorita", 50))
+        pattern = str(merged.get("pattern_match") or "").strip()
+        if not pattern:
+            raise ValueError("pattern_match obbligatorio per aggiornare la regola.")
+        ambito = str(merged.get("ambito") or "").strip().upper()
+        if ambito not in ALLOWED_AMBITI:
+            raise ValueError(f"ambito non valido: {ambito}")
+        azione_tipo = str(merged.get("azione_tipo") or "").strip().upper()
+        if azione_tipo not in ALLOWED_AZIONI:
+            raise ValueError(f"azione_tipo non valida: {azione_tipo}")
+        is_regex = 1 if merged.get("is_regex", False) else 0
+        if is_regex:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"Regex non valida: {exc}") from exc
+        azione_valore = str(merged.get("azione_valore") or "").strip()
+        if azione_tipo == "SET_DIVISORE":
+            try:
+                div = float(azione_valore.replace(",", "."))
+            except ValueError as exc:
+                raise ValueError("Valore SET_DIVISORE non numerico.") from exc
+            if div not in (10.0, 100.0, 1000.0, 10000.0):
+                raise ValueError("SET_DIVISORE accetta solo 10, 100, 1000 o 10000.")
+        merged.update(
+            pattern_match=pattern, ambito=ambito, azione_tipo=azione_tipo,
+            azione_valore=azione_valore, is_regex=is_regex,
+            attiva=1 if merged.get("attiva", True) else 0,
+            priorita=int(merged.get("priorita", 50)),
+            nome=str(merged.get("nome") or "Regola senza nome").strip(),
+        )
         r_hash = compute_rule_hash(merged)
+        conflict = conn.execute(
+            "SELECT id FROM regole WHERE rule_hash = ? AND id <> ?", (r_hash, int(rule_id))
+        ).fetchone()
+        if conflict:
+            raise ValueError(f"Regola duplicata: esiste già una regola identica (#{conflict['id']}).")
+        device_id = get_setting("device_id")
         conn.execute(
             """
             UPDATE regole
             SET rule_hash=?, nome=?, attiva=?, priorita=?, ambito=?, pattern_match=?,
-                is_regex=?, azione_tipo=?, azione_valore=?, updated_at=datetime('now', 'localtime')
+                is_regex=?, azione_tipo=?, azione_valore=?, updated_by_device=?,
+                updated_at=datetime('now', 'localtime')
             WHERE id=?
             """,
             (
-                r_hash,
-                merged["nome"],
-                merged["attiva"],
-                merged["priorita"],
-                merged["ambito"],
-                merged["pattern_match"],
-                merged["is_regex"],
-                merged["azione_tipo"],
-                merged["azione_valore"],
-                int(rule_id),
+                r_hash, merged["nome"], merged["attiva"], merged["priorita"],
+                merged["ambito"], merged["pattern_match"], merged["is_regex"],
+                merged["azione_tipo"], merged["azione_valore"], device_id, int(rule_id),
             ),
         )
         row = dict(conn.execute("SELECT * FROM regole WHERE id = ?", (int(rule_id),)).fetchone())
@@ -275,7 +302,7 @@ def apply_rules_to_text(
         elif azione == "SET_DIVISORE":
             try:
                 div = float(valore.replace(",", "."))
-                if div > 0:
+                if div in (10.0, 100.0, 1000.0, 10000.0):
                     divisore = div
             except ValueError:
                 pass

@@ -47,9 +47,11 @@ def _to_optional_float(val: Any) -> Optional[float]:
 
 def normalize_multiplier_candidate(molt: float) -> float:
     """Converte divisori positivi (/10, /100, /1000, /10000) nel relativo inverso (Regola 1)."""
-    if molt > 1.0 and molt in VALID_DIVISORS:
+    if molt in VALID_DIVISORS:
         return 1.0 / molt
-    return molt if molt > 0 else 1.0
+    if 0.0 < molt <= 1.0:
+        return molt
+    return 1.0
 
 
 def parse_price_and_multiplier(prezzo_raw: Any, molt_raw: Any) -> Tuple[float, float]:
@@ -108,7 +110,7 @@ def _sanitize_discounts(
     if sconti == "0":
         return sconti, note_str, False
 
-    raw_tokens = [t.strip() for t in re.split(r"[+;]+", sconti.replace("%", "")) if t.strip()]
+    raw_tokens = [t.strip() for t in re.split(r"[\+\s;/]+|(?<=\d)-", sconti.replace("%", "")) if t.strip()]
     if len(raw_tokens) > 1:
         kept_tokens: List[str] = []
         any_removed = False
@@ -131,17 +133,20 @@ def _sanitize_discounts(
         sc_num: Optional[float] = float(sc_clean)
     except ValueError:
         sc_num = None
+    sc_abs: Optional[float] = abs(sc_num) if sc_num is not None else None
+    if sc_abs is not None and sc_abs < 1e-9:
+        return "0", note_str, False
 
-    # 1) Divisori Prezzo/molt finiti per errore nella colonna sconti (anche formattati es. '100,00' o '1000,00')
+    # 1) Divisori Prezzo/molt finiti per errore nella colonna sconti (anche formattati es. '100,00' o '-100')
     is_mult_denom = (
-        sc_num is not None
+        sc_abs is not None
         and molt < 1.0
-        and abs(sc_num - (1.0 / molt)) < 1e-4
+        and abs(sc_abs - (1.0 / molt)) < 1e-4
         and (imp_dich is None or imp_dich > 0)
     )
     is_ghost_100 = (
-        sc_num is not None
-        and abs(sc_num - 100.0) < 1e-6
+        sc_abs is not None
+        and abs(sc_abs - 100.0) < 1e-6
         and (
             molt < 1.0
             or (imp_dich is not None and imp_dich > 0)
@@ -150,7 +155,7 @@ def _sanitize_discounts(
     )
     if (
         is_mult_denom
-        or (sc_num is not None and sc_num in (1000.0, 10000.0))
+        or (sc_abs is not None and sc_abs in (1000.0, 10000.0))
         or is_ghost_100
     ):
         note_str = _append_note(
@@ -159,7 +164,7 @@ def _sanitize_discounts(
         )
         return "0", note_str, True
 
-    if sc_num is not None and abs(sc_num - 10.0) < 1e-6 and imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
+    if sc_abs is not None and abs(sc_abs - 10.0) < 1e-6 and imp_dich is not None and imp_dich > 0 and p_unit > 0 and qty > 0:
         imp_no_sc = round_half_up(qty * molt * p_unit, 2)
         imp_with_sc = round_half_up(qty * molt * p_unit * parse_sconti_cascata(sconti), 2)
         if abs(imp_dich - imp_no_sc) <= SQUARING_TOLERANCE_EUR and abs(imp_dich - imp_with_sc) > SQUARING_TOLERANCE_EUR:
@@ -169,11 +174,11 @@ def _sanitize_discounts(
             )
             return "0", note_str, True
 
-    # 2) Aliquota IVA (es. 22, 22,00, 10, 5, 4) finita per errore nella colonna sconti (anche se aliquota_iva e' null)
+    # 2) Aliquota IVA (es. 22, -22, 22,00, 10, 5, 4) finita per errore nella colonna sconti (anche se aliquota_iva e' null)
     common_iva_rates = (4.0, 5.0, 10.0, 22.0)
-    matches_iva = sc_num is not None and (
-        (iva_val is not None and abs(sc_num - iva_val) < 1e-6)
-        or (iva_val is None and any(abs(sc_num - r) < 1e-6 for r in common_iva_rates))
+    matches_iva = sc_abs is not None and (
+        (iva_val is not None and abs(sc_abs - iva_val) < 1e-6)
+        or (iva_val is None and any(abs(sc_abs - r) < 1e-6 for r in common_iva_rates))
     )
     if matches_iva:
         no_discount_evidence = False

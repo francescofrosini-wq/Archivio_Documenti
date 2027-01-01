@@ -578,20 +578,16 @@ def _normalize_doc_for_original_cmp(doc: Dict[str, Any]) -> Dict[str, Any]:
         except (TypeError, ValueError):
             return None
 
-    righe = []
-    for r in (doc.get("righe") or []):
-        righe.append((
-            _s(r.get("codice_articolo")),
-            _s(r.get("codice_fornitore")),
-            _s(r.get("descrizione")),
-            _f(r.get("quantita")),
-            _s(r.get("um")),
-            _f(r.get("prezzo_unitario")),
-            _f(r.get("moltiplicatore")),
-            _s(r.get("sconti") or "0"),
-            _s(r.get("codice_bobina")),
-            _s(r.get("note")),
-        ))
+    righe = [
+        (
+            _s(r.get("codice_articolo")), _s(r.get("codice_fornitore")), _s(r.get("descrizione")),
+            _f(r.get("quantita")), _s(r.get("um") or r.get("unita_misura")), _f(r.get("prezzo_unitario")),
+            _f(r.get("moltiplicatore")), _s(r.get("sconti") or "0"), _f(r.get("prezzo_netto")),
+            _f(r.get("importo_dichiarato")), _f(r.get("importo_calcolato")), _f(r.get("aliquota_iva")),
+            _s(r.get("codice_bobina")), _s(r.get("note")),
+        )
+        for r in (doc.get("righe") or [])
+    ]
     return {
         "fornitore": _s(doc.get("fornitore")),
         "destinatario_nome": _s(doc.get("destinatario_nome")),

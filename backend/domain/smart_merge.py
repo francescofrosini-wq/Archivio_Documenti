@@ -11,6 +11,7 @@ from backend.domain.validators import (
     check_recipient_matches_company,
     compute_ddt_key,
     enforce_no_blind_ddt_classification,
+    norm_doc_num_key,
     norm_vendor_key,
     split_metel_code_from_description,
 )
@@ -141,12 +142,13 @@ def save_extracted_document(
         default_divisor=rule_divisore,
         collect_corrections=auto_corrections,
     )
-    ddt_key = compute_ddt_key(fornitore, numero_ddt, tipo_norm)
-
+    has_doc_num = bool(norm_doc_num_key(numero_ddt))
+    ddt_key = compute_ddt_key(fornitore, numero_ddt, tipo_norm) if has_doc_num else ""
     merged = False
     righe_to_insert = righe_norm
     final_pdf_path = pdf_path
-
+    pending_logs: List[Tuple[str, str, str, Optional[int]]] = []
+    merge_src_pdf = ""
     with get_conn() as conn:
         existing = None
         if replace_existing and target_doc_id is not None:
@@ -156,48 +158,33 @@ def save_extracted_document(
             ).fetchone()
             if existing:
                 if str(existing["locked_at"] or "").strip():
-                    raise ValueError(
-                        f"Documento #{existing['id']} chiuso con lucchetto: sbloccalo prima di sovrascriverlo."
-                    )
-                conflict = conn.execute(
-                    "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ? AND COALESCE(deleted_at, '') = ''",
-                    (ddt_key, int(existing["id"])),
-                ).fetchone()
-                if conflict:
-                    add_log(
-                        "WARN",
-                        "AI_PRO",
-                        f"Doc #{existing['id']}: ddt_key {ddt_key[:12]} già su #{conflict['id']}, aggiorno #{existing['id']}.",
-                        documento_id=int(existing["id"]),
-                    )
-        if existing is None:
+                    raise ValueError(f"Documento #{existing['id']} chiuso con lucchetto: sbloccalo prima di sovrascriverlo.")
+                if ddt_key:
+                    conflict = conn.execute(
+                        "SELECT id FROM documenti WHERE ddt_key = ? AND id <> ? AND COALESCE(deleted_at, '') = ''",
+                        (ddt_key, int(existing["id"])),
+                    ).fetchone()
+                    if conflict:
+                        pending_logs.append(("WARN", "AI_PRO", f"Doc #{existing['id']}: ddt_key {ddt_key[:12]} già su #{conflict['id']}, aggiorno #{existing['id']}.", int(existing["id"])))
+        if existing is None and ddt_key:
             existing = conn.execute(
                 "SELECT id, stato, pdf_path, locked_at, extra_json FROM documenti WHERE ddt_key = ? AND COALESCE(deleted_at, '') = ''",
                 (ddt_key,),
             ).fetchone()
 
         if existing and replace_existing:
+            if str(existing["locked_at"] or "").strip():
+                raise ValueError(f"Documento #{existing['id']} chiuso con lucchetto: sbloccalo prima di sovrascriverlo.")
             doc_id = int(existing["id"])
             merged = False
             final_pdf_path = existing["pdf_path"] or pdf_path
             righe_to_insert = righe_norm
-            add_log(
-                "INFO",
-                "AI_PRO",
-                f"Doc #{doc_id} ({ddt_key[:12]}): sostituzione integrale righe ({len(righe_to_insert)}) senza Smart Merge.",
-                documento_id=doc_id,
-            )
+            pending_logs.append(("INFO", "AI_PRO", f"Doc #{doc_id} ({ddt_key[:12]}): sostituzione integrale righe ({len(righe_to_insert)}) senza Smart Merge.", doc_id))
         elif existing:
             doc_id = int(existing["id"])
             existing_locked = str(existing["locked_at"] or "").strip() if "locked_at" in existing.keys() else ""
-            # Protezione Smart Merge su documenti chiusi con lucchetto o già confermati OK
             if existing_locked:
-                add_log(
-                    "WARN",
-                    "SMART_MERGE",
-                    f"Doc #{doc_id} ({ddt_key[:12]}) chiuso con lucchetto ({existing_locked}): fusione automatica bloccata.",
-                    documento_id=doc_id,
-                )
+                add_log("WARN", "SMART_MERGE", f"Doc #{doc_id} ({ddt_key[:12]}) chiuso con lucchetto ({existing_locked}): fusione automatica bloccata.", documento_id=doc_id)
                 return doc_id, str(existing["stato"] or "OK"), False
             if str(existing["stato"] or "").upper() == "OK":
                 existing_batch_id = ""
@@ -209,24 +196,14 @@ def save_extracted_document(
                     except Exception:
                         existing_batch_id = ""
                 incoming_batch_id = str(batch_id or "").strip()
-                same_active_batch = bool(incoming_batch_id and existing_batch_id == incoming_batch_id)
-                if not same_active_batch:
-                    add_log(
-                        "WARN",
-                        "SMART_MERGE",
-                        f"Doc #{doc_id} ({ddt_key[:12]}) già confermato OK: fusione automatica bloccata per sicurezza.",
-                        documento_id=doc_id,
-                    )
+                if not (incoming_batch_id and existing_batch_id == incoming_batch_id):
+                    add_log("WARN", "SMART_MERGE", f"Doc #{doc_id} ({ddt_key[:12]}) già confermato OK: fusione automatica bloccata per sicurezza.", documento_id=doc_id)
                     return doc_id, "OK", False
-                add_log(
-                    "INFO",
-                    "SMART_MERGE",
-                    f"Doc #{doc_id} ({ddt_key[:12]}): fusione intra-plico consentita ({incoming_batch_id}).",
-                    documento_id=doc_id,
-                )
+                pending_logs.append(("INFO", "SMART_MERGE", f"Doc #{doc_id} ({ddt_key[:12]}): fusione intra-plico consentita ({incoming_batch_id}).", doc_id))
 
             merged = True
-            final_pdf_path = merge_pdf_files(existing["pdf_path"], pdf_path, doc_id)
+            merge_src_pdf = str(existing["pdf_path"] or "")
+            final_pdf_path = merge_src_pdf or pdf_path
             prev_rows = [
                 dict(r)
                 for r in conn.execute(
@@ -264,12 +241,7 @@ def save_extracted_document(
                 else:
                     skipped_rows += 1
             if skipped_rows > 0 or added_rows > 0:
-                add_log(
-                    "INFO",
-                    "SMART_MERGE",
-                    f"Doc #{doc_id} ({ddt_key[:12]}): aggiunte={added_rows}, duplicate={skipped_rows}, tot={len(combined_rows)}.",
-                    documento_id=doc_id,
-                )
+                pending_logs.append(("INFO", "SMART_MERGE", f"Doc #{doc_id} ({ddt_key[:12]}): aggiunte={added_rows}, duplicate={skipped_rows}, tot={len(combined_rows)}.", doc_id))
             righe_to_insert = combined_rows
             tot_calc = round_half_up(sum(float(r.get("importo_calcolato") or 0.0) for r in righe_to_insert), 2)
 
@@ -464,6 +436,13 @@ def save_extracted_document(
                 ),
             )
 
+    if merged and merge_src_pdf and pdf_path and merge_src_pdf != pdf_path:
+        merged_pdf = merge_pdf_files(merge_src_pdf, pdf_path, doc_id)
+        if merged_pdf != final_pdf_path:
+            with get_conn() as conn:
+                conn.execute("UPDATE documenti SET pdf_path = ? WHERE id = ?", (merged_pdf, doc_id))
+    for lvl, mod, msg, log_doc_id in pending_logs:
+        add_log(lvl, mod, msg, documento_id=log_doc_id)
     return doc_id, stato, merged
 
 

@@ -59,6 +59,7 @@ class TestV011Level3GuardsAndRules(unittest.TestCase):
                 }
             ],
             extracted_text="",  # scansione pura!
+            evidenza_trasporto="Documento di trasporto",
         )
 
         # Scelta A confermata: quadra al centesimo -> OK (zero falso allarme giallo!) + auto_corrections popolato!
@@ -125,6 +126,7 @@ class TestV011Level3GuardsAndRules(unittest.TestCase):
                 }
             ],
             extracted_text="",
+            evidenza_trasporto="Documento di trasporto",
         )
         self.assertEqual(stato, "OK")
         det = db.get_document_detail(doc_id)

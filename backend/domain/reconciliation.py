@@ -3,6 +3,7 @@
 import re
 from typing import Any, Dict, List, Optional
 
+from backend.domain.validators import norm_vendor_key
 from backend.storage.database import list_documents
 
 
@@ -11,7 +12,7 @@ def _norm_num(val: str) -> str:
 
 
 def reconcile_month(anno: Optional[int] = None, mese: Optional[int] = None) -> Dict[str, Any]:
-    """Confronta DDT e Fatture del periodo individuando abbinamenti e DDT privi di fattura."""
+    """Confronta DDT e Fatture del periodo abbinando per fornitore + numero (senza spezzare '/')."""
     docs = list_documents(anno=anno, mese=mese)
     ddt_list = [
         d for d in docs
@@ -24,23 +25,24 @@ def reconcile_month(anno: Optional[int] = None, mese: Optional[int] = None) -> D
         and str(d.get("stato") or "").upper() != "SCARTATO"
     ]
 
-    ddt_by_num = {
-        _norm_num(d.get("numero_ddt") or ""): d
+    ddt_by_key = {
+        (norm_vendor_key(d.get("fornitore") or ""), _norm_num(d.get("numero_ddt") or "")): d
         for d in ddt_list
         if _norm_num(d.get("numero_ddt") or "")
     }
-    matched_ddt_nums = set()
+    matched_ddt_keys = set()
     matches: List[Dict[str, Any]] = []
 
     for f in fat_list:
         rif = str(f.get("riferimenti_ddt") or "")
-        tokens = [t for t in re.split(r"[,;\s/]+", rif) if len(_norm_num(t)) >= 2]
+        vkey = norm_vendor_key(f.get("fornitore") or "")
+        tokens = [t for t in re.split(r"[,;\s]+", rif) if len(_norm_num(t)) >= 2]
         found_nums = []
         for t in tokens:
-            nt = _norm_num(t)
-            if nt in ddt_by_num:
-                matched_ddt_nums.add(nt)
-                found_nums.append(ddt_by_num[nt].get("numero_ddt"))
+            dk = (vkey, _norm_num(t))
+            if dk in ddt_by_key:
+                matched_ddt_keys.add(dk)
+                found_nums.append(ddt_by_key[dk].get("numero_ddt"))
         if found_nums:
             matches.append(
                 {
@@ -62,8 +64,8 @@ def reconcile_month(anno: Optional[int] = None, mese: Optional[int] = None) -> D
             "totale_calcolato": d.get("totale_calcolato"),
             "stato": d.get("stato"),
         }
-        for k, d in ddt_by_num.items()
-        if k not in matched_ddt_nums
+        for k, d in ddt_by_key.items()
+        if k not in matched_ddt_keys
     ]
 
     return {

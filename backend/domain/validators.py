@@ -24,8 +24,6 @@ _PACKAGE_CODE_RE = re.compile(r"^[A-Za-z]{2}\s*[-_]?\s*\d+[A-Za-z0-9]*$")
 _DIGITS_ONLY_RE = re.compile(r"^\d+$")
 
 _TRANSPORT_TEXT_TOKENS = (
-    "d.d.t",
-    "ddt",
     "documento di trasporto",
     "doc. di trasporto",
     "doc. trasporto",
@@ -48,7 +46,12 @@ _TRANSPORT_TEXT_TOKENS = (
     "delivery note",
 )
 
-_DDT_OCR_FLEX_RE = re.compile(r"\bd\s*\.\s*d\s*\.\s*t\b|\bdoc\.?\s*(?:di\s+)?trasp(?:orto|\.)\b|\bbolla\s+(?:di\s+)?vendita\b", flags=re.IGNORECASE)
+_DDT_OCR_FLEX_RE = re.compile(
+    r"\bd\s*\.\s*d\s*\.\s*t\b|\bddt\b|\bdoc\.?\s*(?:di\s+)?trasp(?:orto|\.)\b|\bbolla\s+(?:di\s+)?vendita\b",
+    flags=re.IGNORECASE,
+)
+_RIF_DDT_RE = re.compile(r"\b(?:rif\.?|riferimento)\s+(?:d\s*\.\s*d\s*\.\s*t\.?|ddt)\b", flags=re.IGNORECASE)
+_RESO_TOKEN_RE = re.compile(r"(?:^|_)RESO(?:_|$)")
 
 
 def has_transport_references(text: str) -> bool:
@@ -56,6 +59,7 @@ def has_transport_references(text: str) -> bool:
     low = (text or "").lower()
     if not low.strip():
         return False
+    low = _RIF_DDT_RE.sub(" ", low)
     return any(tok in low for tok in _TRANSPORT_TEXT_TOKENS) or (_DDT_OCR_FLEX_RE.search(low) is not None)
 
 
@@ -70,6 +74,20 @@ def normalize_tipo_doc(val: Optional[str], fallback: str = "DA_REVISIONARE") -> 
     if norm in ALLOWED_TIPI_DOC:
         return norm
 
+    if "NOTA" in norm and "CREDITO" in norm:
+        return "NOTA_CREDITO"
+    if "FATTURA" in norm:
+        return "FATTURA"
+    if "CONTO_VISIONE" in norm or "C_VISIONE" in norm or "CVISIONE" in norm:
+        return "CONTO_VISIONE"
+    if _RESO_TOKEN_RE.search(norm):
+        return "BOLLA_RESO"
+    if "OFFERTA" in norm:
+        return "OFFERTA"
+    if "PREVENTIVO" in norm:
+        return "PREVENTIVO"
+    if "LISTINO" in norm:
+        return "LISTINO"
     ddt_aliases = (
         "DDT",
         "D_D_T",
@@ -84,22 +102,8 @@ def normalize_tipo_doc(val: Optional[str], fallback: str = "DA_REVISIONARE") -> 
         "DOCUMENTO_DI_TRASPORTO",
         "OUTBOUND_DELIVERY",
     )
-    if norm in ddt_aliases or any(a in norm for a in ("BOLLA_VENDITA", "BOLLA_DI_VENDITA", "TRASPORTO")):
+    if norm in ddt_aliases or any(a in norm for a in ("BOLLA_VENDITA", "BOLLA_DI_VENDITA", "DOCUMENTO_DI_TRASPORTO")):
         return "DDT"
-    if "CONTO_VISIONE" in norm or "C_VISIONE" in norm or "CVISIONE" in norm:
-        return "CONTO_VISIONE"
-    if "NOTA" in norm and "CREDITO" in norm:
-        return "NOTA_CREDITO"
-    if "RESO" in norm:
-        return "BOLLA_RESO"
-    if "FATTURA" in norm:
-        return "FATTURA"
-    if "OFFERTA" in norm:
-        return "OFFERTA"
-    if "PREVENTIVO" in norm:
-        return "PREVENTIVO"
-    if "LISTINO" in norm:
-        return "LISTINO"
     return safe_fallback
 
 
@@ -109,28 +113,24 @@ def enforce_no_blind_ddt_classification(
     evidenza_trasporto: str = "",
     is_scan: bool = False,
 ) -> Tuple[str, Optional[str]]:
-    """Regola 4: nessun fallback cieco su DDT. Su scansioni valuta anche evidenza_trasporto di Gemini Vision."""
+    """Regola 4: nessun fallback cieco su DDT. Richiede sempre chiari riferimenti di trasporto."""
     normalized = normalize_tipo_doc(tipo_doc, fallback="DA_REVISIONARE")
     if normalized != "DDT":
         return normalized, None
 
     ev_ok = has_transport_references(evidenza_trasporto) if evidenza_trasporto else False
     txt_ok = has_transport_references(extracted_text) if extracted_text.strip() else False
-
+    if ev_ok or txt_ok:
+        return "DDT", None
     if is_scan:
-        if ev_ok or txt_ok:
-            return "DDT", None
         return (
             "DA_REVISIONARE",
             "Classificato DA_REVISIONARE: scansione priva di chiari riferimenti di trasporto/DDT (Regola 4).",
         )
-
-    if extracted_text.strip() and not txt_ok and not ev_ok:
-        return (
-            "DA_REVISIONARE",
-            "Classificato DA_REVISIONARE: assenza di chiari riferimenti di trasporto/DDT nel testo (Regola 4).",
-        )
-    return normalized, None
+    return (
+        "DA_REVISIONARE",
+        "Classificato DA_REVISIONARE: assenza di chiari riferimenti di trasporto/DDT nel testo (Regola 4).",
+    )
 
 
 _COLLO_NOTE_RE = re.compile(
