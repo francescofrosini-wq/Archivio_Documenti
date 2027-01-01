@@ -471,7 +471,7 @@ def parse_fatturapa_bytes(raw_bytes: bytes, filename: str = "fattura.xml") -> Di
             f"(calcolato {totale_calcolato:.2f} vs riferimento {tot_confronto:.2f})."
         )
     else:
-        note_doc = f"FatturaPA {tipo_sdi} letta in locale a costo AI zero."
+        note_doc = ""
 
     return {
         "source_format": "FATTURAPA_P7M" if is_p7m else "FATTURAPA_XML",

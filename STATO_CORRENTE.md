@@ -8,46 +8,40 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `3b2ed12fd67f04ed778456a3606e62d747f0c968` *(tag `v0.1.5` su `79b79b3`; tutto pushato su `origin/feat/sync-cifrato` — escluso solo diff CRLF/LF locale su `requirements.lock.txt`)*
-- **Azioni extra fuori Git:** su `CASA`, `dev\check_ambiente.py --verifica` (`.venv`) **`exit 0`** — governance globale `%USERPROFILE%\.gemini\GEMINI.md` allineata (`v2026-12-30.2`, `SHA-256 LF: 3a33cab98df1...`) e tutti i programmi `[OK]`. Al prossimo rientro su `PC Ufficio`, verificare allineamento `~/.gemini/GEMINI.md`.
+- **Branch / Commit:** `feat/sync-cifrato` / *(vedi `git log -n 1` post-commit `DEV-14`)* *(tag `v0.1.5` su `79b79b3`; escluso solo diff CRLF/LF locale su `requirements.lock.txt`)*
+- **Azioni extra fuori Git:** su `CASA`, `dev\check_ambiente.py --verifica` (`.venv`) **`exit 0`** — governance globale `%USERPROFILE%\.gemini\GEMINI.md` allineata (`v2026-12-30.2`, `SHA-256 LF: 3a33cab98df1...`). Al prossimo rientro su `PC Ufficio`, verificare allineamento `~/.gemini/GEMINI.md`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 07:35` (`CASA` — **Chiusi e pushati `MIG-19`, `MIG-20`, `MIG-14`, `MIG-21`, `MIG-22` + banner/nota `MIG-23` + allineamento `CRUSCOTTO_GLOBALE.md`**)
-- **Branch attivo:** `feat/sync-cifrato` (`HEAD=3b2ed12fd67f04ed778456a3606e62d747f0c968`, allineato a `origin/feat/sync-cifrato`)
+- **Aggiornato:** `2027-01-01 09:11` (`CASA` — **Chiuso blocco `DEV-14` collaudato su `DEV 8766`: Undo/Redo 200 passi, footer fisso, stampa XML in nuova scheda, fix falso `motivo_revisione` FatturaPA, note `MIG-24/25/26` + `DEV-15`**)
+- **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 06:57` — Gemini: settimanale `21%` [reset `16h 11m`], 5h `100%`; Claude/GPT: settimanale `37%` [reset `2d 12h`], 5h `100%`; crediti overages OFF)*
-- **Ambiente & Test (`CASA` `2027-01-01`):** `check_frontend_js.py`: **`17/17 OK`** · `Ruff`: **`All checks passed!`** · `pytest`: **`214 passed, 1 warning`** (`32.24s`).
+- **Ambiente & Test (`CASA` `2027-01-01`):** `check_frontend_js.py`: **`17/17 OK`** · `Ruff`: **`All checks passed!`** · `pytest`: **`215 passed, 1 warning`** (`32.08s`) · `test_frontend_form_a11y.py`: **`2 passed`**.
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
-- **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** per collaudo reale su `DEV 8766` di `.zip`, `FileMetadati`, `Posticipa`, preview `.xml` e Tab `/documenti`.
+- **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** per discutere `MIG-24` (Cestino), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot), `DEV-15` (sistema informativo cliente) oppure fase 2 `MIG-21b` (modelli XML/XSL).
 
 ---
 
-## ✅ Chiuso / Diagnosi fatta (`2027-01-01` mattina — `CASA`)
-- **`de3b3a0` — `MIG-19` + `MIG-20` + nota `MIG-23`:**
-  - Estrazione locale sicura `.zip` (`backend/ingestion/zip_extractor.py`, anti-*zip-bomb*, anti-*path traversal*, blocco `.zip` annidati, `7` test in `tests/test_zip_extractor.py`).
-  - Gestione neutra `<FileMetadati>` SDI (`METADATI_SDI`), precontrollo incrementale con `✕`, colonna `Tipo file`.
-  - Nota `MIG-23` in [docs/idee_e_promemoria.md](docs/idee_e_promemoria.md).
-- **`518d92a` — `MIG-14` + banner ultimo esito `MIG-23`:**
-  - Stato **`POSTICIPATO`** (zero migrazioni DB) con `defer_job_in_queue()`, `resume_deferred_job()`, `discard` consentito anche da `POSTICIPATO`.
-  - Rotte `POST /api/jobs/{job_id}/defer` e `POST /api/jobs/{job_id}/resume`; campo `activity` esposto in `GET /api/queue`.
-  - Pulsanti **`⏭ Posticipa`** / **`▶ Rimetti in coda`**, badge `N posticipati`, banner `#queueActivityNotice` visibile anche dopo `Ctrl+F5` (`3` test in `tests/test_job_queue_defer.py`).
-- **`3b2ed12` — `MIG-21` + `MIG-22` (Lotto 2 core):**
-  - Generatore HTML stampabile (`@media print`) per FatturaPA `.xml`/`.p7m` (`backend/ingestion/fatturapa_preview.py`, tutto escapato anti-XSS, zero script).
-  - Rotta `GET /api/documents/{doc_id}/preview` con header `CSP` restrittivo (`default-src 'none'; style-src 'unsafe-inline'`) e `X-Content-Type-Options: nosniff`.
-  - Preview HTML in `<iframe sandbox="">` + apri/stampa per `.xml`/`.p7m` al posto di PDF.js.
-  - Striscia stato scheda chiara (`🔒 Sola lettura` / `✅ Sbloccato (nessuna modifica)` / `✏️ Modifiche non salvate`), pulsante `🧵 Bobina` nascosto su fatture/note credito senza bobine, Tab rapidi per Tipo su `/documenti` (`3` test in `tests/test_fatturapa_preview.py`).
-- **Allineato [CRUSCOTTO_GLOBALE.md](CRUSCOTTO_GLOBALE.md)** a `v0.1.5` e stato reale collaudo Sync cifrato.
+## ✅ Chiuso / Diagnosi fatta (`2027-01-01` — `CASA`)
+- **`de3b3a0`:** `MIG-19` (estrazione `.zip` sicura) + `MIG-20` (`METADATI_SDI`, precontrollo incrementale, `Tipo file`) + nota `MIG-23`.
+- **`518d92a`:** `MIG-14` (`POSTICIPATO` / `⏭ Posticipa` / `▶ Rimetti in coda`) + banner ultimo esito coda dopo `Ctrl+F5` (`MIG-23`).
+- **`3b2ed12`:** `MIG-21` core (preview HTML FatturaPA `.xml`/`.p7m` con CSP) + `MIG-22` (striscia stato chiara, `Bobina` condizionale, Tab rapidi `/documenti`).
+- **`8de2ee8`:** allineati [CRUSCOTTO_GLOBALE.md](CRUSCOTTO_GLOBALE.md) e [STATO_CORRENTE.md](STATO_CORRENTE.md) a `v0.1.5`.
+- **`ba179ee`:** auto-lock XML/P7M valido `OK` + tasti separati `🖨️ Stampa` / `↗` + riquadro verde **`✅ Elaborato subito in locale`** con link diretti in `/ingresso` + promemoria **`DEV-13`** (*"costo AI zero"* da ripulire pre-Beta).
+- **`51bff0e`:** banner giallo solo a video per XML modificato (`no-print`), `Annulla`/`Salva` disabilitati se `isDirty === false`, `🔒 Blocca` / `🔒 Salva e blocca`, frecce basse `◀`/`▶`, cestino `🗑️` su riga `/documenti` + promemoria **`DEV-14`**.
+- **Blocco `DEV-14` (`2027-01-01`):** Undo/Redo puntuale locale (`200` passi, icone SVG `↺`/`↻`, `Ctrl+Z`/`Ctrl+Y`, listener `#righeTbody` unici), footer riordinato (`↺ ↻ | Salva | Blocca | ◀ ▶` con `min-width` fisso su `#btnSaveAndLock`), toast spostati in alto a destra (`pointer-events: none`), stampa XML in nuova scheda, conferma `acknowledge_notes` unificata ed esplicita su `🔒 Blocca` / `🔒 Salva e blocca`, rimosso falso `motivo_revisione` sulle FatturePA `OK` (con retrocompatibilità backend/frontend per doc già importati), preservata cronologia `↺`/`↻` dopo `💾 Salva`.
+- **Nuovi promemoria annotati:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (salvataggio automatico / bozze anti-crash a livello di progetto), `MIG-26` (UX `Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
 
 ---
 
 ## ⏳ Da fare ora
-1. **Collaudo reale su `DEV 8766`** di: `.zip`, `FileMetadati` SDI, `⏭ Posticipa` / `▶ Rimetti in coda`, banner esito dopo `Ctrl+F5`, anteprima HTML `.xml`/`.p7m`, striscia stato scheda, `Bobina` condizionale e Tab `/documenti`.
-2. **Opzionale (`MIG-21` fase 2):** scelta fogli di stile XSL (ministeriale/AssoSoftware/personalizzato) in `/impostazioni`.
-3. **Prima del rilascio / merge principale:** audit `COM-21` (in contesto fresco con modello minimo richiesto).
+1. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
+2. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
+3. **Prima del rilascio / merge principale:** audit **`COM-21`** (contesto fresco, modello minimo richiesto).
 
 ---
 
 ## ❓ Decisioni aperte
-1. Avviare subito il collaudo reale su `DEV 8766` oppure fermarsi in pausa?
+1. Da quale tema vuoi ripartire (`MIG-24` Cestino, `MIG-25` autosave, `MIG-26` Salva/Blocca & snapshot, `DEV-15` messaggi cliente, oppure `MIG-21b` modelli XML)?

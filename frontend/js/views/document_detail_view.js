@@ -37,6 +37,145 @@ let isDirty = false;
 let showBobinaCol = false;
 let baselineFormState = null;
 
+const MAX_UNDO_STEPS = 200;
+const UNDO_DEBOUNCE_MS = 500;
+let undoStack = [];
+let redoStack = [];
+let lastCommittedFormState = null;
+let undoDebounceTimer = null;
+let isApplyingSnapshot = false;
+
+const SVG_UNDO_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
+const SVG_REDO_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>`;
+
+function clearUndoDebounce() {
+  if (undoDebounceTimer) {
+    clearTimeout(undoDebounceTimer);
+    undoDebounceTimer = null;
+  }
+}
+
+function resetUndoHistory(initialState) {
+  clearUndoDebounce();
+  undoStack = [];
+  redoStack = [];
+  lastCommittedFormState = initialState;
+  updateUndoButtons();
+}
+
+function updateUndoButtons() {
+  const undoBtn = document.getElementById("btnUndoLocal");
+  const redoBtn = document.getElementById("btnRedoLocal");
+  const ro = isReadOnlyMode();
+  const hasPendingDiff = Boolean(
+    !ro && lastCommittedFormState && snapshotCurrentForm() !== lastCommittedFormState
+  );
+  const undoCount = undoStack.length + (hasPendingDiff ? 1 : 0);
+  if (undoBtn) {
+    undoBtn.disabled = ro || undoCount === 0;
+    undoBtn.title = undoCount > 0
+      ? `Annulla ultima modifica (Ctrl+Z) · ${undoCount}/${MAX_UNDO_STEPS}`
+      : "Annulla ultima modifica (Ctrl+Z)";
+  }
+  if (redoBtn) {
+    redoBtn.disabled = ro || redoStack.length === 0;
+    redoBtn.title = redoStack.length > 0
+      ? `Ripristina modifica (Ctrl+Y) · ${redoStack.length}`
+      : "Ripristina modifica (Ctrl+Y)";
+  }
+}
+
+function commitUndoState(immediate = false) {
+  if (isApplyingSnapshot || isReadOnlyMode() || !lastCommittedFormState) return;
+  const doCommit = () => {
+    undoDebounceTimer = null;
+    if (isApplyingSnapshot || isReadOnlyMode() || !lastCommittedFormState) return;
+    const current = snapshotCurrentForm();
+    if (current === lastCommittedFormState) {
+      updateUndoButtons();
+      return;
+    }
+    undoStack.push(lastCommittedFormState);
+    if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+    redoStack = [];
+    lastCommittedFormState = current;
+    updateUndoButtons();
+  };
+  clearUndoDebounce();
+  if (immediate) doCommit();
+  else undoDebounceTimer = setTimeout(doCommit, UNDO_DEBOUNCE_MS);
+}
+
+function applyFormSnapshot(snapJson) {
+  if (!snapJson) return;
+  let data;
+  try {
+    data = JSON.parse(snapJson);
+  } catch {
+    return;
+  }
+  isApplyingSnapshot = true;
+  clearUndoDebounce();
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val ?? "";
+  };
+  setVal("dTipo", data.tipo);
+  setVal("dStato", data.stato);
+  setVal("dFornitore", data.fornitore);
+  setVal("dNumero", data.numero);
+  setVal("dData", data.data);
+  setVal("dDestNome", data.destNome);
+  setVal("dDestPiva", data.destPiva);
+  setVal("dImponibile", data.imp);
+  setVal("dTotDich", data.dich);
+  setVal("dRifDdt", data.rif);
+  setVal("dValuta", data.valuta);
+  setVal("dAreaFiscale", data.area);
+  setVal("dTassoCambio", data.cambio);
+  setVal("dControvaloreEur", data.eur);
+  setVal("dNotaMano", data.notaMano);
+  const pr = document.getElementById("dPagatoRitiro");
+  if (pr) pr.checked = Boolean(data.pagatoRitiro);
+  const isEur = (data.valuta || "EUR") === "EUR";
+  document.getElementById("fxCambioWrap")?.classList.toggle("hidden", isEur);
+  document.getElementById("fxEurWrap")?.classList.toggle("hidden", isEur);
+  renderRows(Array.isArray(data.righe) ? data.righe : []);
+  recalcLive();
+  autoResizeNoteTextarea();
+  lastCommittedFormState = snapJson;
+  isApplyingSnapshot = false;
+  updateDirtyIndicator();
+}
+
+function performUndo() {
+  if (isReadOnlyMode() || !lastCommittedFormState) return;
+  clearUndoDebounce();
+  const current = snapshotCurrentForm();
+  if (current !== lastCommittedFormState) {
+    undoStack.push(lastCommittedFormState);
+    if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+    lastCommittedFormState = current;
+  }
+  if (!undoStack.length) {
+    updateUndoButtons();
+    return;
+  }
+  const prev = undoStack.pop();
+  redoStack.push(lastCommittedFormState);
+  if (redoStack.length > MAX_UNDO_STEPS) redoStack.shift();
+  applyFormSnapshot(prev);
+}
+
+function performRedo() {
+  if (isReadOnlyMode() || !redoStack.length) return;
+  clearUndoDebounce();
+  const next = redoStack.pop();
+  undoStack.push(lastCommittedFormState);
+  if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+  applyFormSnapshot(next);
+}
+
 function isReadOnlyMode() {
   return isLocked && !isEditingUnlocked;
 }
@@ -91,12 +230,11 @@ function updateDirtyIndicator() {
   const strip = document.getElementById("detailSummaryStrip");
   const modeLbl = document.getElementById("detailModeLabel");
   const dirtyBadge = document.getElementById("dirtyBadge");
-  const undoBtn = document.getElementById("btnUndoLocal");
   const saveBtn = document.getElementById("btnSaveDoc");
   const lockBtn = document.getElementById("btnSaveAndLock");
   if (dirtyBadge) dirtyBadge.classList.toggle("hidden", !isDirty);
-  if (undoBtn) undoBtn.disabled = !isDirty || isReadOnlyMode();
   if (saveBtn) saveBtn.disabled = !isDirty || isReadOnlyMode();
+  updateUndoButtons();
   if (lockBtn) {
     lockBtn.textContent = isDirty ? "🔒 Salva e blocca" : "🔒 Blocca";
     lockBtn.title = isDirty
@@ -125,6 +263,7 @@ function switchTab(tabName) {
 }
 
 export function cleanupDocumentDetailView() {
+  clearUndoDebounce();
   document.querySelector(".workspace")?.classList.remove("workspace-fill");
   if (keyHandlerBound) {
     window.removeEventListener("keydown", keyHandlerBound);
@@ -414,15 +553,16 @@ export async function renderDocumentDetailView(root, docId, ctx) {
         ${mismatchRowsCount > 0 ? `<span class="badge warn" title="Passa il mouse sulle righe gialle per leggere il confronto esatto">🟡 ${mismatchRowsCount} rig${mismatchRowsCount === 1 ? "a" : "he"} con scarto</span>` : ""}
       </div>
       <div class="detail-footer-actions">
-        <button type="button" id="btnFooterPrev" class="sm" ${nb.prev_id ? "" : "disabled"} title="${nb.prev_id ? `Documento precedente #${nb.prev_id} (Alt+←)` : "Nessun documento precedente"}">◀ Prec.</button>
-        <button type="button" id="btnFooterNext" class="sm" ${nb.next_id ? "" : "disabled"} title="${nb.next_id ? `Documento successivo #${nb.next_id} (Alt+→)` : "Nessun documento successivo"}">Succ. ▶</button>
-        <span class="nav-sep"></span>
         ${isReadOnlyMode()
           ? `<button type="button" id="btnUnlockDoc" class="sm warn" title="Sblocca per modifica (${getShortcutProfile() === "danea" ? "F2 / Shift+F11" : "F2"})">🔓 Sblocca</button>`
-          : `<button type="button" id="btnUndoLocal" class="sm" disabled title="Ripristina valori dell'ultimo salvataggio (Ctrl+Z)">↩ Annulla</button>
+          : `<button type="button" id="btnUndoLocal" class="sm icon-btn undo-redo-btn" disabled title="Annulla ultima modifica (Ctrl+Z)" aria-label="Annulla ultima modifica">${SVG_UNDO_ICON}</button>
+             <button type="button" id="btnRedoLocal" class="sm icon-btn undo-redo-btn" disabled title="Ripristina modifica (Ctrl+Y)" aria-label="Ripristina modifica">${SVG_REDO_ICON}</button>
              <button type="button" id="btnSaveDoc" class="sm primary" disabled title="Salva senza bloccare (Ctrl+S)">💾 Salva</button>
              <button type="button" id="btnSaveAndLock" class="sm ok" title="Blocca subito in sola lettura senza salvare modifiche (Ctrl+Enter)">🔒 Blocca</button>`
         }
+        <span class="nav-sep"></span>
+        <button type="button" id="btnFooterPrev" class="sm icon-btn" ${nb.prev_id ? "" : "disabled"} title="${nb.prev_id ? `Documento precedente #${nb.prev_id} (Alt+←)` : "Nessun documento precedente"}" aria-label="Documento precedente">◀</button>
+        <button type="button" id="btnFooterNext" class="sm icon-btn" ${nb.next_id ? "" : "disabled"} title="${nb.next_id ? `Documento successivo #${nb.next_id} (Alt+→)` : "Nessun documento successivo"}" aria-label="Documento successivo">▶</button>
       </div>
     </div>
   </div>
@@ -432,6 +572,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
   renderRows(d.righe || []);
   recalcLive();
   baselineFormState = snapshotCurrentForm();
+  resetUndoHistory(baselineFormState);
   updateDirtyIndicator();
 
   if (pdfOpen) {
@@ -483,18 +624,6 @@ function renderRows(righe) {
   const tb = document.getElementById("righeTbody");
   if (!tb) return;
   tb.innerHTML = righe.map((r, i) => rowTemplate(r, i + 1)).join("");
-  tb.addEventListener("input", () => {
-    recalcLive();
-    updateDirtyIndicator();
-  });
-  tb.addEventListener("click", (e) => {
-    if (isReadOnlyMode()) return;
-    if (e.target.closest(".btn-del-row")) {
-      e.target.closest("tr")?.remove();
-      recalcLive();
-      updateDirtyIndicator();
-    }
-  });
 }
 
 function recalcLive() {
@@ -574,12 +703,23 @@ async function initPdfPane(ctx) {
       <iframe id="fatturapaPreviewFrame" src="${previewUrl}" title="Anteprima FatturaPA #${activeDoc.id}" sandbox="allow-same-origin allow-modals" style="width:100%;height:calc(100% - 44px);min-height:420px;border:1px solid var(--border);border-radius:6px;background:#fff;"></iframe>
     `;
     pane.querySelector("#btnPrintPreviewPane")?.addEventListener("click", () => {
-      const frame = pane.querySelector("#fatturapaPreviewFrame");
+      const printWin = window.open(previewUrl, "_blank");
+      if (!printWin) {
+        toast("Consenti l'apertura di nuove schede per stampare l'anteprima");
+        return;
+      }
+      const triggerPrint = () => {
+        try {
+          printWin.focus();
+          printWin.print();
+        } catch {
+          // L'utente può sempre stampare con Ctrl+P dalla scheda aperta
+        }
+      };
       try {
-        frame?.contentWindow?.focus();
-        frame?.contentWindow?.print();
+        printWin.addEventListener("load", triggerPrint, { once: true });
       } catch {
-        window.open(previewUrl, "_blank");
+        setTimeout(triggerPrint, 350);
       }
     });
     pane.querySelector("#btnOpenPreviewTab")?.addEventListener("click", () => window.open(previewUrl, "_blank"));
@@ -617,6 +757,40 @@ async function togglePdfPane(ctx, forceState = null) {
   }
 }
 
+function getLockWarningReasons(doc) {
+  if (!doc) return [];
+  const reasons = [];
+  const stato = String(doc.stato || "").toUpperCase();
+  if (["DA_REVISIONARE", "SQUADRATURA", "DDT CIECO"].includes(stato)) {
+    reasons.push(`Stato attuale: ${stato}`);
+  }
+  const motivo = String(doc.motivo_revisione || "").trim();
+  const isLegacyFpaInfo = /^FatturaPA\s+\S+\s+letta in locale a costo AI zero\.?$/i.test(motivo);
+  if (motivo && !isLegacyFpaInfo) reasons.push(`Motivo revisione: ${motivo}`);
+  const tplWarn = String(doc.template_layout_warning || "").trim();
+  if (tplWarn) reasons.push(`Avviso layout template: ${tplWarn}`);
+  const autoCorrs = Array.isArray(doc.auto_corrections) ? doc.auto_corrections : [];
+  if (autoCorrs.length) {
+    reasons.push(`Correzioni automatiche salvate (${autoCorrs.length}) nella scheda "Note & Correzioni"`);
+  }
+  return reasons;
+}
+
+async function lockDocWithConfirm(doc) {
+  const reasons = getLockWarningReasons(doc);
+  let ack = reasons.length === 0;
+  if (reasons.length > 0) {
+    const details = reasons.map((r) => `• ${r}`).join("\n");
+    ack = await showConfirm(
+      "Conferma chiusura con note/avvisi",
+      `Prima di chiudere il lucchetto 🔒, verifica questi elementi salvati sul documento:\n\n${details}\n\nConfermi di averne preso visione e vuoi chiudere comunque?`
+    );
+    if (!ack) return false;
+  }
+  await apiPostJson(`/api/documents/${doc.id}/lock`, { acknowledge_notes: ack });
+  return true;
+}
+
 async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false, lockAfter = false } = {}) {
   if (!activeDoc || isReadOnlyMode()) return false;
   let statoVal = document.getElementById("dStato").value;
@@ -649,26 +823,13 @@ async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false, loc
   activeDoc = d.document;
 
   if (lockAfter) {
-    const hasWarn = Boolean(
-      (activeDoc.motivo_revisione || "").trim() ||
-      (activeDoc.template_layout_warning || "").trim() ||
-      (activeDoc.auto_corrections || []).length ||
-      ["DA_REVISIONARE", "SQUADRATURA", "DDT CIECO"].includes(String(activeDoc.stato || "").toUpperCase())
-    );
-    let ack = !hasWarn;
-    if (hasWarn) {
-      ack = await showConfirm(
-        "Conferma chiusura con note/avvisi",
-        "Questo documento presenta note, correzioni automatiche o avvisi residui. Confermi di averne preso visione e vuoi chiudere comunque il lucchetto 🔒?"
-      );
-      if (!ack) {
-        toast("Documento salvato (lucchetto lasciato aperto)");
-        broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
-        if (reload) await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
-        return true;
-      }
+    const lockedOk = await lockDocWithConfirm(activeDoc);
+    if (!lockedOk) {
+      toast("Documento salvato (lucchetto lasciato aperto)");
+      broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+      if (reload) await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+      return true;
     }
-    await apiPostJson(`/api/documents/${activeDoc.id}/lock`, { acknowledge_notes: ack });
     toast("Documento salvato e chiuso con lucchetto 🔒");
   } else {
     toast("Documento salvato");
@@ -677,7 +838,39 @@ async function saveCurrentDoc(ctx, { reload = true, forceOkIfReview = false, loc
   isDirty = false;
   broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
   if (ctx.refreshStatus) await ctx.refreshStatus();
-  if (reload) await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+  if (reload) {
+    if (lockAfter) {
+      await renderDocumentDetailView(document.getElementById("viewRoot"), activeDoc.id, ctx);
+    } else {
+      // Mantieni intatta la cronologia Undo/Redo (↺/↻) anche dopo un Salva senza blocco
+      clearUndoDebounce();
+      const savedSnap = snapshotCurrentForm();
+      if (lastCommittedFormState && savedSnap !== lastCommittedFormState) {
+        undoStack.push(lastCommittedFormState);
+        if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+        redoStack = [];
+      }
+      baselineFormState = savedSnap;
+      lastCommittedFormState = savedSnap;
+      const badge = document.getElementById("detailBadge");
+      if (badge) {
+        badge.className = `badge ${statusBadgeClass(activeDoc.stato)}`;
+        badge.textContent = `${isLocked ? "🔒 " : ""}${activeDoc.stato}`;
+      }
+      try {
+        const snapRes = await apiJson(`/api/documents/${activeDoc.id}/snapshots`);
+        activeSnapshots = snapRes.snapshots || [];
+        const snapBtn = document.getElementById("btnRestoreSnapshot");
+        if (snapBtn) {
+          snapBtn.textContent = `↩ Ripristina versione prec. (${activeSnapshots.length})`;
+          snapBtn.disabled = isReadOnlyMode() || !activeSnapshots.length;
+        }
+      } catch {
+        // Non bloccante
+      }
+      updateDirtyIndicator();
+    }
+  }
   return true;
 }
 
@@ -709,10 +902,56 @@ function bindDetailEvents(ctx) {
 
   document.getElementById("dNotaMano")?.addEventListener("input", autoResizeNoteTextarea);
 
-  // Tracciamento modifiche non salvate
+  // Listener tabella righe agganciati una sola volta (riuso pulito da Undo/Redo)
+  const tb = document.getElementById("righeTbody");
+  if (tb) {
+    tb.addEventListener("input", () => {
+      if (isApplyingSnapshot) return;
+      recalcLive();
+      updateDirtyIndicator();
+      commitUndoState(false);
+    });
+    tb.addEventListener("change", () => {
+      if (isApplyingSnapshot) return;
+      recalcLive();
+      updateDirtyIndicator();
+      commitUndoState(true);
+    });
+    tb.addEventListener("focusout", () => {
+      if (isApplyingSnapshot) return;
+      commitUndoState(true);
+    });
+    tb.addEventListener("click", (e) => {
+      if (isReadOnlyMode()) return;
+      if (e.target.closest(".btn-del-row")) {
+        e.target.closest("tr")?.remove();
+        recalcLive();
+        commitUndoState(true);
+        updateDirtyIndicator();
+      }
+    });
+  }
+
+  // Tracciamento modifiche non salvate e Undo/Redo (campi testata)
   document.querySelectorAll(".detail-main-pane input, .detail-main-pane select, .detail-main-pane textarea").forEach((el) => {
-    el.addEventListener("input", updateDirtyIndicator);
-    el.addEventListener("change", updateDirtyIndicator);
+    if (el.closest("#righeTbody")) return;
+    const isDiscrete = el.tagName === "SELECT" || el.type === "checkbox";
+    el.addEventListener("input", () => {
+      if (isApplyingSnapshot) return;
+      updateDirtyIndicator();
+      commitUndoState(isDiscrete);
+    });
+    el.addEventListener("change", () => {
+      if (isApplyingSnapshot) return;
+      updateDirtyIndicator();
+      commitUndoState(true);
+    });
+    if (!isDiscrete) {
+      el.addEventListener("blur", () => {
+        if (isApplyingSnapshot) return;
+        commitUndoState(true);
+      });
+    }
   });
 
   // Menu Azioni dropdown
@@ -725,12 +964,9 @@ function bindDetailEvents(ctx) {
   clickOutsideBound = () => menuEl?.classList.add("hidden");
   document.addEventListener("click", clickOutsideBound);
 
-  // Undo Liv. 1 (ripristina form locale senza salvare)
-  document.getElementById("btnUndoLocal")?.addEventListener("click", () => {
-    if (!isDirty) return;
-    reloadDetail();
-    toast("Modifiche locali annullate");
-  });
+  // Undo / Redo puntuale Liv. 1 (fino a 200 passi in memoria)
+  document.getElementById("btnUndoLocal")?.addEventListener("click", () => performUndo());
+  document.getElementById("btnRedoLocal")?.addEventListener("click", () => performRedo());
 
   document.getElementById("btnNavPrev")?.addEventListener("click", () => {
     if (activeNeighbors.prev_id) ctx.navigate(`/documenti/${activeNeighbors.prev_id}`);
@@ -758,7 +994,11 @@ function bindDetailEvents(ctx) {
         await saveCurrentDoc(ctx, { lockAfter: true });
         return;
       }
-      await apiPostJson(`/api/documents/${activeDoc.id}/lock`, { acknowledge_notes: false });
+      const lockedOk = await lockDocWithConfirm(activeDoc);
+      if (!lockedOk) {
+        toast("Chiusura lucchetto annullata");
+        return;
+      }
       toast("Documento bloccato in sola lettura 🔒");
       broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
       await reloadDetail();
@@ -777,6 +1017,7 @@ function bindDetailEvents(ctx) {
     const tb = document.getElementById("righeTbody");
     tb?.insertAdjacentHTML("beforeend", rowTemplate({ unita_misura: "PZ", quantita: 1, moltiplicatore: 1, prezzo_unitario: 0, sconti: "0" }, tb.children.length + 1));
     recalcLive();
+    commitUndoState(true);
     updateDirtyIndicator();
     tb?.lastElementChild?.querySelector(".r-cod")?.focus();
   });
@@ -903,10 +1144,13 @@ function bindDetailEvents(ctx) {
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !inInput) {
       e.preventDefault();
-      if (isDirty && !isReadOnlyMode()) {
-        reloadDetail();
-        toast("Modifiche locali annullate");
-      }
+      if (e.shiftKey) performRedo();
+      else performUndo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !inInput) {
+      e.preventDefault();
+      performRedo();
       return;
     }
     if (e.key === "F2" || (e.shiftKey && e.key === "F11")) {

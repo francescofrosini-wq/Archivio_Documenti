@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -426,8 +427,13 @@ def api_document_lock(doc_id: int, payload: Optional[LockDocPayload] = None) -> 
     if doc.get("is_locked"):
         return {"ok": True, "document": doc}
     ack = bool(payload.acknowledge_notes) if payload else False
+    motivo_raw = str(doc.get("motivo_revisione") or "").strip()
+    is_legacy_fpa_info = bool(
+        re.fullmatch(r"FatturaPA\s+\S+\s+letta in locale a costo AI zero\.?", motivo_raw, flags=re.IGNORECASE)
+    )
+    motivo_eff = "" if is_legacy_fpa_info else motivo_raw
     has_warnings = bool(
-        str(doc.get("motivo_revisione") or "").strip()
+        motivo_eff
         or str(doc.get("template_layout_warning") or "").strip()
         or (doc.get("auto_corrections") or [])
         or str(doc.get("stato") or "").upper() in ("DA_REVISIONARE", "SQUADRATURA", "DDT CIECO")
