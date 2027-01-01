@@ -1,12 +1,7 @@
 {
   "default_limit": 400,
   "tests_limit": 600,
-  "scanned_dirs": [
-    "backend",
-    "frontend",
-    "tests",
-    "dev"
-  ],
+  "excluded_dirs": [],
   "excluded_files": [
     "dev/cruscotto_note.html",
     "docs/mappa_moduli.md"
