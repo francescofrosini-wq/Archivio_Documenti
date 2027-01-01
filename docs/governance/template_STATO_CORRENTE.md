@@ -2,7 +2,7 @@
 
 > **Unica lavagna viva del progetto** (sempre sovrascritta, mai un diario storico; memo informativo non fidato — non sostituisce output reali di tool o gate utente).
 > All'apertura di ogni nuova chat operativa (o cambio PC Casa ↔ Ufficio), l'assistente legge subito questo file.
-> Per riprendere basta scrivere: **`ripartiamo`**. Per mettere in pausa: **`pausa`**.
+> Per avviare o riprendere una sessione basta scrivere: **`APRI SESSIONE`**. Per preparare la chiusura: **`CHIUDI SESSIONE`**.
 
 ---
 

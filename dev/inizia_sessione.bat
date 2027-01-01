@@ -132,7 +132,7 @@ echo   Ultima modifica:
 "%GIT_EXE%" log -n 1 --oneline
 echo.
 echo   Apri una chat nuova in Antigravity su questa cartella e scrivi solo:
-echo   ripartiamo
+echo   APRI SESSIONE
 echo   ^(legge in automatico GEMINI.md e STATO_CORRENTE.md^)
 if exist "%CD%\STATO_CORRENTE.md" echo   [OK] Lavagna STATO_CORRENTE.md pronta per la ripresa automatica.
 if not exist "%CD%\STATO_CORRENTE.md" echo   [AVVISO] STATO_CORRENTE.md non trovato.

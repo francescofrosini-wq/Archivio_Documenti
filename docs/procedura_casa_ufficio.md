@@ -1,10 +1,10 @@
 # Procedura Completa: Ambiente di Sviluppo e Continuità Casa ↔ Ufficio
 
-> **⚡ I 3 Gate Esatti (Monouso — mai minuscole, abbreviazioni, refusi, spazio extra o "sì"/"ok"; unica tolleranza: newline finale):**
+> **⚡ Comandi e Gate Esatti (vedi Tabella comandi unica in `docs/governance/GLOBAL_GEMINI.md` — solo MAIUSCOLO da solo su una riga, mai minuscole/abbreviazioni/sinonimi o "sì"/"ok"):**
 > - **`AUTORIZZO`** *(o `AUTORIZZO <elenco file/ID>`)* → modifica/scrittura file (inclusa home utente `~/.gemini/*`).
-> - **`SALTA QUOTE <singolo ID/azione>`** → salta il controllo quote per quel singolo ID/azione (riservato all'utente; non supera `🔴 ROSSO`).
-> - **`ACCETTO AUDIT RIDOTTO <audit/lotto>`** → consente 1 singolo audit o lotto `COM-21` sotto il modello minimo.
-> - Per riprendere la sessione in chat basta scrivere **`ripartiamo`** (escluse domande scollegate). Per mettere in pausa: **`pausa`**.
+> - **`SALTA QUOTE <azione>`** → salta il controllo quote per quel singolo ID/azione (riservato all'utente; non supera `🔴 ROSSO`).
+> - **`ACCETTO AUDIT RIDOTTO <lotto>`** → consente 1 singolo pre-controllo `COM-21` sotto il modello minimo.
+> - **`APRI SESSIONE`** / **`CHIUDI SESSIONE`** → avvia/riprende o prepara la chiusura della sessione di lavoro. **`SEGUE`** / **`FINE`** / **`STOP`** / **`RUOLO REVISORE`** completano la tabella comandi.
 
 Questa guida spiega passo dopo passo (senza dare nulla per scontato) come:
 1. **Tenere separati Codice, Dati Aziendali Reali e Dati di Prova (`DEV`)** senza mai far entrare file di sviluppo nel software rilasciato ai clienti;
@@ -87,14 +87,14 @@ Migrazione completata: entrambi i PC lavorano già fuori da OneDrive in `C:\Svil
    - Se `check_ambiente.py --verifica` segnala governance da riallineare (non anti-downgrade), segui sempre: **verifica anti-downgrade → backup `.bak` di `%USERPROFILE%\.gemini\GEMINI.md` → `AUTORIZZO` → copia → nuovo `--verifica` (`exit 0`)**.
 2. **Dati aziendali:** se avevi esportato dati dall'altro PC, avvia l'app (`avvia.bat`) e aggiorna dal Sync (cifrato Zero-Knowledge o *Esporta / Importa* legacy).
 3. **Riprendi la sessione in Antigravity** aprendo la cartella del progetto e scrivendo solo:
-   > **`ripartiamo`** *(legge `STATO_CORRENTE.md` + riquadro **`🔁 Passaggio PC`**, rileva `$env:COMPUTERNAME` e chiede lo stato quote salvo **`SALTA QUOTE <singolo ID/azione>`**).*
+   > **`APRI SESSIONE`** *(legge `STATO_CORRENTE.md` + riquadro **`🔁 Passaggio PC`**, rileva `$env:COMPUTERNAME`, confronta con `git`/test reali e chiede lo stato quote salvo **`SALTA QUOTE <azione>`**).*
 
 ### Quando vuoi fare PROVE senza rischiare i dati reali
 - Fai doppio clic su **`dev\avvia_dev.bat`**: apre un'istanza separata su **`http://127.0.0.1:8766/documenti`** con un database tutto suo (`%LOCALAPPDATA%\ArchivioDocumentiPro_DEV`). I dati reali su porta `8765` restano intoccati!
 
 ### Quando FINISCI di lavorare sul PC
 1. **Dati reali (se modificati):** nell'app su porta `8765` vai in **⚙️ Impostazioni & Sync → Invia aggiornamenti / Esporta verso Sync** e attendi la fine del caricamento cloud.
-2. **Codice & Appunti:** fai doppio clic su **`dev\chiudi_sessione.bat`** per verificare segreti (exit `30` blocca backup/snapshot!), `GLOBAL_GEMINI.md` (`--verifica`), `pytest`, Ruff, JS, `verifica_moduli.py` e stato Git; poi scrivi **`chiudi sessione`** ad Antigravity per aggiornare `STATO_CORRENTE.md` (`Passaggio PC`, includendo eventuali azioni fuori Git o file nuovi untracked/governance), valutare eventuali ricerche notturne con controllo quote e fare commit/push dopo **`AUTORIZZO`**.
+2. **Codice & Appunti:** fai doppio clic su **`dev\chiudi_sessione.bat`** per verificare segreti (exit `30` blocca backup/snapshot!), `GLOBAL_GEMINI.md` (`--verifica`), `pytest`, Ruff, JS, `verifica_moduli.py` e stato Git; poi scrivi **`CHIUDI SESSIONE`** ad Antigravity per aggiornare `STATO_CORRENTE.md` (`Passaggio PC`, includendo eventuali azioni fuori Git o file nuovi untracked/governance), valutare eventuali ricerche notturne con controllo quote e fare commit/push dopo **`AUTORIZZO`**.
 
 ---
 

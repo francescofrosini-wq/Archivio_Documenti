@@ -35,7 +35,7 @@
 - **Segnali proattivi e gate quote (`DEV-10`):**
   1. Avvisare esplicitamente quando *è il momento di cambiare chat*.
   2. Consigliare il modello esatto prima di task impegnativi (con riga pre-volo obbligatoria prima di ogni `invoke_subagent`).
-  3. Chiedere *screenshot quote e residuo crediti* a `ripartiamo` / `apri sessione` / `chiudi sessione` e prima di ricerche/task pesanti (unica deroga utente: **`SALTA QUOTE <singolo ID/azione>`**).
+  3. Chiedere *screenshot quote e residuo crediti* a `APRI SESSIONE` / `CHIUDI SESSIONE` e prima di ricerche/task pesanti (unica deroga utente: **`SALTA QUOTE <azione>`**).
 - **Blocco `[HANDOFF]` standard (copia-incolla per nuova chat):**
 ```text
 [HANDOFF] branch=<branch-attivo> | commit=<hash> | modello=Gemini Helium (Low)

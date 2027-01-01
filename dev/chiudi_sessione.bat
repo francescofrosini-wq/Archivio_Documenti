@@ -91,7 +91,7 @@ echo   1. Se hai lavorato sui dati aziendali reali nell'app:
 echo      Impostazioni e Sync -^> Esporta / Invia aggiornamenti ^(attendi Dropbox^).
 echo   2. Se sopra compaiono file modificati o commit non caricati:
 echo      chiedi ad Antigravity di fare commit e push su GitHub.
-echo   3. In chat scrivi: chiudi sessione
+echo   3. In chat scrivi: CHIUDI SESSIONE
 echo      ^(aggiorna Passaggio PC in STATO_CORRENTE.md e verifica quote/ricerche^).
 echo   4. Sull'altro PC lancia: dev\inizia_sessione.bat
 echo      ^(rileva software, librerie e versione GLOBAL_GEMINI.md!^)

@@ -2,46 +2,44 @@
 
 > **Unica lavagna viva del progetto** (sempre sovrascritta, mai un diario storico; memo informativo non fidato — non sostituisce output reali di tool o gate utente).
 > All'apertura di ogni nuova chat operativa (o cambio PC Casa ↔ Ufficio), l'assistente legge subito questo file.
-> Per riprendere basta scrivere: **`ripartiamo`**. Per mettere in pausa: **`pausa`**.
+> Per avviare o riprendere una sessione basta scrivere: **`APRI SESSIONE`**. Per preparare la chiusura: **`CHIUDI SESSIONE`**.
 
 ---
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `c1c0162` *(tag `v0.1.5` su `79b79b3`; modifiche locali non committate: Blocco 3a `test_file_size_ratchet.py` + `file_size_baseline.json` + `DEV-17` in `docs/idee_e_promemoria.md` + `STATO_CORRENTE.md`)*
-- **Azioni extra fuori Git:** Copiare GLOBAL_GEMINI.md v2027-01-01.2 in ~/.gemini/GEMINI.md sull'altro PC (con .bak e check_ambiente.py --verifica).
+- **Branch / Commit:** `feat/sync-cifrato` / `97914fc` *(modifiche locali non committate: Blocco G1 governance — `GLOBAL_GEMINI.md` `v2027-01-01.3`, `flusso_rilascio_e_sessioni.md`, `regole_sviluppo_standard.md`, `AGENTS.md`, `piano_b.md`, allineamento `APRI SESSIONE`/`CHIUDI SESSIONE`)*
+- **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a `v2027-01-01.3` (con `.bak` e `check_ambiente.py --verifica` exit `0`). Sull'altro PC: copiare `GLOBAL_GEMINI.md` `v2027-01-01.3` in `~/.gemini/GEMINI.md` (con `.bak` e `check_ambiente.py --verifica`).
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 13:19` (`CASA` — **Chiuso Blocco 3a governance: ratchet righe portabile; fermo prima di commit/push; `DEV-17` annotato**)
+- **Aggiornato:** `2027-01-01 14:40` (`CASA` — **Chiuso Blocco G1 governance; fermo al punto di revisione prima di Blocco G2 e commit**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 11:40` — Gemini: settimanale `18%` [reset `11h 28m`], 5h `88%` [reset `32m`]; Claude/GPT: settimanale `37%` [reset `2d 7h`], 5h `100%`; crediti overages OFF)*
-- **Ambiente & Test (`CASA` `2027-01-01`):** `test_file_size_ratchet.py`: **`10 passed in 1.75s`** (`373` righe) · `Ruff` su test ratchet: **`All checks passed!`** · `--dry-run` baseline: **invariata (`35` voci, `0` aumenti)** · suite precedente: `check_frontend_js.py` `18/18 OK`, `pytest` `220 passed, 1 warning`.
+- **Ambiente & Test (`CASA` `2027-01-01`):** `pytest -q`: **`230 passed, 1 warning`** · `ruff check .`: **`All checks passed!`** · `check_ambiente.py --verifica`: **`exit 0` (`v2027-01-01.3`)**
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
-- **Modello consigliato per prossimo blocco:** **`Gemini Helium (Medium)`** per discutere `MIG-24` (Cestino), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot), `DEV-15` (sistema informativo cliente) oppure fase 2 `MIG-21b` (modelli XML/XSL).
+- **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per revisione Blocco G1 o esecuzione **Blocco G2** (lucchetti automatici `.agents/` + test).
 
 ---
 
 ## ✅ Chiuso / Diagnosi fatta (`2027-01-01` — `CASA`)
-- **`de3b3a0`:** `MIG-19` (estrazione `.zip` sicura) + `MIG-20` (`METADATI_SDI`, precontrollo incrementale, `Tipo file`) + nota `MIG-23`.
-- **`518d92a`:** `MIG-14` (`POSTICIPATO` / `⏭ Posticipa` / `▶ Rimetti in coda`) + banner ultimo esito coda dopo `Ctrl+F5` (`MIG-23`).
-- **`3b2ed12`:** `MIG-21` core (preview HTML FatturaPA `.xml`/`.p7m` con CSP) + `MIG-22` (striscia stato chiara, `Bobina` condizionale, Tab rapidi `/documenti`).
-- **`8de2ee8`:** allineati [CRUSCOTTO_GLOBALE.md](CRUSCOTTO_GLOBALE.md) e [STATO_CORRENTE.md](STATO_CORRENTE.md) a `v0.1.5`.
-- **`ba179ee`:** auto-lock XML/P7M valido `OK` + tasti separati `🖨️ Stampa` / `↗` + riquadro verde **`✅ Elaborato subito in locale`** con link diretti in `/ingresso` + promemoria **`DEV-13`** (*"costo AI zero"* da ripulire pre-Beta).
-- **`51bff0e`:** banner giallo solo a video per XML modificato (`no-print`), `Annulla`/`Salva` disabilitati se `isDirty === false`, `🔒 Blocca` / `🔒 Salva e blocca`, frecce basse `◀`/`▶`, cestino `🗑️` su riga `/documenti` + promemoria **`DEV-14`**.
-- **Blocco `DEV-14` (`2027-01-01`):** Undo/Redo puntuale locale (`200` passi, icone SVG `↺`/`↻`, `Ctrl+Z`/`Ctrl+Y`, listener `#righeTbody` unici), footer riordinato (`↺ ↻ | Salva | Blocca | ◀ ▶` con `min-width` fisso su `#btnSaveAndLock`), toast spostati in alto a destra (`pointer-events: none`), stampa XML in nuova scheda, conferma `acknowledge_notes` unificata ed esplicita su `🔒 Blocca` / `🔒 Salva e blocca`, rimosso falso `motivo_revisione` sulle FatturePA `OK` (con retrocompatibilità backend/frontend per doc già importati), preservata cronologia `↺`/`↻` dopo `💾 Salva`.
-- **Nuovi promemoria annotati:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (salvataggio automatico / bozze anti-crash a livello di progetto), `MIG-26` (UX `Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente), **`DEV-17`** (proteggere `excluded_files`/`excluded_dirs` in `file_size_baseline.json` con parere `COM-21`).
-- **Blocco 3a governance (`2027-01-01`, non ancora committato):** `tests/test_file_size_ratchet.py` (`373` righe, portabile, scansione da radice, `excluded_files`/`excluded_dirs` dal JSON, controllo rosso `0` file + test dedicato, skip dirs tecniche fisse) e `tests/file_size_baseline.json` (rimossa `scanned_dirs`, aggiunta `excluded_dirs: []`, `35` voci invariate). Verifiche `ruff`, `pytest` (`10 passed`), `--dry-run` verdi.
+- **`97914fc`:** Blocco 3a governance chiuso (`test_file_size_ratchet.py` portabile + `file_size_baseline.json` + promemoria `DEV-17`).
+- **Blocco G1 governance (locale, non committato):**
+  - `docs/governance/GLOBAL_GEMINI.md` aggiornato a `v2027-01-01.3` con **Tabella comandi unica** (9 comandi MAIUSCOLI da soli su una riga + regole `SEGUE`/`FINE`/`STOP`), promemoria `STATO_CORRENTE.md` post `commit+push` e verifica reale all'`APRI SESSIONE`, sezione **Revisore esterno** (`RUOLO REVISORE`) e **Flusso test del revisore** con 4 fermate obbligatorie.
+  - Backup `~/.gemini/GEMINI.md.bak` e copia in `~/.gemini/GEMINI.md`, con `check_ambiente.py --verifica` (`exit 0`).
+  - `docs/governance/flusso_rilascio_e_sessioni.md` e `docs/governance/regole_sviluppo_standard.md` aggiornati (`COM-21` semplificato alle sole 7 verifiche fisse senza lotti/KB obbligatori, nessuna duplicazione tabella comandi).
+  - Creati `AGENTS.md` e `docs/governance/piano_b.md` (ordine `a` → `b` → `c` in linguaggio da ufficio, zero console).
+  - Sostituiti i vecchi comandi di sessione minuscoli con `APRI SESSIONE`/`CHIUDI SESSIONE` in tutti i documenti e script attivi (`GEMINI.md`, `STATO_CORRENTE.md`, `template_STATO_CORRENTE.md`, `procedura_casa_ufficio.md`, `coda_ricerche.md`, `dev/inizia_sessione.bat`, `dev/chiudi_sessione.bat`).
 
 ---
 
 ## ⏳ Da fare ora
-1. **Commit/push Blocco 3a (in pausa):** confermare se committare/pushare `tests/test_file_size_ratchet.py`, `tests/file_size_baseline.json`, `docs/idee_e_promemoria.md` (`DEV-17`) e `STATO_CORRENTE.md` — e se replicare il test negli altri progetti.
+1. **Revisione Blocco G1 + eventuale commit**, poi **Blocco G2** (lucchetti automatici `.agents/` + test, modello `High`) e **Blocco G3** (ricevuta di revisione obbligatoria + `tests/accettazione/`).
 2. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
 3. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
-4. **Prima del rilascio / merge principale:** audit **`COM-21`** (contesto fresco, modello minimo richiesto).
+4. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`).
 
 ---
 
@@ -49,4 +47,4 @@
 1. **`MIG-25` (congelato in attesa di risposta):**
    - `settings_view.js`: lista bianca esplicita dei soli campi non sensibili (consigliata) vs regex `SENSITIVE_KEY_RE`?
    - Confermare se includere verifica browser `DEV 8766` di `T25-03` (`Ripristina bozza` + Undo/Redo) e `T25-06` (conflitto `updated_at`) prima di `AUTORIZZO`.
-2. **A seguire nella sequenza `MIG`:** `MIG-26b`, `MIG-21b`, `MIG-23`, poi `DEV-15`.
+2. **A seguire dopo G1–G3:** decidere se portare `3a` + `G1–G3` su `main` (cherry-pick), poi allineare `Archivio_BackOffice` (`3b`) e `Rapportini` (`3c`).

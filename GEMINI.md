@@ -1,8 +1,9 @@
 # Contratto e Regole Inviolabili — Archivio Documenti Pro (Nuova Serie v0.x → v1.0)
 
-> **File compatto caricato ad ogni turno.** Regole universali multi-progetto e i **3 gate esatti** (`AUTORIZZO`, `SALTA QUOTE`, `ACCETTO AUDIT RIDOTTO`) vivono in [GLOBAL_GEMINI.md](docs/governance/GLOBAL_GEMINI.md) (copiato in `%USERPROFILE%\.gemini\GEMINI.md`):
+> **File compatto caricato ad ogni turno.** Regole universali multi-progetto, **Tabella comandi unica** (`AUTORIZZO`, `SALTA QUOTE`, `ACCETTO AUDIT RIDOTTO`, `APRI SESSIONE`, `CHIUDI SESSIONE`, `SEGUE`, `FINE`, `STOP`, `RUOLO REVISORE`) e flusso **Revisore esterno** vivono in [GLOBAL_GEMINI.md](docs/governance/GLOBAL_GEMINI.md) (copiato in `%USERPROFILE%\.gemini\GEMINI.md`):
 > - [regole_sviluppo_standard.md](docs/governance/regole_sviluppo_standard.md) — governance riusabile (tabella unica modelli, `--dry-run`, gate quote, *Poka-Yoke*, Quality Gate, dipendenze/VEX, batch/Inno Setup).
-> - [flusso_rilascio_e_sessioni.md](docs/governance/flusso_rilascio_e_sessioni.md) — procedure operative (*Tagliando Note*, Check Specchio, `apri`/`chiudi sessione`, `COM-21` a lotti + verifica log).
+> - [flusso_rilascio_e_sessioni.md](docs/governance/flusso_rilascio_e_sessioni.md) — procedure operative (*Tagliando Note*, Check Specchio, `APRI SESSIONE`/`CHIUDI SESSIONE`, pre-controllo `COM-21` e flusso revisore esterno).
+> - [piano_b.md](docs/governance/piano_b.md) — continuità revisore se mancano modelli alternativi.
 > - [template_STATO_CORRENTE.md](docs/governance/template_STATO_CORRENTE.md) — modello standard per nuovi progetti.
 
 ## 1. Obiettivo, Ambiente e Distribuzione
@@ -29,7 +30,7 @@ Ogni regola va applicata **in codice deterministico** e coperta da **test automa
 12. ***Poka-Yoke* (specifica di progetto):** disabilitare azioni incoerenti (es. export gestionale di doc in `SQUADRATURA` o `DA_REVISIONARE`), protezioni anti-doppione/doppio clic, linguaggio 100% da ufficio, flussi `1 → 2 → 3`. **Check `[✓]` attivo di default SOLO su liste operative di righe/articoli già validate** (import/export/cantieri/magazzino); **sempre disattivato di default** su azioni distruttive, salvataggio segreti/DPAPI, invii esterni di file/dati e consensi privacy/telemetria.
 
 ## 4. Vincoli di Rilascio, Batch e Dipendenze (dettagli in `docs/governance/`)
-- **Quality Gate & Release:** patch `x.y.Z` ammesse per chiudere bug/collaudi; salto minor `x.Y.0` bloccato finché la serie `x.(Y-1).*` non ha tutti i test automatici e reali in `✅ PASS` (derogabile solo da decisione esplicita dell'utente approvata con **`AUTORIZZO`**, data e scadenza — mai auto-scritta in `STATO_CORRENTE.md`). Separatamente, **`ACCETTO AUDIT RIDOTTO <audit/lotto>`** riduce solo il modello minimo del singolo audit `COM-21` (non sblocca mai test rossi o mancanti). A chiusura release rigenerare `docs/mappa_moduli.md` e `dev/cruscotto_note.html`.
+- **Quality Gate & Release:** patch `x.y.Z` ammesse per chiudere bug/collaudi; salto minor `x.Y.0` bloccato finché la serie `x.(Y-1).*` non ha tutti i test automatici e reali in `✅ PASS` (derogabile solo da decisione esplicita dell'utente approvata con **`AUTORIZZO`**, data e scadenza — mai auto-scritta in `STATO_CORRENTE.md`). Separatamente, **`ACCETTO AUDIT RIDOTTO <lotto>`** riduce solo il modello minimo del singolo pre-controllo `COM-21` (non sblocca mai test rossi o mancanti). A chiusura release rigenerare `docs/mappa_moduli.md` e `dev/cruscotto_note.html`.
 - **Riferimenti di progetto:** tabella di marcia Beta `COM-07`, Doppio Controllo `COM-21`, Sync Zero-Knowledge `COM-36`, registro note `dev/cruscotto_note.py`.
 - **Batch Windows & Installer:** solo `goto`/subroutine nei `.bat`/`.cmd` (`tests/test_windows_batch_safety.py`); vietati installer auto-estraenti `.bat`/`.cmd`, solo Inno Setup `.exe`.
 - **Dipendenze & CVE:** ogni libreria importata direttamente deve essere esplicitata in `requirements.txt`; ogni CVE aperta su `pip-audit` va classificata VEX (`NON_SFRUTTABILE` / `MITIGATA` / `SFRUTTABILE`) prima del rilascio successivo.
