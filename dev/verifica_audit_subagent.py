@@ -56,6 +56,7 @@ _ALWAYS_MUTATING_TOOLS = {
     "delete_file",
 }
 _SHELL_TOOLS = {"run_command"}
+_UNVERIFIED_DELEGATION_TOOLS = {"run_workflow", "swarm"}
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 
 _SHOWING_LINES_RE = re.compile(r"^Showing lines\s+(\d+)-(\d+)\s+of\s+(\d+)\b", re.MULTILINE)
@@ -222,6 +223,23 @@ def _split_nul_paths(raw: str) -> List[str]:
     return [item for item in raw.split("\0") if item]
 
 
+def _run_git_cmd(git_exe: str, git_args: Sequence[str], project_root: Path, err_label: str) -> str:
+    res = subprocess.run(
+        [git_exe, *git_args],
+        cwd=str(project_root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+        check=False,
+    )
+    if res.returncode != 0:
+        detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+        raise RuntimeError(f"{err_label}: {detail}")
+    return res.stdout
+
+
 def _collect_git_diff_details(
     base_ref: str,
     project_root: Path,
@@ -234,92 +252,40 @@ def _collect_git_diff_details(
     git_exe = find_git_exe()
 
     try:
-        verify = subprocess.run(
-            [git_exe, "rev-parse", "--verify", "--end-of-options", f"{cleaned_ref}^{{commit}}"],
-            cwd=str(project_root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15,
-            check=False,
+        _run_git_cmd(
+            git_exe,
+            ["rev-parse", "--verify", "--end-of-options", f"{cleaned_ref}^{{commit}}"],
+            project_root,
+            f"Ref Git inesistente '{cleaned_ref}'",
         )
-        if verify.returncode != 0:
-            detail = verify.stderr.strip() or verify.stdout.strip() or f"exit {verify.returncode}"
-            raise RuntimeError(f"Ref Git inesistente '{cleaned_ref}': {detail}")
-
         diff_target = cleaned_ref if include_working_tree else f"{cleaned_ref}...HEAD"
-        res = subprocess.run(
-            [
+        files = _split_nul_paths(
+            _run_git_cmd(
                 git_exe,
-                "-c",
-                "core.quotepath=false",
-                "diff",
-                "-z",
-                "--name-only",
-                "--diff-filter=ACMRT",
-                diff_target,
-            ],
-            cwd=str(project_root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15,
-            check=False,
-        )
-        if res.returncode != 0:
-            detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
-            raise RuntimeError(f"git diff fallito per '{cleaned_ref}': {detail}")
-        files = _split_nul_paths(res.stdout)
-
-        del_res = subprocess.run(
-            [
-                git_exe,
-                "-c",
-                "core.quotepath=false",
-                "diff",
-                "-z",
-                "--name-only",
-                "--diff-filter=D",
-                diff_target,
-            ],
-            cwd=str(project_root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15,
-            check=False,
-        )
-        if del_res.returncode != 0:
-            detail = del_res.stderr.strip() or del_res.stdout.strip() or f"exit {del_res.returncode}"
-            raise RuntimeError(f"git diff (deleted) fallito per '{cleaned_ref}': {detail}")
-        deleted_files = _split_nul_paths(del_res.stdout)
-
-        if include_working_tree:
-            untracked = subprocess.run(
-                [
-                    git_exe,
-                    "-c",
-                    "core.quotepath=false",
-                    "ls-files",
-                    "-z",
-                    "--others",
-                    "--exclude-standard",
-                ],
-                cwd=str(project_root),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=15,
-                check=False,
+                ["-c", "core.quotepath=false", "diff", "-z", "--name-only", "--diff-filter=ACMRT", diff_target],
+                project_root,
+                f"git diff fallito per '{cleaned_ref}'",
             )
-            if untracked.returncode != 0:
-                detail = untracked.stderr.strip() or untracked.stdout.strip() or f"exit {untracked.returncode}"
-                raise RuntimeError(f"git ls-files (untracked) fallito: {detail}")
-            files.extend(_split_nul_paths(untracked.stdout))
+        )
+        deleted_files = _split_nul_paths(
+            _run_git_cmd(
+                git_exe,
+                ["-c", "core.quotepath=false", "diff", "-z", "--name-only", "--diff-filter=D", diff_target],
+                project_root,
+                f"git diff (deleted) fallito per '{cleaned_ref}'",
+            )
+        )
+        if include_working_tree:
+            files.extend(
+                _split_nul_paths(
+                    _run_git_cmd(
+                        git_exe,
+                        ["-c", "core.quotepath=false", "ls-files", "-z", "--others", "--exclude-standard"],
+                        project_root,
+                        "git ls-files (untracked) fallito",
+                    )
+                )
+            )
     except subprocess.SubprocessError as exc:
         raise RuntimeError(f"Errore/timeout comando git per '{cleaned_ref}': {exc}") from exc
 
@@ -438,6 +404,7 @@ def inspect_transcript(
     insufficient_models: List[str] = []
     child_ids: List[str] = []
     mutating_tools: List[str] = []
+    unverified_delegation_tools: List[str] = []
     shell_commands_count = 0
     saw_call_id = False
     saw_no_call_id = False
@@ -563,6 +530,11 @@ def inspect_transcript(
                     cid_low = cid.lower()
                     if cid_low not in child_ids:
                         child_ids.append(cid_low)
+                continue
+
+            if tc_name in _UNVERIFIED_DELEGATION_TOOLS:
+                if tc_name not in unverified_delegation_tools:
+                    unverified_delegation_tools.append(tc_name)
                 continue
 
             if tc_name != "read_file":
@@ -739,6 +711,9 @@ def inspect_transcript(
         reasons.append(f"Rilevati {correlation_errors} errori di correlazione chiamata/risposta tool.")
     if mutating_tools:
         reasons.append(f"Tool mutanti o shell rilevati durante audit sola-lettura: {', '.join(sorted(mutating_tools))}.")
+    if unverified_delegation_tools:
+        tools_str = ", ".join(sorted(unverified_delegation_tools))
+        reasons.append(f"Tool di delega non verificabili rilevati ({tools_str}): esito fail-closed INVALIDO.")
     if insufficient_models:
         uniq_bad = sorted(set(insufficient_models))
         reasons.append(f"Modello sotto soglia ({min_model}) o ambiguo/non riconosciuto rilevato in: {', '.join(uniq_bad)}.")
@@ -765,6 +740,7 @@ def inspect_transcript(
         "correlation_errors": correlation_errors,
         "correlation_mode": correlation_mode,
         "mutating_tools": sorted(mutating_tools),
+        "unverified_delegation_tools": sorted(unverified_delegation_tools),
         "shell_commands_count": shell_commands_count,
         "models_unique": sorted(set(models_seen)),
         "insufficient_models": sorted(set(insufficient_models)),
@@ -802,6 +778,8 @@ def _print_report(result: Dict[str, Any]) -> None:
         print(f"[INFO] Comandi shell (run_command) rilevati: {result['shell_commands_count']} ({note}).")
     if result.get("mutating_tools"):
         print(f"Tool mutanti rilevati: {', '.join(result['mutating_tools'])}")
+    if result.get("unverified_delegation_tools"):
+        print(f"Tool di delega non verificabili: {', '.join(result['unverified_delegation_tools'])}")
     if result["malformed_lines"]:
         print(f"Righe JSON malformate: {result['malformed_lines']}")
     if result["correlation_errors"]:
@@ -815,12 +793,7 @@ def _print_report(result: Dict[str, Any]) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Verifica meccanica in sola lettura di un audit COM-21.")
     parser.add_argument("transcript", help="Percorso di transcript_full.jsonl (o transcript.jsonl).")
-    parser.add_argument(
-        "--min-model",
-        required=True,
-        choices=["high", "xhigh"],
-        help="Livello minimo richiesto per COM-21 (high ordinario, xhigh critico).",
-    )
+    parser.add_argument("--min-model", required=True, choices=["high", "xhigh"], help="Livello minimo richiesto (high/xhigh).")
     src_group = parser.add_mutually_exclusive_group(required=True)
     src_group.add_argument("--expected-files", nargs="+", help="Elenco esplicito dei file da verificare come letti interi.")
     src_group.add_argument("--git-diff-base", help="Ref Git base per calcolare i file modificati (inclusi staged/unstaged/untracked).")
@@ -828,8 +801,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--allow-missing-child-logs", action="store_true", help="Non fallire se il log di un subagent figlio e' assente.")
     parser.add_argument("--allow-compact-log", action="store_true", help="Consente fallback a transcript.jsonl se transcript_full.jsonl e' 0 byte.")
     parser.add_argument("--skip-binary", action="store_true", help="Esclude file binari (con byte NUL) dalla verifica read_file.")
-    parser.add_argument("--allow-shell", action="store_true", help="Consente run_command (es. subagent research in sandbox sola-lettura), mantenendo bloccati i tool di scrittura.")
-    parser.add_argument("--project-root", default=str(Path(__file__).resolve().parent.parent), help="Radice repository per normalizzare i percorsi.")
+    parser.add_argument("--allow-shell", action="store_true", help="Consente run_command in sandbox sola-lettura, bloccando i tool di scrittura.")
+    parser.add_argument("--project-root", default=str(Path(__file__).resolve().parent.parent), help="Radice repository.")
     parser.add_argument("--json", action="store_true", help="Output JSON.")
     args = parser.parse_args(argv)
 

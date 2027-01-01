@@ -8,13 +8,13 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `97914fc` *(modifiche locali non committate: Blocco G1 governance — `GLOBAL_GEMINI.md` `v2027-01-01.3`, `flusso_rilascio_e_sessioni.md`, `regole_sviluppo_standard.md`, `AGENTS.md`, `piano_b.md`, allineamento `APRI SESSIONE`/`CHIUDI SESSIONE`)*
+- **Branch / Commit:** `feat/sync-cifrato` / `fc2f176` *(pushato su `origin/feat/sync-cifrato`; aggiornamento locale pendente di `STATO_CORRENTE.md`)*
 - **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a `v2027-01-01.3` (con `.bak` e `check_ambiente.py --verifica` exit `0`). Sull'altro PC: copiare `GLOBAL_GEMINI.md` `v2027-01-01.3` in `~/.gemini/GEMINI.md` (con `.bak` e `check_ambiente.py --verifica`).
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 14:40` (`CASA` — **Chiuso Blocco G1 governance; fermo al punto di revisione prima di Blocco G2 e commit**)
+- **Aggiornato:** `2027-01-01 15:02` (`CASA` — **Chiuso e pushato Blocco G1 (`fc2f176` su `origin/feat/sync-cifrato`); pronto per Blocco G2**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 11:40` — Gemini: settimanale `18%` [reset `11h 28m`], 5h `88%` [reset `32m`]; Claude/GPT: settimanale `37%` [reset `2d 7h`], 5h `100%`; crediti overages OFF)*
@@ -26,7 +26,7 @@
 
 ## ✅ Chiuso / Diagnosi fatta (`2027-01-01` — `CASA`)
 - **`97914fc`:** Blocco 3a governance chiuso (`test_file_size_ratchet.py` portabile + `file_size_baseline.json` + promemoria `DEV-17`).
-- **Blocco G1 governance (locale, non committato):**
+- **`fc2f176` (Blocco G1 governance — pushato su `origin/feat/sync-cifrato`):**
   - `docs/governance/GLOBAL_GEMINI.md` aggiornato a `v2027-01-01.3` con **Tabella comandi unica** (9 comandi MAIUSCOLI da soli su una riga + regole `SEGUE`/`FINE`/`STOP`), promemoria `STATO_CORRENTE.md` post `commit+push` e verifica reale all'`APRI SESSIONE`, sezione **Revisore esterno** (`RUOLO REVISORE`) e **Flusso test del revisore** con 4 fermate obbligatorie.
   - Backup `~/.gemini/GEMINI.md.bak` e copia in `~/.gemini/GEMINI.md`, con `check_ambiente.py --verifica` (`exit 0`).
   - `docs/governance/flusso_rilascio_e_sessioni.md` e `docs/governance/regole_sviluppo_standard.md` aggiornati (`COM-21` semplificato alle sole 7 verifiche fisse senza lotti/KB obbligatori, nessuna duplicazione tabella comandi).
@@ -36,7 +36,7 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Revisione Blocco G1 + eventuale commit**, poi **Blocco G2** (lucchetti automatici `.agents/` + test, modello `High`) e **Blocco G3** (ricevuta di revisione obbligatoria + `tests/accettazione/`).
+1. **Blocco G2** (lucchetti automatici `.agents/` + test, modello `High`), seguito da **Blocco G3** (ricevuta di revisione obbligatoria + `tests/accettazione/`).
 2. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
 3. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
 4. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`).

@@ -1,0 +1,57 @@
+{
+  "comandi-sessione": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python -B hook_session_start.py",
+        "timeout": 10
+      }
+    ]
+  },
+  "lucchetto-strumenti": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file|delete_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B hook_pre_tool_use.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "invoke_subagent|run_workflow|swarm",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B hook_pre_tool_use.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B hook_pre_tool_use.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "lucchetto-messaggi": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python -B hook_pre_invocation.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
