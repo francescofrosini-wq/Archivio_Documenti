@@ -8,17 +8,17 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `35c25ca` *(pushato su `origin/feat/sync-cifrato`)*
-- **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a **`v2027-01-01.5`** (backup `.bak`, `check_ambiente.py --verifica` exit `0`). Su `UFFICIO`: (1) copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica`); (2) spegnere la **telemetria** (`OFF`).
+- **Branch / Commit:** `feat/sync-cifrato` / `9ab9165` *(pushato su `origin/feat/sync-cifrato`)*
+- **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a **`v2027-01-01.5`** (backup `.bak`) e pre-commit attivo (`core.hooksPath=.githooks`, `check_ambiente.py --verifica` exit `0`). Su `UFFICIO`: (1) copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica`); (2) spegnere la **telemetria** (`OFF`); (3) lanciare `python dev/controllo_commit.py --installa` (simulazione) e poi `--installa --write`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 18:22` (`CASA` — **Chiusa sessione dopo micro-fix R1; prossimo passo: progettare Kit postazione**)
+- **Aggiornato:** `2027-01-01 19:43` (`CASA` — **Chiuso e pushato blocco C1+C1b controllo pre-commit e lucchetti `deny`; prossimo passo: progettare Kit postazione**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`🟢 VERDE`** *(rilevazione `2027-01-01 18:57` — Piano `Google AI Ultra`; Gemini: settimanale `99%` [reset `6d 23h`], 5h `99%` [reset `4h 58m`]; Claude/GPT: settimanale `100%`, 5h `100%`; crediti AI: `1708`, overages da verificare manualmente [pallino a destra])*
-- **Ambiente & Test (`CASA` `2027-01-01 18:19`):** `pytest -q`: **`360 passed, 1 warning`** · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · `check_ambiente.py --verifica`: **`exit 0` (`v2027-01-01.5`)**
+- **Ambiente & Test (`CASA` `2027-01-01 19:42`):** `pytest -q` (via pre-commit reale): **`413 passed, 1 warning`** · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · `check_ambiente.py --verifica`: **`exit 0` (`v2027-01-01.5`, pre-commit attivo)**
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per progettazione kit postazione (criteri d'ufficio con il revisore prima del codice) e riallineamento `~/.gemini/GEMINI.md` (`v2027-01-01.5`).
 
@@ -42,6 +42,11 @@
   - `dev/chiudi_sessione.bat`: controlli `git status --porcelain` e `git log @{u}..HEAD --oneline` con esito `PUOI SPEGNERE` solo se tutto verde, salvato e inviato (altrimenti `NON SPEGNERE` exit `1`); rimossi `--snapshot`/`--aggiorna-lock` e `report_tempi_risorse.py` (resta backup serale Cassaforte).
   - `GLOBAL_GEMINI.md` (`v2027-01-01.5`), `regole_sviluppo_standard.md` (§2.3), `flusso_rilascio_e_sessioni.md`: `STATO_CORRENTE.md` aggiornata (con `AUTORIZZO`) e salvata subito con un proprio `commit + push`; `report_tempi_risorse.py` lanciato dalla chat prima del commit finale.
   - Chiusa revisione R1 con `tests/accettazione/test_accettazione_r1_micro_postazione.py` (`11 passed`) e ricevuta verde in `docs/revisioni/ricevuta_R1_micro_postazione_2027-01-01.md` (Claude Opus High).
+
+- **`9ab9165` (Blocco C1+C1b controllo pre-commit e lucchetti `deny` — pushato su `origin/feat/sync-cifrato`):**
+  - Creati `.githooks/pre-commit` (LF, fail-closed), `dev/controllo_commit.py` (`test`, `ruff`, `segreti`, `--installa` `--dry-run`/`--write`) e `.agents/commit_guard.py` (`--no-verify`/`--no-v*`/`-n`, `core.hooksPath`, `remove/rename-section core`, `-EncodedCommand`, `GIT_CONFIG_*`); aggiunto `.githooks/* text eol=lf` in `.gitattributes`.
+  - `.agents/hook_pre_tool_use.py`: eliminati tutti i `force_ask` (solo `deny`); `dev/check_ambiente.py` (`1017` ≤ `1051`): `verifica_controllo_commit(root)` e `exit 25` prioritario su `10` (dopo `15` governance). Aggiornati `regole_sviluppo_standard.md` §2.5/§4 e `tests/test_hooks_lucchetti.py`.
+  - Chiusa revisione C1+C1b con `test_accettazione_c1_controllo_commit.py` + `test_accettazione_c1b_correzioni.py` (`53 passed` fuori sandbox) e ricevuta verde in `docs/revisioni/ricevuta_C1_controllo_commit_2027-01-01.md` (Gemini Helium XHigh); primo commit reale superato con hook attivo (`413 passed`).
 - **Decisioni prese (`2027-01-01` — utente):**
   - **Base versioni:** la decide solo l'utente (comando esplicito + `AUTORIZZO`).
   - **Tappa `T1a-v0.1.1`:** spostata dal `2027-01-05` al **`2027-01-08`** in `CRUSCOTTO_GLOBALE.md` e `docs/obiettivi_progetto.json`.
@@ -50,8 +55,8 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Allineamento locale `~/.gemini/GEMINI.md` su `UFFICIO`:** copiare `docs/governance/GLOBAL_GEMINI.md` `v2027-01-01.5` al prossimo cambio PC (`CASA` già allineato a `exit 0`).
-2. **Kit postazione (strada A, decisa dall'utente):** aprire una chat nuova con **`RUOLO REVISORE`** e scrivere *"progettiamo il kit postazione"*. Punti di partenza in `docs/revisioni/ricevuta_R1_micro_postazione_2027-01-01.md` §4: cruscotto BackOffice che potrebbe *"sporcare"* quel progetto, riuso di `dev/kit_emergenza_pc`, librerie identiche con rimozione degli extra, copia automatica delle regole globali, falso allarme Inno Setup, impronte dei pacchetti.
+1. **Allineamento locale su `UFFICIO`:** copiare `docs/governance/GLOBAL_GEMINI.md` `v2027-01-01.5` in `~/.gemini/GEMINI.md`, spegnere la telemetria (`OFF`) e lanciare `python dev/controllo_commit.py --installa` (simulazione) e poi `--installa --write` (`CASA` già allineato a `exit 0`).
+2. **Kit postazione (strada A, decisa dall'utente):** aprire una chat nuova con **`RUOLO REVISORE`** e scrivere *"progettiamo il kit postazione"*. Punti di partenza in `docs/revisioni/ricevuta_R1_micro_postazione_2027-01-01.md` §4 e `ricevuta_C1_controllo_commit_2027-01-01.md` §4: messaggi chiari per `exit 25` nei `.bat`, cruscotto BackOffice, riuso di `dev/kit_emergenza_pc`, librerie identiche con rimozione extra, copia automatica delle regole globali, falso allarme Inno Setup, impronte pacchetti.
 3. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
 4. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
 5. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`).
