@@ -1,0 +1,32 @@
+#!/bin/sh
+# Controllo automatico eseguito da Git prima di ogni commit.
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+if [ -z "$ROOT" ]; then
+    echo "RIFIUTATO: impossibile individuare la cartella principale del repository." >&2
+    exit 1
+fi
+
+SCRIPT="$ROOT/dev/controllo_commit.py"
+if [ ! -f "$SCRIPT" ]; then
+    echo "RIFIUTATO: file dev/controllo_commit.py mancante nel repository." >&2
+    exit 1
+fi
+
+if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
+    PY="$ROOT/.venv/Scripts/python.exe"
+elif [ -f "$ROOT/.venv/Scripts/python.exe" ]; then
+    PY="$ROOT/.venv/Scripts/python.exe"
+elif [ -x "$ROOT/.venv/bin/python" ]; then
+    PY="$ROOT/.venv/bin/python"
+elif command -v python >/dev/null 2>&1 && python -c "import sys" >/dev/null 2>&1; then
+    PY="python"
+elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+    PY="python3"
+else
+    echo "RIFIUTATO: interprete Python non trovato (.venv o sistema)." >&2
+    exit 1
+fi
+
+"$PY" "$SCRIPT"
+exit $?

@@ -277,7 +277,7 @@ def test_pre_invocation_segue_stop_and_normal() -> None:
     assert res_norm == {"injectSteps": [], "terminationBehavior": ""}
 
 
-def test_run_command_force_ask_and_allow(tmp_path: Path) -> None:
+def test_run_command_deny_and_allow(tmp_path: Path) -> None:
     dev_log = _write_transcript(tmp_path / "dev_transcript.jsonl", "APRI SESSIONE")
     mutating_cmds = [
         "Set-Content foo.txt 'x'",
@@ -297,7 +297,7 @@ def test_run_command_force_ask_and_allow(tmp_path: Path) -> None:
                 "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
             },
         )
-        assert res["decision"] == "force_ask", f"Atteso force_ask per: {cmd}"
+        assert res["decision"] == "deny", f"Atteso deny per: {cmd}"
 
         res_auth = hook_pre_tool_use.evaluate_pre_tool_use(
             {
@@ -339,7 +339,7 @@ def test_shell_guard_and_path_edge_cases(tmp_path: Path) -> None:
         res_dev = hook_pre_tool_use.evaluate_pre_tool_use(
             {"transcriptPath": str(dev_log), "lastUserInput": "Procedi", "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
         )
-        assert res_dev["decision"] == "force_ask", (cmd, res_dev)
+        assert res_dev["decision"] == "deny", (cmd, res_dev)
         res_rev = hook_pre_tool_use.evaluate_pre_tool_use(
             {"transcriptPath": str(rev_log), "lastUserInput": "AUTORIZZO", "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
         )

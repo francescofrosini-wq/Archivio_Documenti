@@ -66,6 +66,7 @@ Gli hook automatici in `.agents/` sono una **rete di sicurezza** contro errori e
 3. **Audit riconosciuto solo dalle parole:** la soglia modello sugli audit dipende dalle parole usate; un audit descritto in forma neutra non attiva il blocco.
 4. **Hook *fail-open*:** per scelta di piattaforma, in caso di errore, interprete mancante o timeout l'azione passa.
 5. **Subagent figli non verificabili:** il comportamento degli hook dentro subagent figli o chat secondarie è non verificabile da qui.
+6. **Controllo pre-commit (`dev/controllo_commit.py` / `.githooks/pre-commit`) e `--no-verify`:** ogni commit esegue automaticamente `pytest -q`, `ruff check .` e `--controllo-segreti` (attivazione con `python dev/controllo_commit.py --installa` in `--dry-run`, `--write` per applicare; verificato da `check_ambiente.py --verifica`). Il lucchetto `.agents/` risponde sempre `deny` (nessun click di conferma) e blocca alle chat AI `--no-verify`, `-n` e modifiche a `core.hooksPath` anche con `AUTORIZZO`; l'aggiramento con `--no-verify` resta tecnicamente possibile solo a un operatore umano diretto da terminale esterno.
 
 **Divieti operativi a copertura dei limiti:**
 - Gli script in `scratch/` devono restare **solo di sola lettura**.
@@ -113,6 +114,7 @@ Mantenere allineati gli strumenti di sviluppo su tutte le postazioni (`.venv` da
 ## 4. Quality Gate, Git & Backup
 
 - **Branch dedicati:** ogni nuova versione/patch parte da un branch dedicato creato dal punto stabile precedente, con commit puliti prima e dopo ogni blocco e tag Git solo a test verdi.
+- **Controllo automatico pre-commit:** `.githooks/pre-commit` richiama `dev/controllo_commit.py` (test, Ruff, anti-segreti) su entrambi i PC (`core.hooksPath=.githooks`, installato via `--installa --write` dopo simulazione `--dry-run`).
 - **Backup dati:** backup automatico SQLite consistente (`backups/`) prima di ogni migrazione schema, import/export Sync o reset DB.
 - **Quality Gate (distinzione patch vs minor):**
   - Nessun task applicativo passa a `FATTO` senza aver eseguito e superato i test automatici locali (veloci, gratuiti, senza chiamate API reali).

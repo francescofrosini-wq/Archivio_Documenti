@@ -62,23 +62,8 @@ GLOBAL_GOVERNANCE_REF = PROJECT_ROOT / "docs" / "governance" / "GLOBAL_GEMINI.md
 GLOBAL_GOVERNANCE_LOCAL = Path.home() / ".gemini" / "GEMINI.md"
 REQUIREMENTS_PATH = PROJECT_ROOT / "requirements.txt"
 DEV_REQUIREMENTS_PATH = PROJECT_ROOT / "dev" / "requirements-dev.txt"
-_FALLBACK_RUNTIME_ROOT_PACKAGES = [
-    "fastapi",
-    "uvicorn",
-    "python-multipart",
-    "google-genai",
-    "pypdf",
-    "pillow",
-    "openpyxl",
-    "pydantic",
-    "cryptography",
-]
-_FALLBACK_DEV_ROOT_PACKAGES = [
-    "pytest",
-    "ruff",
-    "pip-licenses",
-    "pip-audit",
-]
+_FALLBACK_RUNTIME_ROOT_PACKAGES = ["fastapi", "uvicorn", "python-multipart", "google-genai", "pypdf", "pillow", "openpyxl", "pydantic", "cryptography"]
+_FALLBACK_DEV_ROOT_PACKAGES = ["pytest", "ruff", "pip-licenses", "pip-audit"]
 _PEP503_NORMALIZE_RE = re.compile(r"[-_.]+")
 _GOV_VERSION_RE = re.compile(
     r"Governance-Version:\*{0,2}\s*`?([0-9]{4}-[0-9]{2}-[0-9]{2}(?:\.[0-9]+)*)`?(?![0-9A-Za-z._-])"
@@ -151,54 +136,14 @@ DEV_ROOT_PACKAGES = load_dev_root_packages()
 
 # Software di sistema monitorati su entrambi i PC (facilmente ampliabile)
 TRACKED_SYSTEM_SOFTWARE: List[Dict[str, Any]] = [
-    {
-        "key": "python",
-        "label": "Python",
-        "winget_id": "Python.Python.3.14",
-        "registry_match": [],
-    },
-    {
-        "key": "git",
-        "label": "Git",
-        "winget_id": "Git.Git",
-        "registry_match": ["git"],
-    },
-    {
-        "key": "nodejs",
-        "label": "Node.js LTS",
-        "winget_id": "OpenJS.NodeJS.LTS",
-        "registry_match": ["node.js"],
-    },
-    {
-        "key": "inno_setup",
-        "label": "Inno Setup 6",
-        "winget_id": "JRSoftware.InnoSetup",
-        "registry_match": ["inno setup"],
-    },
-    {
-        "key": "vscode",
-        "label": "VS Code",
-        "winget_id": "Microsoft.VisualStudioCode",
-        "registry_match": ["microsoft visual studio code"],
-    },
-    {
-        "key": "dropbox",
-        "label": "Dropbox",
-        "winget_id": "Dropbox.Dropbox",
-        "registry_match": ["dropbox"],
-    },
-    {
-        "key": "roboform",
-        "label": "RoboForm",
-        "winget_id": "SiberSystems.RoboForm",
-        "registry_match": ["roboform"],
-    },
-    {
-        "key": "chrome",
-        "label": "Google Chrome",
-        "winget_id": "Google.Chrome",
-        "registry_match": ["google chrome"],
-    },
+    {"key": "python", "label": "Python", "winget_id": "Python.Python.3.14", "registry_match": []},
+    {"key": "git", "label": "Git", "winget_id": "Git.Git", "registry_match": ["git"]},
+    {"key": "nodejs", "label": "Node.js LTS", "winget_id": "OpenJS.NodeJS.LTS", "registry_match": ["node.js"]},
+    {"key": "inno_setup", "label": "Inno Setup 6", "winget_id": "JRSoftware.InnoSetup", "registry_match": ["inno setup"]},
+    {"key": "vscode", "label": "VS Code", "winget_id": "Microsoft.VisualStudioCode", "registry_match": ["microsoft visual studio code"]},
+    {"key": "dropbox", "label": "Dropbox", "winget_id": "Dropbox.Dropbox", "registry_match": ["dropbox"]},
+    {"key": "roboform", "label": "RoboForm", "winget_id": "SiberSystems.RoboForm", "registry_match": ["roboform"]},
+    {"key": "chrome", "label": "Google Chrome", "winget_id": "Google.Chrome", "registry_match": ["google chrome"]},
 ]
 _ALLOWED_WINGET_IDS = {str(item["winget_id"]) for item in TRACKED_SYSTEM_SOFTWARE}
 
@@ -740,6 +685,37 @@ def _run_winget_upgrade(item: Dict[str, str]) -> bool:
     return False
 
 
+def verifica_controllo_commit(root: Path = PROJECT_ROOT) -> Tuple[bool, str]:
+    """Verifica che .githooks/pre-commit esista (LF, #!/bin/sh) e core.hooksPath sia .githooks."""
+    hook = root / ".githooks" / "pre-commit"
+    if not hook.is_file():
+        return False, "[DA RIALLINEARE] File .githooks/pre-commit mancante nel repository."
+    try:
+        raw = hook.read_bytes()
+    except OSError as exc:
+        return False, f"[DA RIALLINEARE] Impossibile leggere .githooks/pre-commit ({exc})."
+    if b"\r\n" in raw or not raw.startswith(b"#!/bin/sh"):
+        return False, "[DA RIALLINEARE] .githooks/pre-commit non valido (richiesti '#!/bin/sh' e fine riga LF)."
+    git_exe = find_git_exe()
+    if not git_exe:
+        return False, "[DA RIALLINEARE] Git non trovato: impossibile verificare core.hooksPath."
+    try:
+        proc = subprocess.run(
+            [git_exe, "config", "--get", "core.hooksPath"],
+            cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return False, f"[DA RIALLINEARE] Errore verifica core.hooksPath ({exc})."
+    val = proc.stdout.strip().replace("\\", "/").rstrip("/")
+    if proc.returncode != 0 or val != ".githooks":
+        return (
+            False,
+            f"[DA RIALLINEARE] Controllo pre-commit non attivo (core.hooksPath={val or 'vuoto'}). "
+            "Lancia: python dev/controllo_commit.py --installa --write",
+        )
+    return True, "[OK] Controllo automatico pre-commit attivo (.githooks/pre-commit)."
+
+
 def _print_governance_result() -> bool:
     gov_ok, gov_msg, show_copy_hint = _check_global_governance_detail()
     print(gov_msg)
@@ -749,6 +725,12 @@ def _print_governance_result() -> bool:
             "docs\\governance\\GLOBAL_GEMINI.md in %USERPROFILE%\\.gemini\\GEMINI.md"
         )
     return gov_ok
+
+
+def _print_commit_guard_result() -> bool:
+    ok, msg = verifica_controllo_commit(PROJECT_ROOT)
+    print(msg)
+    return ok
 
 
 def cmd_verify(interactive: bool) -> int:
@@ -764,10 +746,11 @@ def cmd_verify(interactive: bool) -> int:
     if not manifest_exists and not manifest_corrupt:
         print("[INFO] File dev/ambiente_versioni.json non ancora presente: salto confronto software.")
         gov_ok = _print_governance_result()
+        commit_ok = _print_commit_guard_result()
         if not gov_ok:
             print("[ATTENZIONE] Governance globale non allineata o non verificabile (exit code 15).")
             return 15
-        return 0
+        return 0 if commit_ok else 25
 
     if not manifest_corrupt:
         try:
@@ -781,6 +764,7 @@ def cmd_verify(interactive: bool) -> int:
 
     if manifest_corrupt or ref is None:
         gov_ok = _print_governance_result()
+        _print_commit_guard_result()
         if not gov_ok:
             print("[ATTENZIONE] Governance globale non allineata o non verificabile (exit code 15).")
             return 15
@@ -855,11 +839,15 @@ def cmd_verify(interactive: bool) -> int:
                 print(f"[INFO] Tool dev '{tool_name}': locale={local_tv} < snapshot={ref_tv}.")
 
     gov_ok = _print_governance_result()
+    commit_ok = _print_commit_guard_result()
 
     if not outdated:
         if not gov_ok:
             print("[ATTENZIONE] Governance globale non allineata o non verificabile (exit code 15).")
             return 15
+        if not commit_ok:
+            print("[ATTENZIONE] Controllo automatico pre-commit non attivo (exit code 25).")
+            return 25
         print("[OK] Tutti i programmi principali di questo PC sono allineati o piu' recenti.")
         return 0
 
@@ -868,7 +856,12 @@ def cmd_verify(interactive: bool) -> int:
         print(f"   - {item['label']} (winget ID: {item['winget_id']})")
 
     if not interactive:
-        return 10 if gov_ok else 15
+        if not gov_ok:
+            return 15
+        if not commit_ok:
+            print("[ATTENZIONE] Controllo automatico pre-commit non attivo (exit code 25).")
+            return 25
+        return 10
 
     try:
         answer = input("\nVuoi aggiornare adesso i programmi segnalati tramite winget? (S/N): ").strip().lower()
@@ -877,7 +870,12 @@ def cmd_verify(interactive: bool) -> int:
 
     if answer not in ("s", "si", "y", "yes"):
         print("[INFO] Aggiornamento rimandato. Puoi comunque proseguire il lavoro.")
-        return 10 if gov_ok else 15
+        if not gov_ok:
+            return 15
+        if not commit_ok:
+            print("[ATTENZIONE] Controllo automatico pre-commit non attivo (exit code 25).")
+            return 25
+        return 10
 
     python_upgraded = False
     for item in outdated:
@@ -896,7 +894,9 @@ def cmd_verify(interactive: bool) -> int:
         return 20
 
     print("\n[OK] Aggiornamento programmi completato. Se Git e' cambiato, riapri la finestra al termine.")
-    return 0 if gov_ok else 15
+    if not gov_ok:
+        return 15
+    return 0 if commit_ok else 25
 
 
 SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
@@ -918,48 +918,14 @@ SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ),
 ]
 FORBIDDEN_EXTENSIONS = {
-    ".db",
-    ".db-wal",
-    ".db-shm",
-    ".sqlite",
-    ".sqlite3",
-    ".sqlite-wal",
-    ".sqlite-shm",
-    ".pfx",
-    ".p12",
-    ".key",
-    ".pem",
-    ".kdbx",
-    ".ppk",
-    ".enc",
-    ".pdf",
-    ".p7m",
-    ".bundle",
+    ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".sqlite-wal", ".sqlite-shm",
+    ".pfx", ".p12", ".key", ".pem", ".kdbx", ".ppk", ".enc", ".pdf", ".p7m", ".bundle",
 }
 SCAN_SKIP_DIRS_ANYWHERE = {".git", ".venv", "__pycache__", ".ruff_cache"}
 SCAN_SKIP_DIRS_ROOT = {"dist", "backups"}
 TEXT_SCAN_EXTS = {
-    ".py",
-    ".js",
-    ".html",
-    ".css",
-    ".md",
-    ".txt",
-    ".json",
-    ".toml",
-    ".bat",
-    ".cmd",
-    ".ps1",
-    ".yml",
-    ".yaml",
-    ".env",
-    ".ini",
-    ".cfg",
-    ".conf",
-    ".xml",
-    ".sql",
-    ".log",
-    ".iss",
+    ".py", ".js", ".html", ".css", ".md", ".txt", ".json", ".toml", ".bat", ".cmd",
+    ".ps1", ".yml", ".yaml", ".env", ".ini", ".cfg", ".conf", ".xml", ".sql", ".log", ".iss",
 }
 MAX_SECRET_SCAN_BYTES = 2 * 1024 * 1024
 

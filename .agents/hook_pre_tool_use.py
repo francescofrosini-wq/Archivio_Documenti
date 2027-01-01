@@ -21,6 +21,7 @@ from hook_common import (
     resolve_rel_path,
     workspace_root,
 )
+from commit_guard import blocks_commit_guard
 from shell_guard import inspect_shell_command
 
 WRITE_TOOLS = frozenset({
@@ -113,6 +114,11 @@ def has_obvious_shell_write(command_line: str) -> bool:
 
 def _check_run_command(payload: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     cmd = str(args.get("CommandLine") or "")
+    if blocks_commit_guard(cmd):
+        return _deny(
+            "Comando bloccato: vietato aggirare il controllo automatico pre-commit "
+            "(--no-verify, -n o modifica di core.hooksPath) anche con AUTORIZZO."
+        )
     has_write, rev_forbidden = inspect_shell_command(cmd)
     role = chat_role(payload)
     if role == "reviewer":
@@ -121,24 +127,19 @@ def _check_run_command(payload: dict[str, Any], args: dict[str, Any]) -> dict[st
         return _allow()
     if role == "unknown":
         if has_write or rev_forbidden:
-            return {
-                "decision": "force_ask",
-                "reason": "Registro chat mancante o illeggibile: conferma utente obbligatoria per comandi con mutazioni.",
-            }
+            return _deny("Comando bloccato (fail-closed): registro chat mancante o illeggibile.")
         return _allow()
     if has_write:
         auth_ok, targets = parse_autorizzo(payload.get("lastUserInput"))
         if auth_ok and targets is None:
             return _allow()
         if auth_ok and targets is not None:
-            return {
-                "decision": "force_ask",
-                "reason": "AUTORIZZO limitato a file specifici non sblocca mutazioni da terminale: conferma obbligatoria.",
-            }
-        return {
-            "decision": "force_ask",
-            "reason": "Comando con scrittura o mutazione evidente senza AUTORIZZO: conferma utente obbligatoria.",
-        }
+            return _deny(
+                "Comando bloccato: AUTORIZZO limitato a file specifici non sblocca mutazioni da terminale."
+            )
+        return _deny(
+            "Comando bloccato: scrittura o mutazione da terminale senza riga esatta AUTORIZZO."
+        )
     return _allow()
 
 
