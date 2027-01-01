@@ -1,10 +1,10 @@
 /* Vista Archivio Documenti: filtri indipendenti per finestra, localizzazione e indicatori 🔒/🔧/💳 */
 
-import { apiJson } from "../api.js";
+import { apiDelete, apiJson } from "../api.js";
 import { applyTextCase, formatLocalDate, formatLocalEuro, formatLocalNumber } from "../formatters.js";
 import { getTabState, setTabState } from "../router.js";
-import { esc, statusBadgeClass, toast } from "../ui_helpers.js";
-import { openInNewWindow } from "../window_sync.js";
+import { esc, showConfirm, statusBadgeClass, toast } from "../ui_helpers.js";
+import { broadcastEvent, openInNewWindow } from "../window_sync.js";
 
 const NUMERIC_SORT = new Set(["id", "totale_calcolato", "squadratura", "imponibile", "totale_dichiarato"]);
 
@@ -253,7 +253,10 @@ function renderDocsRows(ctx) {
         ${Number(d.pagato_al_ritiro || 0) === 1 ? `<span title="Pagato al ritiro" style="margin-left:3px;cursor:help;">💳</span>` : ""}
       </td>
       <td class="hint tech-only">${esc(d.modello_ai || "")}</td>
-      <td><button type="button" class="sm nav-popout" data-pop-doc="${d.id}" title="Apri #${d.id} in nuova finestra">↗</button></td>
+      <td style="white-space:nowrap;">
+        <button type="button" class="sm icon-btn" data-trash-doc="${d.id}" ${d.is_locked ? `disabled title="Documento bloccato: sbloccalo nella scheda per spostarlo nel Cestino"` : `title="Sposta #${d.id} nel Cestino"`} aria-label="Sposta documento #${d.id} nel Cestino">🗑️</button>
+        <button type="button" class="sm nav-popout" data-pop-doc="${d.id}" title="Apri #${d.id} in nuova finestra">↗</button>
+      </td>
     </tr>
   `;
   }).join("") || `<tr><td colspan="11" class="hint" style="text-align:center;padding:22px;">Nessun documento trovato con i filtri attuali.</td></tr>`;
@@ -265,6 +268,23 @@ function renderDocsRows(ctx) {
 
   tb.querySelectorAll("tr[data-doc-id]").forEach((tr) => {
     tr.addEventListener("click", () => ctx.navigate(`/documenti/${tr.dataset.docId}`));
+  });
+  tb.querySelectorAll("[data-trash-doc]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.trashDoc;
+      const ok = await showConfirm("Sposta nel Cestino", `Spostare il documento #${id} nel Cestino recuperabile?`);
+      if (!ok) return;
+      try {
+        await apiDelete(`/api/documents/${id}`);
+        toast(`Documento #${id} spostato nel Cestino 🗑️`);
+        broadcastEvent("DOC_DELETED", { id: Number(id) });
+        if (ctx.refreshStatus) await ctx.refreshStatus();
+        await loadDocumentsTable(ctx);
+      } catch (err) {
+        toast(`Errore eliminazione: ${err.message}`);
+      }
+    });
   });
   tb.querySelectorAll("[data-pop-doc]").forEach((btn) => {
     btn.addEventListener("click", (e) => {

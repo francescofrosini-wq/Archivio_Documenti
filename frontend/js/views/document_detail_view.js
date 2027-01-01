@@ -92,14 +92,24 @@ function updateDirtyIndicator() {
   const modeLbl = document.getElementById("detailModeLabel");
   const dirtyBadge = document.getElementById("dirtyBadge");
   const undoBtn = document.getElementById("btnUndoLocal");
+  const saveBtn = document.getElementById("btnSaveDoc");
+  const lockBtn = document.getElementById("btnSaveAndLock");
   if (dirtyBadge) dirtyBadge.classList.toggle("hidden", !isDirty);
   if (undoBtn) undoBtn.disabled = !isDirty || isReadOnlyMode();
+  if (saveBtn) saveBtn.disabled = !isDirty || isReadOnlyMode();
+  if (lockBtn) {
+    lockBtn.textContent = isDirty ? "🔒 Salva e blocca" : "🔒 Blocca";
+    lockBtn.title = isDirty
+      ? "Salva le modifiche e blocca il documento (Ctrl+Enter)"
+      : "Blocca subito in sola lettura senza salvare modifiche (Ctrl+Enter)";
+  }
   if (strip) {
     strip.classList.toggle("editing", isDirty && !isReadOnlyMode());
     strip.classList.toggle("locked", isReadOnlyMode());
   }
   if (modeLbl) {
-    if (isReadOnlyMode()) modeLbl.textContent = "🔒 Sola lettura";
+    const isXmlDoc = isFatturaPaDoc(activeDoc);
+    if (isReadOnlyMode()) modeLbl.textContent = isXmlDoc ? "🔒 Originale XML bloccato in sola lettura" : "🔒 Sola lettura";
     else if (isDirty) modeLbl.textContent = "✏️ Modifiche non salvate";
     else modeLbl.textContent = "✅ Sbloccato (nessuna modifica)";
   }
@@ -182,6 +192,7 @@ export async function renderDocumentDetailView(root, docId, ctx) {
   showBobinaCol = (d.righe || []).some((r) => String(r.codice_bobina || "").trim().length > 0);
   const showBobinaBtn = showBobinaCol || !["FATTURA", "NOTA_CREDITO"].includes(String(d.tipo_documento || "").toUpperCase());
   const isXmlDoc = isFatturaPaDoc(d);
+  const xmlWasModified = isXmlDoc && activeSnapshots.some((s) => String(s.azione || "").toUpperCase() === "SALVA");
 
   document.title = `#${d.id} ${applyTextCase(d.fornitore || "")} — Archivio Documenti Pro`;
 
@@ -237,6 +248,16 @@ export async function renderDocumentDetailView(root, docId, ctx) {
             <span class="hint">Delta: <strong id="stripDeltaTotal">--</strong></span>
           </div>
         </div>
+
+        ${xmlWasModified ? `
+          <div class="alert-note no-print" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:8px;">
+            <div class="alert-note-msg">
+              <span class="alert-note-ico">⚠️</span>
+              <span class="alert-note-text"><strong>Scheda modificata rispetto all'XML originale</strong> — il file FatturaPA originale SDI è conservato intatto.</span>
+            </div>
+            ${!isReadOnlyMode() && activeSnapshots.length ? `<button type="button" id="btnRestoreSnapshotBanner" class="sm">↩ Ripristina versione prec.</button>` : ""}
+          </div>
+        ` : ""}
 
         ${hasCriticalBanner && motivoStr ? `
           <div id="detailMotivo" class="alert-note ${d.stato === "DA_REVISIONARE" ? "critical" : ""}" style="justify-content:space-between;flex-wrap:wrap;">
@@ -393,12 +414,14 @@ export async function renderDocumentDetailView(root, docId, ctx) {
         ${mismatchRowsCount > 0 ? `<span class="badge warn" title="Passa il mouse sulle righe gialle per leggere il confronto esatto">🟡 ${mismatchRowsCount} rig${mismatchRowsCount === 1 ? "a" : "he"} con scarto</span>` : ""}
       </div>
       <div class="detail-footer-actions">
+        <button type="button" id="btnFooterPrev" class="sm" ${nb.prev_id ? "" : "disabled"} title="${nb.prev_id ? `Documento precedente #${nb.prev_id} (Alt+←)` : "Nessun documento precedente"}">◀ Prec.</button>
+        <button type="button" id="btnFooterNext" class="sm" ${nb.next_id ? "" : "disabled"} title="${nb.next_id ? `Documento successivo #${nb.next_id} (Alt+→)` : "Nessun documento successivo"}">Succ. ▶</button>
+        <span class="nav-sep"></span>
         ${isReadOnlyMode()
           ? `<button type="button" id="btnUnlockDoc" class="sm warn" title="Sblocca per modifica (${getShortcutProfile() === "danea" ? "F2 / Shift+F11" : "F2"})">🔓 Sblocca</button>`
           : `<button type="button" id="btnUndoLocal" class="sm" disabled title="Ripristina valori dell'ultimo salvataggio (Ctrl+Z)">↩ Annulla</button>
-             <button type="button" id="btnSaveDoc" class="sm primary" title="Salva senza chiudere (Ctrl+S)">💾 Salva</button>
-             <button type="button" id="btnSaveAndLock" class="sm ok" title="Salva e chiudi con lucchetto (Ctrl+Enter)">🔒 Salva e chiudi</button>
-             ${nb.next_review_id ? `<button type="button" id="btnSaveAndNextReview" class="sm ok">${esc(saveNextLabel)}</button>` : ""}`
+             <button type="button" id="btnSaveDoc" class="sm primary" disabled title="Salva senza bloccare (Ctrl+S)">💾 Salva</button>
+             <button type="button" id="btnSaveAndLock" class="sm ok" title="Blocca subito in sola lettura senza salvare modifiche (Ctrl+Enter)">🔒 Blocca</button>`
         }
       </div>
     </div>
@@ -715,6 +738,12 @@ function bindDetailEvents(ctx) {
   document.getElementById("btnNavNext")?.addEventListener("click", () => {
     if (activeNeighbors.next_id) ctx.navigate(`/documenti/${activeNeighbors.next_id}`);
   });
+  document.getElementById("btnFooterPrev")?.addEventListener("click", () => {
+    if (activeNeighbors.prev_id) ctx.navigate(`/documenti/${activeNeighbors.prev_id}`);
+  });
+  document.getElementById("btnFooterNext")?.addEventListener("click", () => {
+    if (activeNeighbors.next_id) ctx.navigate(`/documenti/${activeNeighbors.next_id}`);
+  });
   document.getElementById("btnInvertPdf")?.addEventListener("click", () => {
     const split = document.getElementById("detailSplit");
     const nextLeft = !split?.classList.contains("pdf-left");
@@ -723,18 +752,19 @@ function bindDetailEvents(ctx) {
   });
   document.getElementById("btnTogglePdf")?.addEventListener("click", () => togglePdfPane(ctx));
   document.getElementById("btnSaveDoc")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => saveCurrentDoc(ctx)));
-  document.getElementById("btnSaveAndLock")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => saveCurrentDoc(ctx, { lockAfter: true })));
+  document.getElementById("btnSaveAndLock")?.addEventListener("click", (e) =>
+    withBusy(e.currentTarget, async () => {
+      if (isDirty) {
+        await saveCurrentDoc(ctx, { lockAfter: true });
+        return;
+      }
+      await apiPostJson(`/api/documents/${activeDoc.id}/lock`, { acknowledge_notes: false });
+      toast("Documento bloccato in sola lettura 🔒");
+      broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+      await reloadDetail();
+    })
+  );
   document.getElementById("btnUnlockDoc")?.addEventListener("click", (e) => withBusy(e.currentTarget, () => unlockCurrentDoc(ctx)));
-  document.getElementById("btnSaveAndNextReview")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    const saved = await saveCurrentDoc(ctx, { reload: false, forceOkIfReview: true });
-    if (!saved) return;
-    if (String(activeDoc?.stato || "").toUpperCase() !== "OK") {
-      toast(`Salvato ma ancora ${activeDoc?.stato || "DA_REVISIONARE"}: verifica i dati prima di passare oltre.`);
-      return;
-    }
-    if (activeNeighbors.next_review_id) ctx.navigate(`/documenti/${activeNeighbors.next_review_id}`, { force: true });
-    else ctx.navigate("/documenti", { force: true });
-  }));
 
   document.getElementById("btnToggleBobina")?.addEventListener("click", (e) => {
     showBobinaCol = !showBobinaCol;
@@ -782,14 +812,16 @@ function bindDetailEvents(ctx) {
   });
 
   document.getElementById("btnMergeOrphan")?.addEventListener("click", () => openMergeOrphanPanel(activeDoc, ctx));
-  document.getElementById("btnRestoreSnapshot")?.addEventListener("click", async () => {
+  const doRestoreSnapshot = async () => {
     const ok = await showConfirm("Ripristina versione precedente", "Ripristinare lo snapshot salvato prima dell'ultima modifica su questo documento?");
     if (!ok) return;
     await apiPostJson(`/api/documents/${activeDoc.id}/restore-snapshot`, {});
     toast("Versione precedente ripristinata ↩");
     broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
     await reloadDetail();
-  });
+  };
+  document.getElementById("btnRestoreSnapshot")?.addEventListener("click", doRestoreSnapshot);
+  document.getElementById("btnRestoreSnapshotBanner")?.addEventListener("click", doRestoreSnapshot);
 
   const discardDoc = async () => {
     document.getElementById("dStato").value = "SCARTATO";
