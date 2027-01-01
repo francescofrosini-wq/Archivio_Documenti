@@ -14,11 +14,11 @@
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 18:14` (`CASA` — **Chiuso e pushato micro-fix R1 (`35c25ca` su `origin/feat/sync-cifrato`)**)
+- **Aggiornato:** `2027-01-01 18:22` (`CASA` — **Chiusa sessione dopo micro-fix R1; prossimo passo: progettare Kit postazione**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 11:40` — Gemini: settimanale `18%` [reset `11h 28m`], 5h `88%` [reset `32m`]; Claude/GPT: settimanale `37%` [reset `2d 7h`], 5h `100%`; crediti overages OFF)*
-- **Ambiente & Test (`CASA` `2027-01-01 18:08`):** `pytest -q`: **`360 passed, 1 warning`** (`test_accettazione_r1_micro_postazione.py`: **`11 passed`**) · `ruff check .`: **`All checks passed!`**
+- **Ambiente & Test (`CASA` `2027-01-01 18:19`):** `pytest -q`: **`360 passed, 1 warning`** · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · `check_ambiente.py --verifica`: **`exit 0` (`v2027-01-01.5`)**
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per progettazione kit postazione (criteri d'ufficio con il revisore prima del codice) e riallineamento `~/.gemini/GEMINI.md` (`v2027-01-01.5`).
 
@@ -47,15 +47,16 @@
 
 ## ⏳ Da fare ora
 1. **Allineamento locale `~/.gemini/GEMINI.md` su `UFFICIO`:** copiare `docs/governance/GLOBAL_GEMINI.md` `v2027-01-01.5` al prossimo cambio PC (`CASA` già allineato a `exit 0`).
-2. **Kit postazione:** progettare i criteri d'ufficio con il revisore riusando `dev/kit_emergenza_pc` (rimozione extra librerie, copia regole globali, falso allarme Inno Setup, `genera_cruscotto.py`).
-2. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
-3. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
-4. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`).
+2. **Kit postazione (strada A, decisa dall'utente):** aprire una chat nuova con **`RUOLO REVISORE`** e scrivere *"progettiamo il kit postazione"*. Punti di partenza in `docs/revisioni/ricevuta_R1_micro_postazione_2027-01-01.md` §4: cruscotto BackOffice che potrebbe *"sporcare"* quel progetto, riuso di `dev/kit_emergenza_pc`, librerie identiche con rimozione degli extra, copia automatica delle regole globali, falso allarme Inno Setup, impronte dei pacchetti.
+3. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
+4. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
+5. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`).
 
 ---
 
 ## ❓ Decisioni aperte
-1. **`MIG-25` (congelato in attesa di risposta):**
+1. **Kit postazione (domanda aperta):** con cosa sono fatti e come si avviano `Archivio_BackOffice` e `Rapportini`?
+2. **`MIG-25` (congelato in attesa di risposta):**
    - `settings_view.js`: lista bianca esplicita dei soli campi non sensibili (consigliata) vs regex `SENSITIVE_KEY_RE`?
    - Confermare se includere verifica browser `DEV 8766` di `T25-03` (`Ripristina bozza` + Undo/Redo) e `T25-06` (conflitto `updated_at`) prima di `AUTORIZZO`.
-2. **A seguire dopo G1–G3:** decidere se portare `3a` + `G1–G3` su `main` (cherry-pick), poi allineare `Archivio_BackOffice` (`3b`) e `Rapportini` (`3c`).
+3. **A seguire dopo G1–G3:** decidere se portare `3a` + `G1–G3` su `main` (cherry-pick), poi allineare `Archivio_BackOffice` (`3b`) e `Rapportini` (`3c`).
