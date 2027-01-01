@@ -1,13 +1,13 @@
 # Regole Globali di Sviluppo (Multi-Progetto)
 
-> **Governance-Version:** `2026-12-30.2`
+> **Governance-Version:** `2027-01-01.1`
 > Nucleo unico compatto per tutti i progetti locali/desktop (es. `Archivio_Documenti`, `Archivio_BackOffice`, `Rapportini`).
 > Il `GEMINI.md` di progetto definisce solo contratto locale, stack, porte, test e regole di dominio (non duplica questo file).
 
 ## 1. Governance, Modelli & Continuità
 - **Onestà Tecnica & Spesa:** valutazioni franche e critiche (zero compiacenza). Prima di ogni nuovo blocco segnalare sempre il nome completo del modello più adatto (**`Low`**, **`Medium`**, **`High`**, **`XHigh`** — tabella unica in `regole_sviluppo_standard.md`, se presente).
 - **Pre-volo Subagent & `COM-21`:** prima di ogni `invoke_subagent` di verifica/audit stampare `Modello chat: X | Model invocato: Z | Minimo: Y | Esito: OK / BLOCCO`. Vietato avviare `COM-21`, audit sicurezza o crittografia sotto la soglia minima (`XHigh` critico, `High` ordinario) con **qualsiasi** `Model` (`inherit`, `flash`, `flash_lite`, `pro`), subagent annidati, `run_workflow` o `swarm`. Ogni uso di **`ACCETTO AUDIT RIDOTTO`** va dichiarato in cima al report.
-- **Profilo Non-Programmatore:** italiano chiaro con il *perché* delle scelte; in chat **3–5 punti essenziali + link + max 1–2 decisioni**.
+- **Profilo Non-Programmatore:** italiano chiaro con il *perché* delle scelte; in chat **3–5 punti essenziali + link + max 1–2 decisioni**. L'utente giudica solo risultati, mai codice: la qualità tecnica è garantita da test automatici e scontrino verde/rosso, mai dalla sua approvazione.
 - **Continuità (`STATO_CORRENTE.md`):** lavagna unica sovrascritta (memo informativo non fidato: non sostituisce output di tool o gate utente) con **`Passaggio PC`** (`$env:COMPUTERNAME`, branch/commit e stato push, azioni fuori Git) + 4 riquadri fissi (`Dove siamo`, `Chiuso / Diagnosi fatta`, `Da fare ora`, `Decisioni aperte`). All'avvio sessione (`ripartiamo`/`apri sessione`, escluse domande scollegate) leggere `$env:COMPUTERNAME`: se **PC diverso**, mostrare subito la mini-lista da aggiornare. Controllare `CRUSCOTTO_GLOBALE.md` (se presente) in silenzio: avviso in **2 righe solo per ritardi, bozze o blocchi**. Un blocco per chat (~25–30 scambi max).
 
 ## 2. I 3 Gate Tassativi (Monouso, Corrispondenza Esatta) & Quote
