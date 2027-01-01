@@ -68,7 +68,10 @@ Ogni script di **manutenzione, migrazione dati, pulizia, backup/ripristino o con
 
 ### 3.1 Modularità, Nomi e Integrità File
 - Struttura a reparti (`backend/`, `frontend/`, `tests/`, `installer/`, `docs/`, `dev/` per soli strumenti interni esclusi dall'installer).
-- Nomi file pertinenti alla funzione, **senza numeri di versione nel nome**, dimensioni mirate sotto ~350–400 righe.
+- Nomi file pertinenti alla funzione, **senza numeri di versione nel nome**.
+- **Criteri prima del codice:** ogni blocco parte da criteri di accettazione in linguaggio da ufficio, ciascuno coperto da un test automatico scritto prima o insieme al codice.
+- **Ratchet righe (`tests/test_file_size_ratchet.py`):** file nuovi ≤ 400 righe (test ≤ 600, esclusi i file generati); i file in baseline non crescono; per aggiungere logica a un file oltre soglia bisogna prima estrarne un modulo riutilizzabile.
+- **Scontrino di fine blocco:** incollare l'output reale dei test (verde/rosso, file cresciuti); alzare la baseline richiede il parere del revisore `COM-21`, mai solo la spiegazione dell'AI all'utente.
 - **Zero segnaposto o omissioni** nei file salvati su disco (vietato `# ... resto del codice`).
 - In chat descrivere cosa è cambiato, dove e perché (lasciando a Git il diff completo), mostrando codice solo se utile o richiesto.
 

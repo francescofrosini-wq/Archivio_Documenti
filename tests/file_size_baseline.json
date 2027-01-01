@@ -1,0 +1,51 @@
+{
+  "default_limit": 400,
+  "tests_limit": 600,
+  "scanned_dirs": [
+    "backend",
+    "frontend",
+    "tests",
+    "dev"
+  ],
+  "excluded_files": [
+    "dev/cruscotto_note.html",
+    "docs/mappa_moduli.md"
+  ],
+  "files": {
+    "backend/api/documents_routes.py": 925,
+    "backend/api/settings_routes.py": 569,
+    "backend/api/sync_routes.py": 515,
+    "backend/api/sync_session.py": 405,
+    "backend/api/upload_routes.py": 1470,
+    "backend/domain/smart_merge.py": 613,
+    "backend/ingestion/fatturapa_parser.py": 503,
+    "backend/pipeline/gemini_client.py": 530,
+    "backend/pipeline/job_queue.py": 493,
+    "backend/pipeline/local_screening.py": 739,
+    "backend/pipeline/scan_quality.py": 565,
+    "backend/storage/database.py": 965,
+    "backend/storage/sync/crypto.py": 424,
+    "backend/storage/sync/manager.py": 442,
+    "backend/storage/sync/transport.py": 464,
+    "backend/storage/sync_manager.py": 488,
+    "dev/backup_cassaforte.py": 539,
+    "dev/check_ambiente.py": 1051,
+    "dev/cruscotto_note.py": 767,
+    "dev/migrate_legacy_sync.py": 564,
+    "dev/officina.html": 418,
+    "dev/officina.py": 436,
+    "dev/report_tempi_risorse.py": 818,
+    "dev/verifica_audit_subagent.py": 875,
+    "dev/verifica_moduli.py": 422,
+    "frontend/css/layout.css": 978,
+    "frontend/js/app.js": 504,
+    "frontend/js/views/document_detail_view.js": 1322,
+    "frontend/js/views/inbox_view.js": 743,
+    "frontend/js/views/rules_templates_view.js": 419,
+    "frontend/js/views/settings_view.js": 593,
+    "frontend/js/views/sync_encrypted_panel.js": 492,
+    "tests/test_sync_api.py": 849,
+    "tests/test_sync_transport_state.py": 1202,
+    "tests/test_verifica_audit_subagent.py": 832
+  }
+}
