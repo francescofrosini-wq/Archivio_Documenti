@@ -7,7 +7,7 @@
 ## 1. Flusso Standard Punto-per-Punto (Nuova Versione o Ciclo di Migliorie)
 
 0. **Tagliando Note (tra versioni e almeno 1 volta al mese):**
-   - Revisionare tutte le voci di `docs/idee_e_promemoria.md` aggiornando:
+   - Revisionare tutte le voci di `docs/idee_e_promemoria.md` aggiornando (con `AUTORIZZO`):
      - `Stato`: `IN_SOSPESO` | `PREDISPOSTA` | `DA_AGGIORNARE` | `IN_SVILUPPO` | `COMPLETATA` | `RIMANDATA` | `SCARTATA`
      - `Predisposizione`, `Target`, `Impatto / Rischio` (`🟢 BASSO` | `🟡 MEDIO` | `🔴 ALTO / INCOMPATIBILE`).
    - Rigenerare il cruscotto di officina (`dev/cruscotto_note.py` → `dev/cruscotto_note.html`) e verificare incongruenze o scostamenti rispetto a `docs/obiettivi_progetto.json`.
@@ -29,7 +29,7 @@
 5. Rigenerazione file automatici: `docs/mappa_moduli.md` (`dev/verifica_moduli.py`) e `dev/cruscotto_note.html` (`dev/cruscotto_note.py`).
 6. Aggiornamento `CHANGELOG.md` (italiano chiaro), `backend/version.py` (unico punto versione) e verbale collaudi reali in `docs/collaudi/piano_collaudo_reale.md`.
 7. **Pre-controllo interno (`COM-21`, Sez. 4)** e **verifica finale del revisore esterno** con ricevuta salvata in `docs/revisioni/`.
-8. Commit pulito, **tag Git** (`vX.Y.Z`) e push su remoto; aggiornamento `STATO_CORRENTE.md` con hash e stato push reali (la modifica resta pendente per il commit successivo).
+8. Commit pulito, **tag Git** (`vX.Y.Z`) e push su remoto; aggiornamento `STATO_CORRENTE.md` (con `AUTORIZZO`) con hash e stato push reali (la modifica resta pendente per il commit successivo).
 
 ---
 
@@ -39,13 +39,13 @@
   1. Rilevare automaticamente il PC reale (`$env:COMPUTERNAME`) e confrontarlo con il riquadro **`Passaggio PC`** di `STATO_CORRENTE.md`.
      - **Stesso PC:** proseguire verificando `git status` / ultimo commit.
      - **PC diverso:** eseguire `git fetch`/verifica branch + `python dev/check_ambiente.py --verifica` (exit code `15` se `GLOBAL_GEMINI.md` diverge, manca, è più recente in locale o è illeggibile rispetto a `%USERPROFILE%\.gemini\GEMINI.md`; hash SHA-256 normalizzato `LF` con controllo anti-downgrade `Governance-Version`). Se serve aggiornare `~/.gemini/GEMINI.md`, seguire sempre l'ordine sicuro: **`--verifica` (anti-downgrade) → backup `.bak` → `AUTORIZZO` → copia → nuovo `--verifica` (`exit 0`)**. Mostrare subito la mini-lista esatta delle azioni extra annotate dall'altro PC.
-  2. Leggere `STATO_CORRENTE.md`, **confrontarlo con lo stato reale di `git` e rieseguire i test reali** (mai ricopiare numeri da `STATO_CORRENTE.md` o da messaggi precedenti), correggendo eventuali scostamenti. Controllare in silenzio `CRUSCOTTO_GLOBALE.md` (avviso di **2 righe** solo per ritardi, bozze o blocchi).
-  3. **Controllo quote (`DEV-10`):** chiedere stato/screenshot quote (**settimanale + 5h + crediti**) aggiornando **solo `STATO_CORRENTE.md`** (unica fonte viva; oltre `6h` sulla fascia 5h o `24h` sulla settimanale, o senza `HH:MM`, il valore è `SCONOSCIUTO` e blocca task pesanti). Unica deroga riservata all'utente: **`SALTA QUOTE <singolo ID/azione>`**.
+  2. Leggere `STATO_CORRENTE.md`, **confrontarlo con lo stato reale di `git` e rieseguire i test reali** (mai ricopiare numeri da `STATO_CORRENTE.md` o da messaggi precedenti), correggendo eventuali scostamenti (con `AUTORIZZO`). Controllare in silenzio `CRUSCOTTO_GLOBALE.md` (avviso di **2 righe** solo per ritardi, bozze o blocchi).
+  3. **Controllo quote (`DEV-10`):** chiedere stato/screenshot quote (**settimanale + 5h + crediti**) aggiornando **solo `STATO_CORRENTE.md`** (con `AUTORIZZO`; unica fonte viva; oltre `6h` sulla fascia 5h o `24h` sulla settimanale, o senza `HH:MM`, il valore è `SCONOSCIUTO` e blocca task pesanti). Unica deroga riservata all'utente: **`SALTA QUOTE <singolo ID/azione>`**.
   4. Mostrare un **Promemoria Obiettivo del Giorno** confrontato con la tabella di marcia del progetto (in `Archivio_Documenti`: riferimento `COM-07` in `docs/idee_e_promemoria.md`).
-- **Pausa:** aggiornare `STATO_CORRENTE.md` (eccezione consentita) lasciando pulito il punto di ripresa e il riquadro **`Passaggio PC`**.
+- **Pausa:** aggiornare `STATO_CORRENTE.md` (con `AUTORIZZO`) lasciando pulito il punto di ripresa e il riquadro **`Passaggio PC`**.
 - **Chiusura serale (`CHIUDI SESSIONE`):**
   1. Verificare stato Git, test (`pytest` rieseguiti al momento), `Ruff`, controllo anti-segreti, backup e `python dev/check_ambiente.py --verifica` (tutti eseguiti e propagati anche da `dev/chiudi_sessione.bat`); eseguire commit e push su GitHub solo dopo esito positivo e **`AUTORIZZO`** esplicito.
-  2. **Subito dopo ogni `commit + push`:** aggiornare `STATO_CORRENTE.md` compilando il riquadro **`Passaggio PC`** con `$env:COMPUTERNAME`, **hash reale del commit** e stato push reali, più le eventuali **azioni locali fuori da Git** (o *"Nessuna"*). Questa modifica di `STATO_CORRENTE.md` resta pendente in locale e rientra nel commit successivo.
+  2. **Subito dopo ogni `commit + push`:** aggiornare `STATO_CORRENTE.md` (con `AUTORIZZO`) compilando il riquadro **`Passaggio PC`** con `$env:COMPUTERNAME`, **hash reale del commit** e stato push reali, più le eventuali **azioni locali fuori da Git** (o *"Nessuna"*). Questa modifica di `STATO_CORRENTE.md` resta pendente in locale e rientra nel commit successivo.
   3. **Ricerche notturne (`DEV-10`):** (a) verificare le righe `IN_CODA` in `docs/coda_ricerche.md` o chiedere se ci sono nuovi temi; (b) chiedere **screenshot quote** (settimanale + 5h + crediti; unica deroga utente: **`SALTA QUOTE <singolo ID/azione>`**, che non supera `🔴 ROSSO`); (c) valutare se restano nel margine settimanale; (d) attendere **`AUTORIZZO <ID>`** (o diniego esplicito) prima di avviare qualsiasi ricerca (100% sola lettura).
 
 ---
@@ -87,7 +87,8 @@ Prima di consegnare al revisore esterno un rilascio principale, un merge ad alto
    - **b)** Chi sviluppa (Gemini) si ferma prima di implementare: **`"Mi fermo: punto di revisione. Fatto: … Serve: test del revisore"`**.
    - **c)** In una chat separata con `RUOLO REVISORE`, il revisore scrive i test di accettazione in `tests/accettazione/` (inizialmente **rossi**).
    - **d)** Chi sviluppa implementa finché i test diventano **verdi**, senza poterli modificare (se ritiene errato un test del revisore, si ferma e chiede).
-   - **e)** A lavori finiti, il revisore verifica su disco e salva una ricevuta firmata/datata in `docs/revisioni/`.
+   - **e)** A lavori finiti, il revisore verifica su disco e salva una ricevuta firmata/datata in `docs/revisioni/` usando il modello [template_ricevuta_revisione.md](template_ricevuta_revisione.md).
+   - **Obbligo ricevuta verde:** nessun commit o merge su blocchi sottoposti a revisione è ammesso senza **ricevuta verde** con **impronte SHA-256 corrispondenti** ai file reali su disco. Se un file cambia o la revisione viene ripetuta, la ricevuta superata va marcata **`SOSPESA`** senza cancellarla mai.
 2. **Fermate obbligatorie:**
    1. Prima di implementare una funzione nuova.
    2. Prima di un merge su `main` o di un rilascio.

@@ -8,35 +8,38 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `fc2f176` *(pushato su `origin/feat/sync-cifrato`; aggiornamento locale pendente di `STATO_CORRENTE.md`)*
-- **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a `v2027-01-01.3` (con `.bak` e `check_ambiente.py --verifica` exit `0`). Sull'altro PC: copiare `GLOBAL_GEMINI.md` `v2027-01-01.3` in `~/.gemini/GEMINI.md` (con `.bak` e `check_ambiente.py --verifica`).
+- **Branch / Commit:** `feat/sync-cifrato` / `58aeff6` *(modifiche Blocco G3 in locale in attesa di ricevuta del revisore prima del commit)*
+- **Azioni extra fuori Git:** Su `CASA` e `UFFICIO`: copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.4`** in `~/.gemini/GEMINI.md` (con backup `.bak` e `check_ambiente.py --verifica` exit `0`).
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 15:02` (`CASA` — **Chiuso e pushato Blocco G1 (`fc2f176` su `origin/feat/sync-cifrato`); pronto per Blocco G2**)
+- **Aggiornato:** `2027-01-01 17:21` (`CASA` — **Blocco G3 pronto in locale, in attesa di ricevuta del revisore prima del commit**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`🟡 GIALLO` (`Low`/`Medium`)** *(rilevazione `2027-01-01 11:40` — Gemini: settimanale `18%` [reset `11h 28m`], 5h `88%` [reset `32m`]; Claude/GPT: settimanale `37%` [reset `2d 7h`], 5h `100%`; crediti overages OFF)*
-- **Ambiente & Test (`CASA` `2027-01-01`):** `pytest -q`: **`230 passed, 1 warning`** · `ruff check .`: **`All checks passed!`** · `check_ambiente.py --verifica`: **`exit 0` (`v2027-01-01.3`)**
+- **Ambiente & Test (`CASA` `2027-01-01 17:21`):** `pytest -q`: **`349 passed, 1 warning`** (`test_accettazione_g3_governance.py`: **`33 passed`**) · `ruff check .`: **`All checks passed!`**
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
-- **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per revisione Blocco G1 o esecuzione **Blocco G2** (lucchetti automatici `.agents/` + test).
+- **Modello consigliato per prossimo blocco:** **`High`** per revisione esterna **Blocco G3** (ricevuta in `docs/revisioni/` prima del commit).
 
 ---
 
 ## ✅ Chiuso / Diagnosi fatta (`2027-01-01` — `CASA`)
 - **`97914fc`:** Blocco 3a governance chiuso (`test_file_size_ratchet.py` portabile + `file_size_baseline.json` + promemoria `DEV-17`).
-- **`fc2f176` (Blocco G1 governance — pushato su `origin/feat/sync-cifrato`):**
-  - `docs/governance/GLOBAL_GEMINI.md` aggiornato a `v2027-01-01.3` con **Tabella comandi unica** (9 comandi MAIUSCOLI da soli su una riga + regole `SEGUE`/`FINE`/`STOP`), promemoria `STATO_CORRENTE.md` post `commit+push` e verifica reale all'`APRI SESSIONE`, sezione **Revisore esterno** (`RUOLO REVISORE`) e **Flusso test del revisore** con 4 fermate obbligatorie.
-  - Backup `~/.gemini/GEMINI.md.bak` e copia in `~/.gemini/GEMINI.md`, con `check_ambiente.py --verifica` (`exit 0`).
-  - `docs/governance/flusso_rilascio_e_sessioni.md` e `docs/governance/regole_sviluppo_standard.md` aggiornati (`COM-21` semplificato alle sole 7 verifiche fisse senza lotti/KB obbligatori, nessuna duplicazione tabella comandi).
-  - Creati `AGENTS.md` e `docs/governance/piano_b.md` (ordine `a` → `b` → `c` in linguaggio da ufficio, zero console).
-  - Sostituiti i vecchi comandi di sessione minuscoli con `APRI SESSIONE`/`CHIUDI SESSIONE` in tutti i documenti e script attivi (`GEMINI.md`, `STATO_CORRENTE.md`, `template_STATO_CORRENTE.md`, `procedura_casa_ufficio.md`, `coda_ricerche.md`, `dev/inizia_sessione.bat`, `dev/chiudi_sessione.bat`).
+- **`fc2f176`:** Blocco G1 governance chiuso e pushato (`GLOBAL_GEMINI.md` `v2027-01-01.3`, `AGENTS.md`, `piano_b.md`, `flusso_rilascio_e_sessioni.md`, `regole_sviluppo_standard.md`, allineamento `APRI SESSIONE`/`CHIUDI SESSIONE`).
+- **`58aeff6` (Blocco G2 lucchetti `.agents/` — pushato su `origin/feat/sync-cifrato`):**
+  - Lucchetti automatici in `.agents/` (`hooks.json`, `hook_common.py`, `hook_pre_invocation.py`, `hook_pre_tool_use.py`, `hook_session_start.py`, `shell_guard.py`) per comandi esatti, perimetro revisore fail-closed, soglie modello su audit e controllo mutazioni da terminale (`powershell`, `cmd`, `git`, Python inline via AST).
+  - Aggiornati `dev/verifica_audit_subagent.py`, `tests/test_verifica_audit_delegation.py` e `tests/test_hooks_lucchetti.py`.
+  - Chiusa revisione G2 con test in `tests/accettazione/test_accettazione_g2_lucchetti.py` e `test_accettazione_g2b_lucchetti.py`, ricevuta verde in `docs/revisioni/ricevuta_G2b_lucchetti_2027-01-01.md` (Claude Opus High) e firma Gemini XHigh.
+
+- **Blocco G3 (in attesa di ricevuta revisore prima del commit):**
+  - Aggiornati `docs/governance/GLOBAL_GEMINI.md` (`v2027-01-01.4`), `regole_sviluppo_standard.md` (sezione *Lucchetti automatici (`.agents/`)* con i 5 limiti noti e divieti, `STATO_CORRENTE.md` e note `Promemoria:` sotto `AUTORIZZO`), `flusso_rilascio_e_sessioni.md` (ricevuta verde obbligatoria prima di commit/merge, ricevute superate marcate `SOSPESA`).
+  - Creato `docs/governance/template_ricevuta_revisione.md` e aggiunto `DEV-18` (`verifica_ricevuta`) in `docs/idee_e_promemoria.md`.
 
 ---
 
 ## ⏳ Da fare ora
-1. **Blocco G2** (lucchetti automatici `.agents/` + test, modello `High`), seguito da **Blocco G3** (ricevuta di revisione obbligatoria + `tests/accettazione/`).
+1. **Chiusura Blocco G3:** ottenere la **ricevuta verde del revisore esterno** in `docs/revisioni/`, poi eseguire commit + push e allineare `~/.gemini/GEMINI.md` (`v2027-01-01.4`) su `CASA` e `UFFICIO`.
 2. **Prossima discussione UX/Prodotto:** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
 3. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
 4. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`).

@@ -1,6 +1,6 @@
 # Regole Globali di Sviluppo (Multi-Progetto)
 
-> **Governance-Version:** `2027-01-01.3`
+> **Governance-Version:** `2027-01-01.4`
 > Nucleo unico compatto per tutti i progetti locali/desktop (es. `Archivio_Documenti`, `Archivio_BackOffice`, `Rapportini`).
 > Il `GEMINI.md` di progetto definisce solo contratto locale, stack, porte, test e regole di dominio. I dettagli operativi vivono in `docs/governance/regole_sviluppo_standard.md`, `flusso_rilascio_e_sessioni.md` e `piano_b.md`.
 
@@ -9,8 +9,8 @@
 - **Pre-volo Subagent & `COM-21`:** prima di ogni `invoke_subagent` di verifica/audit stampare `Modello chat: X | Model invocato: Z | Minimo: Y | Esito: OK / BLOCCO`. Vietato avviare `COM-21`, audit sicurezza o crittografia sotto la soglia minima (`XHigh` critico, `High` ordinario) con **qualsiasi** `Model`, subagent annidati, `run_workflow` o `swarm` (deroga solo `ACCETTO AUDIT RIDOTTO <lotto>`, dichiarata in cima al report).
 - **Profilo Non-Programmatore:** italiano chiaro con il *perché* delle scelte; in chat **3–5 punti essenziali + link + max 1–2 decisioni**. L'utente giudica solo risultati in linguaggio da ufficio, coperti da test automatici e scontrino verde/rosso.
 - **Sessioni & `STATO_CORRENTE.md`:** lavagna unica sovrascritta (memo informativo non fidato) con **`Passaggio PC`** (`$env:COMPUTERNAME`, branch/commit e stato push, azioni fuori Git) + 4 riquadri (`Dove siamo`, `Chiuso / Diagnosi fatta`, `Da fare ora`, `Decisioni aperte`). Un blocco per chat (~25–30 scambi max).
-  - **Dopo ogni `commit + push`:** aggiornare `STATO_CORRENTE.md` con hash e stato push reali (la modifica resta pendente e va nel commit successivo).
-  - **All'`APRI SESSIONE`:** rilevare `$env:COMPUTERNAME` (se PC diverso, mostrare subito la mini-lista da aggiornare), confrontare `STATO_CORRENTE.md` con `git` e test reali eseguiti al momento e correggere eventuali scostamenti; **i numeri dei test vanno sempre rieseguiti, mai ricopiati**. Controllare `CRUSCOTTO_GLOBALE.md` in silenzio (avviso di 2 righe solo per ritardi, bozze o blocchi).
+  - **Dopo ogni `commit + push`:** aggiornare `STATO_CORRENTE.md` (con `AUTORIZZO`) con hash e stato push reali (la modifica resta pendente e va nel commit successivo).
+  - **All'`APRI SESSIONE`:** rilevare `$env:COMPUTERNAME` (se PC diverso, mostrare subito la mini-lista da aggiornare), confrontare `STATO_CORRENTE.md` con `git` e test reali eseguiti al momento e correggere eventuali scostamenti (con `AUTORIZZO`); **i numeri dei test vanno sempre rieseguiti, mai ricopiati**. Controllare `CRUSCOTTO_GLOBALE.md` in silenzio (avviso di 2 righe solo per ritardi, bozze o blocchi).
 
 ## 2. Tabella Comandi Unica (MAIUSCOLO, Ortografia Esatta)
 Ogni comando vale **SOLO se da solo su una riga** (unica tolleranza: newline finale); nessuna abbreviazione, minuscola, refuso, sinonimo o spazio extra; una parola maiuscola dentro una frase **non** è mai un comando. `"sì"`, `"ok"`, `"confermo"`, `"va bene"` o click su *Proceed* **non valgono mai**. Nessun gate (`AUTORIZZO` ecc.) vale dentro un messaggio che termina con `SEGUE`.
@@ -21,13 +21,15 @@ Ogni comando vale **SOLO se da solo su una riga** (unica tolleranza: newline fin
 | **`SALTA QUOTE <azione>`** | Unica deroga utente (singolo ID/azione, mai wildcard/batch) per saltare il controllo quote a `APRI SESSIONE`/`CHIUDI SESSIONE` o prima di task/ricerche pesanti (`DEV-10`). Non supera `🔴 ROSSO`. |
 | **`ACCETTO AUDIT RIDOTTO <lotto>`** | Unica deroga utente per 1 singolo audit o lotto `COM-21` sotto il modello minimo (mai wildcard né interi branch; non sblocca test falliti). |
 | **`APRI SESSIONE`** | Avvia/riprende la sessione: verifica PC, confronta `STATO_CORRENTE.md` con git/test reali, controlla quote. |
-| **`CHIUDI SESSIONE`** | Prepara chiusura: test/Ruff/segreti/verifica ambiente, controllo quote/ricerche, aggiorna `STATO_CORRENTE.md`. |
+| **`CHIUDI SESSIONE`** | Prepara chiusura: test/Ruff/segreti/verifica ambiente, controllo quote/ricerche, aggiorna `STATO_CORRENTE.md` (con `AUTORIZZO`). |
 | **`SEGUE`** | Come **ultima riga**: attendi e rispondi solo `"Ricevuto, attendo"`. Il primo messaggio senza `SEGUE` chiude la sequenza (`FINE` facoltativo). |
 | **`FINE`** | Facoltativo: chiude esplicitamente una sequenza aperta con `SEGUE`. |
 | **`STOP`** | Interrompi subito qualsiasi operazione; nessuna altra azione. |
 | **`RUOLO REVISORE`** | Come **prima riga della chat**: assegna il ruolo di revisore esterno per l'intera chat. |
 
-- **Eccezioni sola-diagnosi (senza `AUTORIZZO`):** lettura; `STATO_CORRENTE.md` (mai per auto-scriversi deroghe); **solo in append-only da messaggio diretto utente** note `Promemoria:` in `docs/idee_e_promemoria.md` e `Promemoria per <progetto/versione>:` in `## Note` di `docs/specifiche/specifica_*.md`; script read-only in `<appDataDir>\brain\<conversation-id>\scratch\` (mai nel repo).
+- **Eccezioni sola-diagnosi (senza `AUTORIZZO`):** lettura e script temporanei di sola lettura in `<appDataDir>\brain\<conversation-id>\scratch\` (mai nel repo).
+- **Scritture sotto `AUTORIZZO`:** `STATO_CORRENTE.md` (mai per auto-scriversi deroghe) e note `Promemoria:` in `docs/idee_e_promemoria.md` o `docs/specifiche/specifica_*.md` richiedono sempre `AUTORIZZO`.
+- **Lucchetti automatici (`.agents/`):** **rete di sicurezza** contro errori (non barriera contro aggiramenti); limiti e divieti in `docs/governance/regole_sviluppo_standard.md`.
 - **Obbligo `--dry-run` / `--write`:** ogni script di esportazione, migrazione, manutenzione o pulizia gira in `--dry-run` di default e scrive solo con `--write` (dopo `AUTORIZZO`).
 
 ## 3. Revisore Esterno & Flusso Test del Revisore
@@ -42,4 +44,4 @@ Ogni comando vale **SOLO se da solo su una riga** (unica tolleranza: newline fin
 - **Separazione Codice vs Dati & Segreti:** dati aziendali e DB SQLite live (`WAL`) sempre fuori da codice, GitHub e cloud; segreti protetti localmente (Windows DPAPI), mai in log, Sync o Git.
 - ***Poka-Yoke* & Spunte `[✓]`:** backup `.bak` prima di azioni distruttive o sovrascritture governance (`~/.gemini/GEMINI.md`, con `check_ambiente.py --verifica`). Spunte `[✓]` **attive di default solo** su liste operative di righe già validate; **sempre disattivate** su eliminazioni, invii esterni, **salvataggio segreti/DPAPI** e consensi privacy.
 - **Integrità File:** mai segnaposto o omissioni nei file su disco (`# ... resto del codice`).
-- **Quality Gate & `COM-21`:** nessun task chiuso senza test automatici locali verdi (e `Ruff`/audit dove configurati) e **ratchet righe** `tests/test_file_size_ratchet.py` (file nuovi ≤ 400 righe, baseline mai alzata senza parere del revisore/`COM-21`). Il **`COM-21`** resta un pre-controllo interno semplice sulle **7 verifiche fisse** (vedi `flusso_rilascio_e_sessioni.md`); la decisione finale spetta al revisore esterno. Branch dedicati e tag Git solo a test verdi.
+- **Quality Gate, Ricevuta & `COM-21`:** nessun commit/merge senza test automatici locali verdi, **ratchet righe** `tests/test_file_size_ratchet.py` (nuovi ≤ 400 righe) e **ricevuta verde** del revisore in `docs/revisioni/` sui blocchi sottoposti a revisione (con impronte corrispondenti). Il **`COM-21`** resta un pre-controllo interno sulle **7 verifiche fisse** (`flusso_rilascio_e_sessioni.md`). Branch dedicati e tag Git solo a test verdi.
