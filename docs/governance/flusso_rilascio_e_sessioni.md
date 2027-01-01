@@ -29,7 +29,7 @@
 5. Rigenerazione file automatici: `docs/mappa_moduli.md` (`dev/verifica_moduli.py`) e `dev/cruscotto_note.html` (`dev/cruscotto_note.py`).
 6. Aggiornamento `CHANGELOG.md` (italiano chiaro), `backend/version.py` (unico punto versione) e verbale collaudi reali in `docs/collaudi/piano_collaudo_reale.md`.
 7. **Pre-controllo interno (`COM-21`, Sez. 4)** e **verifica finale del revisore esterno** con ricevuta salvata in `docs/revisioni/`.
-8. Commit pulito, **tag Git** (`vX.Y.Z`) e push su remoto; aggiornamento `STATO_CORRENTE.md` (con `AUTORIZZO`) con hash e stato push reali (la modifica resta pendente per il commit successivo).
+8. Commit pulito, **tag Git** (`vX.Y.Z`) e push su remoto; aggiornamento `STATO_CORRENTE.md` (con `AUTORIZZO`) con hash e stato push reali e salvataggio immediato con un proprio `commit + push`.
 
 ---
 
@@ -44,8 +44,8 @@
   4. Mostrare un **Promemoria Obiettivo del Giorno** confrontato con la tabella di marcia del progetto (in `Archivio_Documenti`: riferimento `COM-07` in `docs/idee_e_promemoria.md`).
 - **Pausa:** aggiornare `STATO_CORRENTE.md` (con `AUTORIZZO`) lasciando pulito il punto di ripresa e il riquadro **`Passaggio PC`**.
 - **Chiusura serale (`CHIUDI SESSIONE`):**
-  1. Verificare stato Git, test (`pytest` rieseguiti al momento), `Ruff`, controllo anti-segreti, backup e `python dev/check_ambiente.py --verifica` (tutti eseguiti e propagati anche da `dev/chiudi_sessione.bat`); eseguire commit e push su GitHub solo dopo esito positivo e **`AUTORIZZO`** esplicito.
-  2. **Subito dopo ogni `commit + push`:** aggiornare `STATO_CORRENTE.md` (con `AUTORIZZO`) compilando il riquadro **`Passaggio PC`** con `$env:COMPUTERNAME`, **hash reale del commit** e stato push reali, più le eventuali **azioni locali fuori da Git** (o *"Nessuna"*). Questa modifica di `STATO_CORRENTE.md` resta pendente in locale e rientra nel commit successivo.
+  1. Verificare stato Git, test (`pytest` rieseguiti al momento), `Ruff`, controllo anti-segreti, backup e `python dev/check_ambiente.py --verifica` (tutti eseguiti e propagati anche da `dev/chiudi_sessione.bat`); il registro dei tempi (`dev/report_tempi_risorse.py`) lo lancia la chat di lavoro prima del commit finale (non l'icona `.bat`). Eseguire commit e push su GitHub solo dopo esito positivo e **`AUTORIZZO`** esplicito.
+  2. **Subito dopo ogni `commit + push`:** aggiornare `STATO_CORRENTE.md` (con `AUTORIZZO`) compilando il riquadro **`Passaggio PC`** con `$env:COMPUTERNAME`, **hash reale del commit** e stato push reali, più le eventuali **azioni locali fuori da Git** (o *"Nessuna"*), e salvare subito `STATO_CORRENTE.md` con un proprio `commit + push`.
   3. **Ricerche notturne (`DEV-10`):** (a) verificare le righe `IN_CODA` in `docs/coda_ricerche.md` o chiedere se ci sono nuovi temi; (b) chiedere **screenshot quote** (settimanale + 5h + crediti; unica deroga utente: **`SALTA QUOTE <singolo ID/azione>`**, che non supera `🔴 ROSSO`); (c) valutare se restano nel margine settimanale; (d) attendere **`AUTORIZZO <ID>`** (o diniego esplicito) prima di avviare qualsiasi ricerca (100% sola lettura).
 
 ---

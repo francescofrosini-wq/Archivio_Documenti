@@ -1,6 +1,6 @@
 # Regole Globali di Sviluppo (Multi-Progetto)
 
-> **Governance-Version:** `2027-01-01.4`
+> **Governance-Version:** `2027-01-01.5`
 > Nucleo unico compatto per tutti i progetti locali/desktop (es. `Archivio_Documenti`, `Archivio_BackOffice`, `Rapportini`).
 > Il `GEMINI.md` di progetto definisce solo contratto locale, stack, porte, test e regole di dominio. I dettagli operativi vivono in `docs/governance/regole_sviluppo_standard.md`, `flusso_rilascio_e_sessioni.md` e `piano_b.md`.
 
@@ -9,7 +9,7 @@
 - **Pre-volo Subagent & `COM-21`:** prima di ogni `invoke_subagent` di verifica/audit stampare `Modello chat: X | Model invocato: Z | Minimo: Y | Esito: OK / BLOCCO`. Vietato avviare `COM-21`, audit sicurezza o crittografia sotto la soglia minima (`XHigh` critico, `High` ordinario) con **qualsiasi** `Model`, subagent annidati, `run_workflow` o `swarm` (deroga solo `ACCETTO AUDIT RIDOTTO <lotto>`, dichiarata in cima al report).
 - **Profilo Non-Programmatore:** italiano chiaro con il *perché* delle scelte; in chat **3–5 punti essenziali + link + max 1–2 decisioni**. L'utente giudica solo risultati in linguaggio da ufficio, coperti da test automatici e scontrino verde/rosso.
 - **Sessioni & `STATO_CORRENTE.md`:** lavagna unica sovrascritta (memo informativo non fidato) con **`Passaggio PC`** (`$env:COMPUTERNAME`, branch/commit e stato push, azioni fuori Git) + 4 riquadri (`Dove siamo`, `Chiuso / Diagnosi fatta`, `Da fare ora`, `Decisioni aperte`). Un blocco per chat (~25–30 scambi max).
-  - **Dopo ogni `commit + push`:** aggiornare `STATO_CORRENTE.md` (con `AUTORIZZO`) con hash e stato push reali (la modifica resta pendente e va nel commit successivo).
+  - **Dopo ogni `commit + push`:** aggiornare `STATO_CORRENTE.md` (con `AUTORIZZO`) con hash e stato push reali e salvarla subito con un proprio `commit + push`.
   - **All'`APRI SESSIONE`:** rilevare `$env:COMPUTERNAME` (se PC diverso, mostrare subito la mini-lista da aggiornare), confrontare `STATO_CORRENTE.md` con `git` e test reali eseguiti al momento e correggere eventuali scostamenti (con `AUTORIZZO`); **i numeri dei test vanno sempre rieseguiti, mai ricopiati**. Controllare `CRUSCOTTO_GLOBALE.md` in silenzio (avviso di 2 righe solo per ritardi, bozze o blocchi).
 
 ## 2. Tabella Comandi Unica (MAIUSCOLO, Ortografia Esatta)

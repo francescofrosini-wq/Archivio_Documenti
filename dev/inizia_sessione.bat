@@ -59,6 +59,7 @@ echo [ATTENZIONE] Ci sono modifiche locali non salvate su questo PC!
 echo.
 echo Non eseguo git pull automatico per non rischiare conflitti.
 echo Chiedi ad Antigravity: "Controlla git status e allineami senza perdere modifiche".
+goto :END_ERR
 
 :AFTER_PULL
 if not exist "%CD%\.venv\Scripts\python.exe" (
@@ -192,5 +193,7 @@ if errorlevel 1 (
 exit /b 0
 
 :END_ERR
+echo.
+echo [BLOCCO] PC NON PRONTO - verifica i messaggi sopra prima di lavorare.
 if /I not "%~1"=="--nopause" pause
 exit /b 1

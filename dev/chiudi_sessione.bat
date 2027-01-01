@@ -20,6 +20,8 @@ set "TESTS_OK=0"
 set "SECRETS_OK=1"
 set "GOV_OK=1"
 set "HAS_CRITICAL_ERR=0"
+set "GIT_DIRTY=1"
+set "GIT_AHEAD=1"
 
 if not exist "%VENV_PY%" (
     echo [ERRORE] Ambiente .venv non trovato! Lancia prima: dev\prepara_postazione.bat
@@ -50,18 +52,14 @@ if exist "%VENV_RUFF%" call :RUN_RUFF
 if not exist "%VENV_RUFF%" call :MISSING_RUFF
 if exist "%CD%\dev\check_frontend_js.py" call :RUN_JS_CHECK
 
-REM Aggiornamento automatico registro tempi, risorse Gemini, crescita e costi
-if exist "%CD%\dev\report_tempi_risorse.py" call :RUN_TEMPI_REPORT
-
 REM Verifica automatica moduli, dipendenze AST, compatibilita e CVE per modulo
 if exist "%CD%\dev\verifica_moduli.py" call :RUN_VERIFICA_MODULI
 
-REM Salva snapshot, backup serale Cassaforte e cruscotto solo se TUTTI i gate critici sono verdi
+REM Esegue backup serale Cassaforte e cruscotto solo se TUTTI i gate critici sono verdi
 if "%SECRETS_OK%"=="0" goto :SKIP_POST_CHECKS
 if "%GOV_OK%"=="0" goto :SKIP_POST_CHECKS
 if "%TESTS_OK%"=="0" goto :SKIP_POST_CHECKS
 if "%HAS_CRITICAL_ERR%"=="1" goto :SKIP_POST_CHECKS
-call :RUN_ENV_SNAPSHOT
 if exist "%CD%\dev\backup_cassaforte.py" call :RUN_BACKUP_SERALE
 call :RUN_BACKOFFICE_CRUSCOTTO
 goto :GIT_SUMMARY
@@ -77,12 +75,15 @@ set "CUR_BRANCH="
 for /f "delims=" %%b in ('"%GIT_EXE%" branch --show-current 2^>nul') do set "CUR_BRANCH=%%b"
 if "%CUR_BRANCH%"=="" echo        Branch attivo: ^(detached HEAD o errore Git^)
 if not "%CUR_BRANCH%"=="" echo        Branch attivo: %CUR_BRANCH%
-"%GIT_EXE%" status -s
+call :CHECK_GIT_DIRTY
+if "%GIT_DIRTY%"=="1" echo        [ATTENZIONE] Presenti file non salvati o errore git status.
+if "%GIT_DIRTY%"=="0" echo        [OK] Nessun file locale non salvato.
 
 echo.
 echo [INFO] Commit locali ancora da caricare su GitHub:
-"%GIT_EXE%" log @{u}..HEAD --oneline
-if errorlevel 1 echo        [AVVISO] Nessun branch remoto upstream configurato ^(oppure errore git log^).
+call :CHECK_GIT_AHEAD
+if "%GIT_AHEAD%"=="1" echo        [ATTENZIONE] Presenti commit non inviati su GitHub o upstream non configurato.
+if "%GIT_AHEAD%"=="0" echo        [OK] Tutti i commit sono stati inviati su GitHub.
 
 echo.
 echo ====================================================================
@@ -92,7 +93,7 @@ echo      Impostazioni e Sync -^> Esporta / Invia aggiornamenti ^(attendi Dropbo
 echo   2. Se sopra compaiono file modificati o commit non caricati:
 echo      chiedi ad Antigravity di fare commit e push su GitHub.
 echo   3. In chat scrivi: CHIUDI SESSIONE
-echo      ^(aggiorna Passaggio PC in STATO_CORRENTE.md e verifica quote/ricerche^).
+echo      ^(aggiorna Passaggio PC in STATO_CORRENTE.md e salvalo con commit + push^).
 echo   4. Sull'altro PC lancia: dev\inizia_sessione.bat
 echo      ^(rileva software, librerie e versione GLOBAL_GEMINI.md!^)
 echo ====================================================================
@@ -100,8 +101,9 @@ if "%SECRETS_OK%"=="0" goto :END_ERR
 if "%GOV_OK%"=="0" goto :END_ERR
 if "%TESTS_OK%"=="0" goto :END_ERR
 if "%HAS_CRITICAL_ERR%"=="1" goto :END_ERR
-if /I not "%~1"=="--nopause" pause
-exit /b 0
+if "%GIT_DIRTY%"=="1" goto :END_ERR
+if "%GIT_AHEAD%"=="1" goto :END_ERR
+goto :END_OK
 
 :FIND_GIT_FALLBACK
 if exist "C:\Program Files\Git\cmd\git.exe" (
@@ -189,33 +191,10 @@ if errorlevel 1 (
 )
 exit /b 0
 
-:RUN_TEMPI_REPORT
-"%VENV_PY%" "%CD%\dev\report_tempi_risorse.py"
-if errorlevel 1 (
-    echo [AVVISO] report_tempi_risorse.py ha restituito un errore.
-    set "HAS_CRITICAL_ERR=1"
-)
-exit /b 0
-
 :RUN_VERIFICA_MODULI
 "%VENV_PY%" "%CD%\dev\verifica_moduli.py" --with-audit
 if errorlevel 1 (
     echo [ERRORE] verifica_moduli.py --with-audit ha segnalato errori o vulnerabilita'.
-    set "HAS_CRITICAL_ERR=1"
-)
-exit /b 0
-
-:RUN_ENV_SNAPSHOT
-if not exist "%CD%\dev\check_ambiente.py" (
-    echo [ERRORE] Script obbligatorio dev\check_ambiente.py mancante!
-    set "HAS_CRITICAL_ERR=1"
-    exit /b 1
-)
-echo.
-echo [INFO] Aggiornamento fotografia versioni e lockfile per l'altro PC ...
-"%VENV_PY%" "%CD%\dev\check_ambiente.py" --snapshot --aggiorna-lock
-if errorlevel 1 (
-    echo [ERRORE] Aggiornamento snapshot/lockfile fallito.
     set "HAS_CRITICAL_ERR=1"
 )
 exit /b 0
@@ -246,6 +225,46 @@ echo [BLOCCO] BACKOFFICE_CRUSCOTTO fuori dalla cartella padre del repository: %B
 set "HAS_CRITICAL_ERR=1"
 exit /b 0
 
+:CHECK_GIT_DIRTY
+set "GIT_DIRTY=1"
+set "STATUS_TMP=%TEMP%\archivio_chiudi_status_%RANDOM%.tmp"
+"%GIT_EXE%" status --porcelain >"%STATUS_TMP%" 2>&1
+if errorlevel 1 goto :CHECK_GIT_DIRTY_ERR
+type "%STATUS_TMP%"
+set "HAS_DIRTY_LINES=0"
+for %%F in ("%STATUS_TMP%") do if %%~zF GTR 0 set "HAS_DIRTY_LINES=1"
+if exist "%STATUS_TMP%" del /q "%STATUS_TMP%" >nul 2>&1
+if "%HAS_DIRTY_LINES%"=="0" set "GIT_DIRTY=0"
+exit /b 0
+:CHECK_GIT_DIRTY_ERR
+if exist "%STATUS_TMP%" type "%STATUS_TMP%"
+if exist "%STATUS_TMP%" del /q "%STATUS_TMP%" >nul 2>&1
+exit /b 0
+
+:CHECK_GIT_AHEAD
+set "GIT_AHEAD=1"
+set "AHEAD_TMP=%TEMP%\archivio_chiudi_ahead_%RANDOM%.tmp"
+"%GIT_EXE%" log @{u}..HEAD --oneline >"%AHEAD_TMP%" 2>&1
+if errorlevel 1 goto :CHECK_GIT_AHEAD_ERR
+type "%AHEAD_TMP%"
+set "HAS_AHEAD_LINES=0"
+for %%F in ("%AHEAD_TMP%") do if %%~zF GTR 0 set "HAS_AHEAD_LINES=1"
+if exist "%AHEAD_TMP%" del /q "%AHEAD_TMP%" >nul 2>&1
+if "%HAS_AHEAD_LINES%"=="0" set "GIT_AHEAD=0"
+exit /b 0
+:CHECK_GIT_AHEAD_ERR
+if exist "%AHEAD_TMP%" type "%AHEAD_TMP%"
+if exist "%AHEAD_TMP%" del /q "%AHEAD_TMP%" >nul 2>&1
+exit /b 0
+
+:END_OK
+echo.
+echo [OK] PUOI SPEGNERE - tutto salvato, test verdi e inviato su GitHub.
+if /I not "%~1"=="--nopause" pause
+exit /b 0
+
 :END_ERR
+echo.
+echo [BLOCCO] NON SPEGNERE - verifica i problemi, i file non salvati o i commit non inviati sopra.
 if /I not "%~1"=="--nopause" pause
 exit /b 1
