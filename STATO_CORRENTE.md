@@ -8,17 +8,17 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-01`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `c161433` *(pushato su `origin/feat/sync-cifrato`; `Kit_Postazione` `main` / `3f1456d` pushato su `origin/main`; `Archivio_BackOffice` `main` / `5936fb9` pushato su `origin/main`)*
+- **Branch / Commit:** `feat/sync-cifrato` / `7f8d070` *(pushato su `origin/feat/sync-cifrato`; `Kit_Postazione` `main` / `3f1456d` pushato su `origin/main`; `Archivio_BackOffice` `main` / `5936fb9` pushato su `origin/main`)*
 - **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a **`v2027-01-01.5`** (backup `.bak`) e pre-commit attivo (`core.hooksPath=.githooks`, `check_ambiente.py --verifica` exit `0`). Su `UFFICIO`: (1) copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-01.5`** in `~/.gemini/GEMINI.md` (con `dev/sincronizza_regole.py` simulazione e `--write`, backup `.bak` e `check_ambiente.py --verifica`); (2) spegnere la **telemetria** (`OFF`); (3) lanciare `python dev/controllo_commit.py --installa` (simulazione) e poi `--installa --write`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-01 21:38` (`CASA` — **Chiusa e pushata Fetta 2 [K1–K5] + ri-verifica C1 con ricevuta verde XHigh**)
+- **Aggiornato:** `2027-01-01 22:13` (`CASA` — **Chiuso e pushato lotto fix tecnici audit sicurezza [punti 1–5, 7, 11, deadlock Sync, P7M binario] con ricevuta verde XHigh**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`🟢 VERDE`** *(rilevazione `2027-01-01 18:57` — Piano `Google AI Ultra`; Gemini: settimanale `99%` [reset `6d 23h`], 5h `99%` [reset `4h 58m`]; Claude/GPT: settimanale `100%`, 5h `100%`; crediti AI: `1708`, overages da verificare manualmente [pallino a destra])*
-- **Ambiente & Test (`CASA` `2027-01-01 21:38`):** `pytest -q` (via pre-commit reale su `c161433`): **`446 passed, 1 skipped, 1 warning`** (`K3g` skippato: permesso symlink Windows) · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · `Kit_Postazione` (`3f1456d`): **`9 passed, 1 skipped`**, `ruff`/`segreti` **`3/3 [OK]`**, `distribuisci_kit.py --dry-run` **`12/12 [OK]`** · `check_ambiente.py`: `Inno Setup 6` rilevato **`6.7.3`** (`1044` righe ≤ `1051`, invariato)
+- **Ambiente & Test (`CASA` `2027-01-01 22:13`):** `pytest -q` (via pre-commit reale su `7f8d070`): **`455 passed, 1 skipped, 1 warning`** (`K3g` skippato: permesso symlink Windows) · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · `Kit_Postazione` (`3f1456d`): **`9 passed, 1 skipped`**, `ruff`/`segreti` **`3/3 [OK]`**, `distribuisci_kit.py --dry-run` **`12/12 [OK]`** · `check_ambiente.py`: `Inno Setup 6` rilevato **`6.7.3`** (`1044` righe ≤ `1051`, invariato)
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per riprendere le attività prodotto (`MIG-24/25/26`, tappa **`T1a-v0.1.1`** del `2027-01-08`).
 
@@ -60,6 +60,9 @@
   - **K4 (`dev/sincronizza_librerie.py`, `321` righe + impronte SHA-256 reali):** `--lock` ripetibile, `--python`, `--verifica-hash`, `--dry-run`/`--write`, protezione `pip`/`setuptools`/`wheel`, `--require-hashes --no-deps`, fail-closed su lock senza hash. Impronte ufficiali PyPI SHA-256 aggiunte a `requirements.lock.txt` (`37` pacchetti, `773` hash) e `dev/requirements-dev.lock.txt` (`35` pacchetti, `435` hash). `dev/check_ambiente.py` invariato (`1044` righe).
   - **Ri-verifica C1 (`dev/controllo_commit.py`, `140` righe + `dev/controllo_segreti.py`, `133` righe):** fallback fail-closed `check_ambiente.py` → `controllo_segreti.py` → `FileNotFoundError`; ricevuta `C1` precedente marcata `SOSPESA`.
   - Chiusa revisione Fetta 2 + C1 con `tests/accettazione/test_accettazione_fetta2_postazione.py` (`88AA8007AFE6BACB`) e ricevuta verde in `docs/revisioni/ricevuta_F2_kit_postazione_e_C1_2027-01-01.md` (Gemini Helium XHigh); pre-commit reale superato (`446 passed, 1 skipped, 1 warning`).
+- **`7f8d070` (Fix tecnici audit sicurezza — pushato su `origin/feat/sync-cifrato`):**
+  - Chiusi i punti `1–5`, `7`, `11`, deadlock Sync e gestione `.p7m` binario: bollino `.p7m` non verificato (`fatturapa_preview.py`), `SHELL_CSP_HEADER` + `nosniff`/`DENY`/`no-referrer` (`server.py`), `nosniff` su `/api/documents/{id}/pdf` (`documents_routes.py`), lock `_acquire_sync_locks()` su `POST /folder` con `get_sync_enc_summary()` spostato dopo `finally:` su `/folder` e `/init` (`sync_routes.py`), migrazione a `defusedxml.ElementTree` + `defusedxml>=0.7.1` in `requirements.txt` e `defusedxml==0.7.1` con hash SHA-256 in `requirements.lock.txt`, `_maybe_decode_base64_p7m()` senza `.strip()` sui DER binari (`fatturapa_parser.py`), `unprotect_secret()` *fail-closed* (`secrets_dpapi.py`), `setup_venv.bat` e `build_installer.ps1` vincolati a `requirements.lock.txt --require-hashes --no-deps`.
+  - Chiusa revisione con `tests/accettazione/test_accettazione_sicurezza_audit.py` (`9 passed`) e ricevuta verde **`XHigh`** in `docs/revisioni/ricevuta_fix_sicurezza_audit_2027-01-01.md` (`ricevuta_audit_sicurezza_conformita_2027-01-01.md` marcata `SOSPESA`). Pre-commit reale superato (`455 passed, 1 skipped, 1 warning`). Commercializzazione pubblica `v1.0.0` ancora bloccata fino a punti `14–19`, firma Authenticode e revisione legale.
 - **Decisioni prese (`2027-01-01` — utente):**
   - **Base versioni:** la decide solo l'utente (comando esplicito + `AUTORIZZO`).
   - **Tappa `T1a-v0.1.1`:** spostata dal `2027-01-05` al **`2027-01-08`** in `CRUSCOTTO_GLOBALE.md` e `docs/obiettivi_progetto.json`.
@@ -76,7 +79,7 @@
 2. **Prossimo blocco prodotto (tappa `T1a-v0.1.1` del `2027-01-08`):** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
 3. **Manutenzione residua `Kit_Postazione` / postazione:** attivare pre-commit in `Kit_Postazione` (`--installa --write`), rimuovere `filelock 4.7.0` orfano dalla `.venv` (`dev/sincronizza_librerie.py --write`), classificare VEX **`CVE-2026-137940`** (`pillow==13.0.0`, `Fix Versions` vuoto) prima del prossimo rilascio; a seguire estensione `hook_common.py` per `.code-workspace`, allineamento `Archivio_BackOffice`/`Rapportini` e refactoring di `dev/check_ambiente.py` (`1044/1051`).
 4. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
-5. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`).
+5. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`), smoke test visivo UI su `DEV 8766` con nuova `SHELL_CSP_HEADER` (PDF.js/font), `pip-audit` online, decisione su punto `6` (`X-Local-Token`) e chiusura punti `14–19` + firma Authenticode prima di commercializzare `v1.0.0`.
 
 ---
 
