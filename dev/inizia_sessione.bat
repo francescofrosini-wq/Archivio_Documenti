@@ -87,6 +87,7 @@ if "%ENV_RC%"=="0" goto :AFTER_CHECK_ENV
 if "%ENV_RC%"=="10" goto :WARN_SOFTWARE
 if "%ENV_RC%"=="15" goto :ERR_GOVERNANCE
 if "%ENV_RC%"=="20" goto :PYTHON_UPGRADED
+if "%ENV_RC%"=="25" goto :ERR_PRECOMMIT
 echo.
 echo [ERRORE] check_ambiente.py ha restituito un codice di errore inatteso: %ENV_RC%
 goto :END_ERR
@@ -100,6 +101,13 @@ goto :AFTER_CHECK_ENV
 echo.
 echo [BLOCCO GOVERNANCE] GLOBAL_GEMINI.md locale diverso, mancante, piu' recente o non leggibile!
 echo                     Esegui prima backup .bak e copia SOLO dopo AUTORIZZO.
+goto :END_ERR
+
+:ERR_PRECOMMIT
+echo.
+echo [BLOCCO PRE-COMMIT] Controllo automatico pre-commit non attivo ^(exit 25^)!
+echo                     Rimedio: python dev/controllo_commit.py --installa ^(simulazione^)
+echo                              python dev/controllo_commit.py --installa --write
 goto :END_ERR
 
 :PYTHON_UPGRADED

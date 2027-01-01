@@ -146,7 +146,16 @@ if "%ENV_RC%"=="20" (
     echo [AVVISO] Python aggiornato rilevato ^(exit 20^).
     exit /b 0
 )
+if "%ENV_RC%"=="25" goto :GOV_ERR_PRECOMMIT
 echo [BLOCCO GOVERNANCE] check_ambiente.py --verifica ha restituito codice %ENV_RC%!
+set "GOV_OK=0"
+set "HAS_CRITICAL_ERR=1"
+exit /b 0
+
+:GOV_ERR_PRECOMMIT
+echo [BLOCCO PRE-COMMIT] Controllo automatico pre-commit non attivo ^(exit 25^)!
+echo                     Rimedio: python dev/controllo_commit.py --installa ^(simulazione^)
+echo                              python dev/controllo_commit.py --installa --write
 set "GOV_OK=0"
 set "HAS_CRITICAL_ERR=1"
 exit /b 0

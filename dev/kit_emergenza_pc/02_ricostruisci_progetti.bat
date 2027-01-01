@@ -49,12 +49,14 @@ if not exist "%DEV_ROOT%" mkdir "%DEV_ROOT%"
 if errorlevel 1 goto :END_ERR
 
 REM ====================================================================
-REM  ELENCO PROGETTI DA RICOSTRUIRE (Prodotto + BackOffice Aziendale)
+REM  ELENCO PROGETTI DA RICOSTRUIRE (Prodotto + BackOffice + Rapportini)
 REM ====================================================================
-call :CLONE_AND_SETUP "Archivio_Documenti" "https://github.com/francescofrosini-wq/Archivio_Documenti.git" "sviluppo-v0"
+call :CLONE_AND_SETUP "Archivio_Documenti" "https://github.com/francescofrosini-wq/Archivio_Documenti.git" "main"
 if errorlevel 1 goto :END_ERR
 
 call :CLONE_AND_SETUP "Archivio_BackOffice" "https://github.com/francescofrosini-wq/Archivio_BackOffice.git" "main"
+
+call :CLONE_AND_SETUP "Rapportini" "https://github.com/francescofrosini-wq/Rapportini.git" "main"
 
 echo.
 echo ====================================================================

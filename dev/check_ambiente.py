@@ -275,6 +275,30 @@ def detect_vscode_version() -> str:
         return ""
 
 
+def detect_inno_setup_version() -> str:
+    """Rileva la versione di Inno Setup 6 da cartelle locali se assente nel Registro Windows."""
+    dirs: List[Path] = []
+    which_iscc = shutil.which("ISCC")
+    if which_iscc:
+        dirs.append(Path(which_iscc).resolve().parent)
+    for env_key, sub in (("PROGRAMFILES(X86)", "Inno Setup 6"), ("PROGRAMFILES", "Inno Setup 6"), ("LOCALAPPDATA", r"Programs\Inno Setup 6")):
+        base = os.environ.get(env_key, "").strip()
+        if base:
+            dirs.append(Path(base) / sub)
+    for folder in dirs:
+        whatsnew = folder / "whatsnew.htm"
+        if not ((folder / "ISCC.exe").is_file() and whatsnew.is_file()):
+            continue
+        try:
+            head = whatsnew.read_text(encoding="utf-8", errors="replace")[:65536]
+        except OSError:
+            continue
+        m = re.search(r'<span\s+class=["\']ver["\']>\s*(\d+\.\d+(?:\.\d+)*)', head, re.IGNORECASE)
+        if m:
+            return m.group(1)
+    return ""
+
+
 def detect_registry_versions() -> List[Tuple[str, str]]:
     """Legge velocemente (pochi ms) nome e versione dei programmi installati dal Registro Windows."""
     if winreg is None:
@@ -610,6 +634,9 @@ def collect_local_environment() -> Dict[str, Any]:
             winget_id = item["winget_id"]
         elif key == "vscode":
             ver = detect_vscode_version() or _match_registry_version(reg_entries, item["registry_match"])
+            winget_id = item["winget_id"]
+        elif key == "inno_setup":
+            ver = _match_registry_version(reg_entries, item["registry_match"]) or detect_inno_setup_version()
             winget_id = item["winget_id"]
         else:
             ver = _match_registry_version(reg_entries, item["registry_match"])
