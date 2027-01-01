@@ -183,7 +183,7 @@ export function renderUnlockSection(st) {
         🔒 <strong>Vault presente ma bloccato</strong> (${esc(st.kdf_mode || "N/D")}). Inserisci la chiave per sbloccarlo su questo PC:
       </div>
       <div class="inline-row" style="margin-bottom:8px;flex-wrap:wrap;">
-        <input id="encUnlockSecret" name="encUnlockSecret" type="password" autocomplete="current-password" placeholder="Recovery Key o Passphrase" />
+        <input id="encUnlockSecret" name="encUnlockSecret" type="password" autocomplete="current-password" aria-label="Recovery Key o Passphrase per sbloccare il vault" placeholder="Recovery Key o Passphrase" />
         <button type="submit" id="btnEncUnlockSubmit" class="primary sm">🔓 Sblocca vault</button>
       </div>
       <label class="inline-row" style="gap:6px;cursor:pointer;">

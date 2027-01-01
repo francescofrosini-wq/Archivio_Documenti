@@ -4,13 +4,27 @@
  */
 
 const DRAFT_PREFIX = "archivio_draft:";
-const SENSITIVE_KEY_RE = /(pass|pwd|secret|token|api_?key|credential)/i;
+const SENSITIVE_KEY_RE = /(pass|pwd|secret|token|api_?key|credential|chiave|recovery|codice_recupero)/i;
 
 function draftKey(scope, id) {
   return `${DRAFT_PREFIX}${String(scope || "generic")}:${String(id ?? "new")}`;
 }
 
 function stripSensitiveFields(value) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object") {
+          return JSON.stringify(stripSensitiveFields(parsed));
+        }
+      } catch {
+        // Non è JSON valido: lascia invariata la stringa
+      }
+    }
+    return value;
+  }
   if (Array.isArray(value)) {
     return value.map((item) => stripSensitiveFields(item));
   }

@@ -51,24 +51,26 @@ export async function renderTrashView(root, ctx) {
 
   if (ctx.bindNavLinks) ctx.bindNavLinks(root);
   document.getElementById("btnTrashRefresh")?.addEventListener("click", () => loadTrashTable(ctx));
-  document.getElementById("btnEmptyTrash")?.addEventListener("click", async () => {
-    const ok1 = await showConfirm(
-      "Svuota Cestino (1/2)",
-      "Vuoi eliminare DEFINITIVAMENTE tutti i documenti presenti nel Cestino? Questa operazione non è reversibile."
-    );
-    if (!ok1) return;
-    const ok2 = await showConfirm(
-      "Conferma definitiva (2/2)",
-      "Sei davvero sicuro? I documenti eliminati dal Cestino non potranno più essere ripristinati."
-    );
-    if (!ok2) return;
-    const res = await apiDelete("/api/trash");
-    const freedMb = ((res.freed_bytes || 0) / (1024 * 1024)).toFixed(2);
-    const filesInfo = res.removed_files_count ? `, ${res.removed_files_count} file (~${freedMb} MB) liberati` : "";
-    toast(`Cestino svuotato (${res.removed_count || 0} documenti rimossi${filesInfo})`);
-    broadcastEvent("DOC_DELETED");
-    if (ctx.refreshStatus) await ctx.refreshStatus();
-    await loadTrashTable(ctx);
+  document.getElementById("btnEmptyTrash")?.addEventListener("click", async (e) => {
+    await withBusy(e.currentTarget, async () => {
+      const ok1 = await showConfirm(
+        "Svuota Cestino (1/2)",
+        "Vuoi eliminare DEFINITIVAMENTE tutti i documenti presenti nel Cestino? Questa operazione non è reversibile."
+      );
+      if (!ok1) return;
+      const ok2 = await showConfirm(
+        "Conferma definitiva (2/2)",
+        "Sei davvero sicuro? I documenti eliminati dal Cestino non potranno più essere ripristinati."
+      );
+      if (!ok2) return;
+      const res = await apiDelete("/api/trash");
+      const freedMb = ((res.freed_bytes || 0) / (1024 * 1024)).toFixed(2);
+      const filesInfo = res.removed_files_count ? `, ${res.removed_files_count} file (~${freedMb} MB) liberati` : "";
+      toast(`Cestino svuotato (${res.removed_count || 0} documenti rimossi${filesInfo})`);
+      broadcastEvent("DOC_DELETED");
+      if (ctx.refreshStatus) await ctx.refreshStatus();
+      await loadTrashTable(ctx);
+    });
   });
 
   await loadTrashTable(ctx);
@@ -77,7 +79,13 @@ export async function renderTrashView(root, ctx) {
 export async function loadTrashTable(ctx) {
   const tb = document.getElementById("trashTbody");
   if (!tb) return;
-  const d = await apiJson("/api/trash");
+  let d;
+  try {
+    d = await apiJson("/api/trash");
+  } catch (err) {
+    toast(`Errore caricamento cestino: ${err.message || err}`, "err");
+    return;
+  }
   const rows = d.documents || [];
   const stats = d.stats || {};
   const statsLbl = document.getElementById("trashStatsLabel");
@@ -147,7 +155,7 @@ export async function loadTrashTable(ctx) {
     }));
   });
   tb.querySelectorAll("[data-purge-id]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
       const ok = await showConfirm(
         "Eliminazione definitiva",
         `Eliminare DEFINITIVAMENTE il documento #${btn.dataset.purgeId}? Non sarà più recuperabile.`
@@ -160,6 +168,6 @@ export async function loadTrashTable(ctx) {
       broadcastEvent("DOC_DELETED", { id: Number(btn.dataset.purgeId) });
       if (ctx.refreshStatus) await ctx.refreshStatus();
       await loadTrashTable(ctx);
-    });
+    }));
   });
 }

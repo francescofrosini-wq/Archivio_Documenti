@@ -24,23 +24,16 @@ function syncPrecheckGuards(ctx) {
   if (!beforeUnloadBound) {
     beforeUnloadBound = true;
     window.addEventListener("beforeunload", (e) => {
-      if (hasActivePrecheck()) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
+      if (window.location.pathname === "/ingresso" && hasActivePrecheck()) { e.preventDefault(); e.returnValue = ""; }
     });
   }
   if (!ctx?.setBeforeLeaveGuard || !ctx?.clearBeforeLeaveGuard) return;
-  if (hasActivePrecheck()) {
-    ctx.setBeforeLeaveGuard(async () => {
-      return showConfirm(
-        "Precontrollo non inviato",
-        "Hai file controllati che non hai ancora messo in coda. Se esci o ricarichi dovrai selezionarli di nuovo. Vuoi uscire comunque?"
-      );
-    });
-  } else {
-    ctx.clearBeforeLeaveGuard();
-  }
+  if (!hasActivePrecheck()) { ctx.clearBeforeLeaveGuard(); return; }
+  ctx.setBeforeLeaveGuard(async () => {
+    const leave = await showConfirm("Precontrollo non inviato", "Hai file controllati che non hai ancora messo in coda. Se esci o ricarichi dovrai selezionarli di nuovo. Vuoi uscire comunque?");
+    if (leave) { pendingFiles = []; precheckData = null; poorPageDecisions = {}; }
+    return leave;
+  });
 }
 
 function fileFingerprint(f) {

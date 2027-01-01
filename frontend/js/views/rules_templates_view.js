@@ -16,14 +16,10 @@ function clearTemplateForm() {
   document.getElementById("tAreaFiscale").value = "IT";
   document.getElementById("tParole").value = "";
   document.getElementById("tIstruzioniAi").value = "";
-  const chk = document.getElementById("tAttivo");
-  if (chk) chk.checked = true;
-  const metel = document.getElementById("tMetel");
-  if (metel) metel.checked = false;
-  const arrModo = document.getElementById("tArrModo");
-  if (arrModo) arrModo.value = "TOTALE_RIGA";
-  const arrDec = document.getElementById("tArrDec");
-  if (arrDec) arrDec.value = "4";
+  const chk = document.getElementById("tAttivo"); if (chk) chk.checked = true;
+  const metel = document.getElementById("tMetel"); if (metel) metel.checked = false;
+  const arrModo = document.getElementById("tArrModo"); if (arrModo) arrModo.value = "TOTALE_RIGA";
+  const arrDec = document.getElementById("tArrDec"); if (arrDec) arrDec.value = "4";
 }
 
 export async function renderTemplatesView(root) {
@@ -32,7 +28,7 @@ export async function renderTemplatesView(root) {
       <h1>🧩 Fornitori &amp; Template di Estrazione (35–50+ Multi-Tipo)</h1>
       <div class="inline-row">
         <button type="button" id="btnReapplyMetel" class="sm" title="Riapplica estrazione codice produttore METEL in locale senza costi AI">⚡ Riapplica METEL (locale)</button>
-        <input id="tplSearchInput" placeholder="🔎 Cerca fornitore, tipo, variante o area..." style="width:260px;" />
+        <input id="tplSearchInput" name="tplSearchInput" aria-label="Cerca fornitore, tipo, variante o area template" placeholder="🔎 Cerca fornitore, tipo, variante o area..." style="width:260px;" />
       </div>
     </div>
     <div class="panel">
@@ -135,9 +131,8 @@ export async function renderTemplatesView(root) {
 }
 
 export async function loadTemplatesTable() {
-  const d = await apiJson("/api/templates");
-  templatesCache = d.templates || [];
-  renderTemplatesRows();
+  try { const d = await apiJson("/api/templates"); templatesCache = d.templates || []; renderTemplatesRows(); }
+  catch (err) { toast(`Errore caricamento template: ${err.message || err}`, "err"); }
 }
 
 function renderTemplatesRows() {
@@ -207,12 +202,12 @@ function renderTemplatesRows() {
     }));
   });
   tb.querySelectorAll("[data-del-tpl]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
       if (!(await showConfirm("Elimina Template", `Eliminare definitivamente il template #${btn.dataset.delTpl}?`))) return;
       await apiDelete(`/api/templates/${btn.dataset.delTpl}`);
       broadcastEvent("TEMPLATES_UPDATED");
       await loadTemplatesTable();
-    });
+    }));
   });
 }
 
@@ -223,10 +218,8 @@ function resetRuleForm() {
   const btn = document.getElementById("btnCreateRule");
   if (btn) btn.textContent = "➕ Salva Regola";
   document.getElementById("btnCancelEditRule")?.classList.add("hidden");
-  document.getElementById("rNome").value = "";
-  document.getElementById("rPattern").value = "";
-  document.getElementById("rAzione").value = "SET_TIPO_DOCUMENTO";
-  document.getElementById("rValore").value = "";
+  document.getElementById("rNome").value = ""; document.getElementById("rPattern").value = "";
+  document.getElementById("rAzione").value = "SET_TIPO_DOCUMENTO"; document.getElementById("rValore").value = "";
 }
 
 async function openRuleVersionsPanel(ruleId) {
@@ -234,7 +227,9 @@ async function openRuleVersionsPanel(ruleId) {
   if (!box) return;
   box.classList.remove("hidden");
   box.innerHTML = `<div class="hint">Caricamento cronologia regola #${esc(ruleId)}...</div>`;
-  const d = await apiJson(`/api/rules/${ruleId}/versions`);
+  let d;
+  try { d = await apiJson(`/api/rules/${ruleId}/versions`); }
+  catch (err) { box.innerHTML = `<div class="alert-note critical">Errore cronologia regola #${esc(ruleId)}: ${esc(err.message || err)}</div>`; return; }
   const versions = d.versions || [];
   const rowsHtml = versions.map((v) => {
     let snap = {};
@@ -300,7 +295,7 @@ export async function renderRulesView(root) {
       <div class="inline-row">
         <button type="button" id="btnCreateRule" class="primary sm">➕ Salva Regola</button>
         <button type="button" id="btnCancelEditRule" class="sm hidden">✕ Annulla modifica</button>
-        <input id="rChatMsg" placeholder="Oppure chiedi all'assistente: es. Se contiene 'PROFORMA' imposta PREVENTIVO" />
+        <input id="rChatMsg" name="rChatMsg" aria-label="Richiesta in linguaggio naturale per proporre una regola" placeholder="Oppure chiedi all'assistente: es. Se contiene 'PROFORMA' imposta PREVENTIVO" />
         <button type="button" id="btnRuleChat" class="sm">✨ Proponi con AI/Locale</button>
       </div>
     </div>
@@ -358,7 +353,9 @@ export async function renderRulesView(root) {
 export async function loadRulesTable() {
   const tb = document.getElementById("rulesTbody");
   if (!tb) return;
-  const d = await apiJson("/api/rules");
+  let d;
+  try { d = await apiJson("/api/rules"); }
+  catch (err) { toast(`Errore caricamento regole: ${err.message || err}`, "err"); return; }
   rulesCache = d.rules || [];
   tb.innerHTML = rulesCache.map((r, idx) => `
     <tr>
@@ -407,13 +404,13 @@ export async function loadRulesTable() {
     }));
   });
   tb.querySelectorAll("[data-del-rule]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
       const ok = await showConfirm("Elimina regola", `Eliminare la regola #${btn.dataset.delRule}?`);
       if (!ok) return;
       await apiDelete(`/api/rules/${btn.dataset.delRule}`);
       if (String(editingRuleId) === String(btn.dataset.delRule)) resetRuleForm();
       broadcastEvent("RULES_UPDATED");
       await loadRulesTable();
-    });
+    }));
   });
 }

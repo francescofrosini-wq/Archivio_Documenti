@@ -39,11 +39,12 @@ export function statusBadgeClass(stato) {
   return "warn";
 }
 
-export function toast(msg) {
+export function toast(msg, level = "info") {
   const container = document.getElementById("toastContainer");
   if (!container) return;
   const el = document.createElement("div");
-  el.className = "toast";
+  const lvl = ["ok", "warn", "err", "info"].includes(level) ? level : "info";
+  el.className = lvl === "info" ? "toast" : `toast toast-${lvl}`;
   el.textContent = msg;
   container.appendChild(el);
   setTimeout(() => el.remove(), 4000);
@@ -54,7 +55,7 @@ export async function withBusy(btn, fn) {
   try {
     return await fn();
   } catch (err) {
-    toast(`Errore: ${err.message || err}`);
+    toast(`Errore: ${err.message || err}`, "err");
     return null;
   } finally {
     if (btn) btn.disabled = false;
@@ -76,6 +77,10 @@ export function openReportModal(title, text) {
 }
 
 export function showConfirm(title, message) {
+  if (confirmResolver) {
+    confirmResolver(false);
+    confirmResolver = null;
+  }
   document.getElementById("confirmModalTitle").textContent = title || "Conferma";
   document.getElementById("confirmModalMessage").textContent = message || "Procedere?";
   openModal("confirmModal");

@@ -18,25 +18,25 @@ export function renderTemplateProposalEditor(proposal, modelName, activeDoc, ctx
       <button type="button" id="btnCloseTplBox" class="sm icon-btn" title="Chiudi proposta template" aria-label="Chiudi proposta template">✕</button>
     </div>
     <div class="form-grid">
-      <div class="field"><label>Chiave Fornitore</label><input id="ptKey" value="${esc(p.fornitore_key || activeDoc.fornitore || "")}" /></div>
-      <div class="field"><label>Ragione Sociale</label><input id="ptLabel" value="${esc(p.fornitore_label || activeDoc.fornitore || "")}" /></div>
-      <div class="field"><label>Tipo Documento</label>
-        <select id="ptTipo">
+      <div class="field"><label for="ptKey">Chiave Fornitore</label><input id="ptKey" name="ptKey" value="${esc(p.fornitore_key || activeDoc.fornitore || "")}" /></div>
+      <div class="field"><label for="ptLabel">Ragione Sociale</label><input id="ptLabel" name="ptLabel" value="${esc(p.fornitore_label || activeDoc.fornitore || "")}" /></div>
+      <div class="field"><label for="ptTipo">Tipo Documento</label>
+        <select id="ptTipo" name="ptTipo">
           ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "CONTO_VISIONE", "OFFERTA", "PREVENTIVO", "LISTINO"]
             .map((t) => `<option value="${t}" ${(p.tipo_documento || activeDoc.tipo_documento || "DDT") === t ? "selected" : ""}>${t}</option>`).join("")}
         </select>
       </div>
-      <div class="field"><label>Variante</label><input id="ptVar" value="${esc(p.variante || defaultVariant)}" /></div>
-      <div class="field"><label>Area Fiscale</label>
-        <select id="ptArea">
+      <div class="field"><label for="ptVar">Variante</label><input id="ptVar" name="ptVar" value="${esc(p.variante || defaultVariant)}" /></div>
+      <div class="field"><label for="ptArea">Area Fiscale</label>
+        <select id="ptArea" name="ptArea">
           ${["IT", "UE", "EXTRA_UE"].map((a) => `<option value="${a}" ${(p.area_fiscale || activeDoc.area_fiscale || "IT") === a ? "selected" : ""}>${a}</option>`).join("")}
         </select>
       </div>
-      <div class="field"><label>Parole di riconoscimento</label><input id="ptParole" value="${esc(p.parole_riconoscimento || activeDoc.fornitore || "")}" /></div>
+      <div class="field"><label for="ptParole">Parole di riconoscimento</label><input id="ptParole" name="ptParole" value="${esc(p.parole_riconoscimento || activeDoc.fornitore || "")}" /></div>
     </div>
     <div class="field" style="margin-bottom:8px;">
-      <label>Istruzioni leggibili per Gemini</label>
-      <textarea id="ptInstr" rows="4">${esc(p.istruzioni_ai || colsText)}</textarea>
+      <label for="ptInstr">Istruzioni leggibili per Gemini</label>
+      <textarea id="ptInstr" name="ptInstr" rows="4">${esc(p.istruzioni_ai || colsText)}</textarea>
     </div>
     <div class="inline-row">
       <button type="button" id="btnApproveSaveTpl" class="primary sm">💾 Approva e Salva Template</button>
@@ -131,7 +131,7 @@ export async function openMergeOrphanPanel(activeDoc, ctx) {
       I documenti dello stesso fornitore e data sono in cima. Le righe e il PDF di <strong>#${esc(activeDoc.id)}</strong> verranno accodati al documento scelto, e l'orfano #${esc(activeDoc.id)} verrà eliminato.
     </p>
     <div class="inline-row" style="margin-bottom:8px;">
-      <input id="mergeSearchInput" placeholder="Filtra per fornitore, numero o data..." style="max-width:340px;" />
+      <input id="mergeSearchInput" name="mergeSearchInput" aria-label="Filtra documenti madre per fornitore, numero o data" placeholder="Filtra per fornitore, numero o data..." style="max-width:340px;" />
     </div>
     <div class="table-wrap" style="max-height:220px;">
       <table>

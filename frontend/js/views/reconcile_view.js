@@ -11,8 +11,8 @@ export async function renderReconcileView(root, ctx) {
     <div class="page-header page-header-single">
       <h1>⚖️ Riconciliazione DDT ↔ Fatture</h1>
       <div class="inline-row nowrap-row">
-        <input id="recAnno" class="filter-year" type="number" placeholder="Anno" title="Filtra per anno (vuoto = tutti)" />
-        <select id="recMese" class="filter-month" title="Filtra per mese">
+        <input id="recAnno" name="recAnno" aria-label="Filtra riconciliazione per anno" class="filter-year" type="number" placeholder="Anno" title="Filtra per anno (vuoto = tutti)" />
+        <select id="recMese" name="recMese" aria-label="Filtra riconciliazione per mese" class="filter-month" title="Filtra per mese">
           <option value="">Tutti i mesi</option>
           ${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${String(i + 1).padStart(2, "0")}</option>`).join("")}
         </select>

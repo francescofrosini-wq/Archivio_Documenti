@@ -355,15 +355,11 @@ function initSidebarAndGlobals() {
     applyTheme(next, true);
   });
 
-  document.getElementById("btnShutdown")?.addEventListener("click", async () => {
-    if (beforeLeaveGuard) {
-      const canLeave = await beforeLeaveGuard();
-      if (!canLeave) return;
-    }
-    const ok = await showConfirm("Arresto server", "Arrestare il server locale di Archivio Documenti Pro?");
-    if (!ok) return;
-    await apiPostJson("/api/shutdown");
-    toast("Arresto server in corso...");
+  document.getElementById("btnShutdown")?.addEventListener("click", async (e) => {
+    if (beforeLeaveGuard && !(await beforeLeaveGuard())) return;
+    if (!(await showConfirm("Arresto server", "Arrestare il server locale di Archivio Documenti Pro?"))) return;
+    try { await apiPostJson("/api/shutdown"); toast("Arresto server in corso..."); }
+    catch (err) { toast(`Errore arresto server: ${err.message || err}`, "err"); }
   });
 
   window.addEventListener("popstate", async () => {

@@ -197,7 +197,7 @@ export async function renderSettingsView(root, ctx) {
       </div>
       <form id="apiKeyForm" class="inline-row" style="margin-bottom:10px;" autocomplete="off">
         <input id="sApiKeyUser" name="username" type="text" autocomplete="username" value="gemini-api-key" hidden />
-        <input id="sApiKey" name="gemini_api_key" type="password" autocomplete="new-password" placeholder="Inserisci nuova API Key Gemini (cifrata Windows DPAPI)" />
+        <input id="sApiKey" name="gemini_api_key" type="password" autocomplete="new-password" aria-label="Nuova API Key Gemini" placeholder="Inserisci nuova API Key Gemini (cifrata Windows DPAPI)" />
         <button type="submit" id="btnSaveApiKey" class="primary sm">Salva API Key</button>
         <span id="sApiKeySrc" class="badge info">Sorgente: ${esc(s.api_key_source || "NONE")}</span>
       </form>
@@ -254,7 +254,7 @@ export async function renderSettingsView(root, ctx) {
       </div>
       <hr style="border:none;border-top:1px solid var(--border);margin:10px 0;" />
       <div class="inline-row" style="margin-bottom:8px;">
-        <input id="sSyncFolder" ${critDis} value="${esc(s.sync_folder || "")}" placeholder="Es. C:\\Users\\...\\Dropbox\\ArchivioDocumenti_Sync" />
+        <input id="sSyncFolder" name="sSyncFolder" aria-label="Percorso cartella Sync condivisa" ${critDis} value="${esc(s.sync_folder || "")}" placeholder="Es. C:\\Users\\...\\Dropbox\\ArchivioDocumenti_Sync" />
         <button type="button" id="btnSaveSyncFolder" class="sm" ${critDis}>Salva percorso</button>
       </div>
       <div class="inline-row" style="margin-bottom:8px;flex-wrap:wrap;">
@@ -289,8 +289,8 @@ export async function renderSettingsView(root, ctx) {
           <button type="button" class="sm ${currentLogLevel === "WARN" ? "warn" : ""}" data-log-lvl="WARN">WARN</button>
           <button type="button" class="sm ${currentLogLevel === "INFO" ? "primary" : ""}" data-log-lvl="INFO">INFO</button>
         </div>
-        <input id="logFilterModulo" name="logFilterModulo" placeholder="Modulo" value="${esc(currentLogModulo)}" style="width:180px;" />
-        <input id="logFilterQuery" name="logFilterQuery" class="grow" placeholder="Cerca nei messaggi..." value="${esc(currentLogQuery)}" />
+        <input id="logFilterModulo" name="logFilterModulo" aria-label="Filtra log per modulo" placeholder="Modulo" value="${esc(currentLogModulo)}" style="width:180px;" />
+        <input id="logFilterQuery" name="logFilterQuery" aria-label="Cerca nei messaggi di log" class="grow" placeholder="Cerca nei messaggi..." value="${esc(currentLogQuery)}" />
         <button type="button" id="btnRefreshLogs" class="sm">🔄 Filtra</button>
       </div>
       <div class="table-wrap" style="max-height:280px;">
@@ -317,16 +317,11 @@ async function loadLogsTable() {
   if (currentLogLevel) qs.set("livello", currentLogLevel);
   if (currentLogModulo.trim()) qs.set("modulo", currentLogModulo.trim());
   if (currentLogQuery.trim()) qs.set("q", currentLogQuery.trim());
-  const d = await apiJson(`/api/logs?${qs.toString()}`);
-  lastLoadedLogs = d.logs || [];
-  tb.innerHTML = lastLoadedLogs.map((l) => `
-    <tr>
-      <td>${esc(formatLocalDate(l.created_at))}</td>
-      <td><span class="badge ${l.livello === "ERROR" ? "err" : (l.livello === "WARN" ? "warn" : "info")}">${esc(l.livello)}</span></td>
-      <td>${esc(l.modulo)}</td>
-      <td>${esc(l.messaggio)}</td>
-    </tr>
-  `).join("") || `<tr><td colspan="4" class="hint">Nessun log trovato con i filtri attuali.</td></tr>`;
+  try {
+    const d = await apiJson(`/api/logs?${qs.toString()}`);
+    lastLoadedLogs = d.logs || [];
+    tb.innerHTML = lastLoadedLogs.map((l) => `<tr><td>${esc(formatLocalDate(l.created_at))}</td><td><span class="badge ${l.livello === "ERROR" ? "err" : (l.livello === "WARN" ? "warn" : "info")}">${esc(l.livello)}</span></td><td>${esc(l.modulo)}</td><td>${esc(l.messaggio)}</td></tr>`).join("") || `<tr><td colspan="4" class="hint">Nessun log trovato con i filtri attuali.</td></tr>`;
+  } catch (err) { toast(`Errore caricamento log: ${err.message || err}`, "err"); }
 }
 
 async function copyDiagnosticsReport(btn) {

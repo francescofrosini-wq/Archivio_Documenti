@@ -57,18 +57,18 @@ export async function renderDocumentsView(root, ctx) {
 
     <div class="panel">
       <div class="filters-row">
-        <input id="fSearch" class="grow" type="text" placeholder="Cerca fornitore, numero, destinatario, P.IVA..." value="${esc(f.q)}" />
-        <select id="fAnno"><option value="">Tutti gli anni</option></select>
-        <select id="fMese">
+        <input id="fSearch" name="fSearch" aria-label="Cerca fornitore, numero, destinatario o Partita IVA" class="grow" type="text" placeholder="Cerca fornitore, numero, destinatario, P.IVA..." value="${esc(f.q)}" />
+        <select id="fAnno" name="fAnno" aria-label="Filtra per anno"><option value="">Tutti gli anni</option></select>
+        <select id="fMese" name="fMese" aria-label="Filtra per mese">
           <option value="">Tutti i mesi</option>
           ${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${String(f.mese) === String(i + 1) ? "selected" : ""}>${String(i + 1).padStart(2, "0")}</option>`).join("")}
         </select>
-        <select id="fTipo">
+        <select id="fTipo" name="fTipo" aria-label="Filtra per tipo documento">
           <option value="">Tutti i tipi</option>
           ${["DDT", "FATTURA", "NOTA_CREDITO", "BOLLA_RESO", "CONTO_VISIONE", "OFFERTA", "PREVENTIVO", "LISTINO", "TRASFERIMENTO_INTERNO", "ALLEGATO_COLLO", "DA_REVISIONARE"]
             .map((t) => `<option value="${t}" ${f.tipo === t ? "selected" : ""}>${t}</option>`).join("")}
         </select>
-        <select id="fStato">
+        <select id="fStato" name="fStato" aria-label="Filtra per stato documento">
           <option value="">Tutti gli stati</option>
           ${["OK", "SQUADRATURA", "DA_REVISIONARE", "DDT CIECO", "SOSPESO", "SCARTATO"]
             .map((s) => `<option value="${s}" ${f.stato === s ? "selected" : ""}>${s}</option>`).join("")}

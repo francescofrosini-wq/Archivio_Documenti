@@ -84,50 +84,33 @@ function openVersionsModal(docId, reloadDetail) {
   document.getElementById("versionsModalOverlay")?.remove();
   const overlay = document.createElement("div");
   overlay.id = "versionsModalOverlay";
-  overlay.className = "modal-overlay";
+  overlay.className = "modal-backdrop";
+  overlay.classList.add("open");
   const rowsHtml = (activeSnapshots || []).map((s) => {
     const isOrig = String(s.azione || "").toUpperCase() === "ORIGINALE_XML";
     const dt = s.created_at ? formatLocalDate(s.created_at) : "";
-    const label = friendlySnapshotAction(s.azione);
     return `
       <div class="inline-row" style="justify-content:space-between;padding:8px 10px;border:1px solid var(--border);border-radius:6px;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
-        <div>
-          <strong>${isOrig ? "🧾 " : "↩ "}${esc(label)}</strong>
-          ${dt ? `<div class="hint">${esc(dt)}</div>` : ""}
-        </div>
+        <div><strong>${isOrig ? "🧾 " : "↩ "}${esc(friendlySnapshotAction(s.azione))}</strong>${dt ? `<div class="hint">${esc(dt)}</div>` : ""}</div>
         <button type="button" class="sm ${isOrig ? "primary" : ""}" data-snap-restore-id="${s.id}" ${isReadOnlyMode() ? "disabled" : ""}>Ripristina</button>
-      </div>
-    `;
+      </div>`;
   }).join("") || `<p class="hint">Nessuna versione salvata disponibile.</p>`;
-
-  overlay.innerHTML = `
-    <div class="modal-card" style="max-width:480px;width:92%;">
-      <div class="inline-row" style="justify-content:space-between;margin-bottom:10px;">
-        <h3 style="margin:0;">↩ Versioni salvate (#${esc(docId)})</h3>
-        <button type="button" class="sm icon-btn" id="btnCloseVersionsModal" aria-label="Chiudi">✕</button>
-      </div>
-      <div style="max-height:320px;overflow-y:auto;">${rowsHtml}</div>
-      ${isReadOnlyMode() ? `<p class="hint" style="margin:8px 0 0;">Documento bloccato: sbloccalo prima di ripristinare una versione.</p>` : ""}
-    </div>
-  `;
+  overlay.innerHTML = `<div class="modal-window modal-sm" style="max-width:520px;width:92%;"><div class="modal-header"><h2>↩ Versioni salvate (#${esc(docId)})</h2><button type="button" class="sm icon-btn" id="btnCloseVersionsModal" aria-label="Chiudi">✕</button></div><div class="modal-body" style="max-height:360px;overflow-y:auto;">${rowsHtml}${isReadOnlyMode() ? `<p class="hint" style="margin:8px 0 0;">Documento bloccato: sbloccalo prima di ripristinare una versione.</p>` : ""}</div></div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
   overlay.querySelector("#btnCloseVersionsModal")?.addEventListener("click", close);
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) close();
-  });
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
   overlay.querySelectorAll("[data-snap-restore-id]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
       const snapId = Number(btn.dataset.snapRestoreId);
-      const ok = await showConfirm("Ripristina versione", "Ripristinare questa versione salvata? I campi attuali non salvati verranno sostituiti.");
-      if (!ok) return;
+      if (!(await showConfirm("Ripristina versione", "Ripristinare questa versione salvata? I campi attuali non salvati verranno sostituiti."))) return;
       await apiPostJson(`/api/documents/${docId}/restore-snapshot`, { snapshot_id: snapId });
       if (activeDoc) clearDraft("doc", activeDoc.id);
       close();
       toast("Versione ripristinata ↩");
       broadcastEvent("DOC_UPDATED", { id: docId });
       await reloadDetail();
-    });
+    }));
   });
 }
 let isApplyingSnapshot = false;
@@ -1187,19 +1170,17 @@ function bindDetailEvents(ctx) {
   document.getElementById("btnRestoreSnapshot")?.addEventListener("click", () => {
     openVersionsModal(activeDoc.id, reloadDetail);
   });
-  document.getElementById("btnRestoreXmlOriginal")?.addEventListener("click", async () => {
-    const origId = activeDoc?.original_xml_snapshot_id;
-    if (!origId) {
-      openVersionsModal(activeDoc.id, reloadDetail);
-      return;
-    }
-    const ok = await showConfirm("Torna all'XML originale", "Ripristinare esattamente i dati letti dall'XML originale FatturaPA?");
-    if (!ok) return;
-    await apiPostJson(`/api/documents/${activeDoc.id}/restore-snapshot`, { snapshot_id: origId });
-    clearDraft("doc", activeDoc.id);
-    toast("Dati ripristinati dall'XML originale ↺");
-    broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
-    await reloadDetail();
+  document.getElementById("btnRestoreXmlOriginal")?.addEventListener("click", async (e) => {
+    await withBusy(e.currentTarget, async () => {
+      const origId = activeDoc?.original_xml_snapshot_id;
+      if (!origId) { openVersionsModal(activeDoc.id, reloadDetail); return; }
+      if (!(await showConfirm("Torna all'XML originale", "Ripristinare esattamente i dati letti dall'XML originale FatturaPA?"))) return;
+      await apiPostJson(`/api/documents/${activeDoc.id}/restore-snapshot`, { snapshot_id: origId });
+      clearDraft("doc", activeDoc.id);
+      toast("Dati ripristinati dall'XML originale ↺");
+      broadcastEvent("DOC_UPDATED", { id: activeDoc.id });
+      await reloadDetail();
+    });
   });
 
   const discardDoc = async () => {
@@ -1209,14 +1190,15 @@ function bindDetailEvents(ctx) {
   document.getElementById("btnQuickDiscard")?.addEventListener("click", (e) => withBusy(e.currentTarget, discardDoc));
   document.getElementById("btnQuickDiscardInline")?.addEventListener("click", (e) => withBusy(e.currentTarget, discardDoc));
 
-  document.getElementById("btnDeleteDoc")?.addEventListener("click", async () => {
-    const ok = await showConfirm("Sposta nel Cestino", `Spostare il documento #${activeDoc.id} nel Cestino recuperabile?`);
-    if (!ok) return;
-    await apiDelete(`/api/documents/${activeDoc.id}`);
-    toast("Documento spostato nel Cestino 🗑️");
-    broadcastEvent("DOC_DELETED", { id: activeDoc.id });
-    if (ctx.refreshStatus) await ctx.refreshStatus();
-    ctx.navigate("/documenti", { force: true });
+  document.getElementById("btnDeleteDoc")?.addEventListener("click", async (e) => {
+    await withBusy(e.currentTarget, async () => {
+      if (!(await showConfirm("Sposta nel Cestino", `Spostare il documento #${activeDoc.id} nel Cestino recuperabile?`))) return;
+      await apiDelete(`/api/documents/${activeDoc.id}`);
+      toast("Documento spostato nel Cestino 🗑️");
+      broadcastEvent("DOC_DELETED", { id: activeDoc.id });
+      if (ctx.refreshStatus) await ctx.refreshStatus();
+      ctx.navigate("/documenti", { force: true });
+    });
   });
 
   document.getElementById("btnAddCompanyAlias")?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
@@ -1277,7 +1259,7 @@ function bindDetailEvents(ctx) {
     }
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
-      if (!isReadOnlyMode()) saveCurrentDoc(ctx, { lockAfter: true });
+      if (!isReadOnlyMode()) document.getElementById("btnSaveAndLock")?.click();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !inInput) {
