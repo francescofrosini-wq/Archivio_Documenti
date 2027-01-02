@@ -5,7 +5,7 @@
   - Livello dichiarato: **High**. La ricevuta sostituita era stata emessa a `XHigh`; questo giro non tocca cifratura, permessi o hook di blocco (solo lettore ricevute, comando in sola lettura e avvisi), quindi `High` è ritenuto adeguato. Secondo parere `XHigh` facoltativo (`piano_b.md` opzione a).
 - **Branch / base:** `feat/sync-cifrato` (modifiche locali su commit `e5dc4a7`)
 - **Sostituisce:** `ricevuta_ruolo_e_ricevute_2027-01-02.md`
-- **Esito:** 🟢 **VERDE**
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_hardening_lettore_2027-01-02.md` per hardening lettore ricevute H1–H6; i 12 file invariati restano coperti dalla nuova ricevuta)*
 
 ---
 

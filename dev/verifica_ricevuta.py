@@ -17,14 +17,28 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from verifica_ricevuta_parser import (
-    Receipt,
-    eol_only_mismatch,
-    hash_matches,
-    norm_path,
-    parse_receipt,
-    sha256_lf,
-)
+try:
+    if __package__:
+        from .verifica_ricevuta_parser import (
+            Receipt,
+            eol_only_mismatch,
+            hash_matches,
+            norm_path,
+            parse_receipt,
+            sha256_lf,
+        )
+    else:
+        from verifica_ricevuta_parser import (
+            Receipt,
+            eol_only_mismatch,
+            hash_matches,
+            norm_path,
+            parse_receipt,
+            sha256_lf,
+        )
+except ImportError as exc:
+    print(f"[RIFIUTATO] Modulo 'verifica_ricevuta_parser.py' mancante o non importabile: {exc}", file=sys.stderr)
+    raise SystemExit(1) from None
 
 COMMON_CRITICAL_PREFIXES = (".agents/", ".githooks/", "docs/governance/", "tests/accettazione/")
 COMMON_CRITICAL_FILES = frozenset({
@@ -61,7 +75,35 @@ def _git_show(root: Path, spec: str) -> tuple[bool, bytes]:
     return (rc == 0), out
 
 
-def _load_receipts(root: Path) -> list[Receipt]:
+def _find_replace_cycle(verde: list[Receipt]) -> list[str] | None:
+    adj: dict[str, set[str]] = {}
+    for rec in verde:
+        adj.setdefault(rec.filename_lower, set()).update(rec.replaces)
+    verde_names = set(adj)
+    state: dict[str, int] = {}
+    stack: list[str] = []
+
+    def dfs(node: str) -> list[str] | None:
+        state[node] = 1
+        stack.append(node)
+        for nxt in sorted(adj.get(node, ())):
+            if nxt not in verde_names:
+                continue
+            if state.get(nxt, 0) == 1:
+                return stack[stack.index(nxt) :] + [nxt]
+            if state.get(nxt, 0) == 0 and (found := dfs(nxt)) is not None:
+                return found
+        stack.pop()
+        state[node] = 2
+        return None
+
+    for name in sorted(verde_names):
+        if state.get(name, 0) == 0 and (found := dfs(name)) is not None:
+            return found
+    return None
+
+
+def _load_receipts(root: Path) -> tuple[list[Receipt], list[str]]:
     rc, out, err = _git_bytes(root, "ls-files", "--cached", "-z", "--", f"{RECEIPTS_DIR}/")
     if rc != 0:
         raise RuntimeError(f"Impossibile elencare le ricevute in Git: {err.decode('utf-8', 'replace').strip()}")
@@ -73,13 +115,21 @@ def _load_receipts(root: Path) -> list[Receipt]:
             ok, blob = _git_show(root, f":{rel}")
             if ok:
                 raw.append(parse_receipt(rel, blob, repo_name_lower))
-    superseded = {name for rec in raw if rec.status == "VERDE" for name in rec.replaces}
-    return [
-        Receipt(r.path, r.filename_lower, "SOSPESA", r.replaces, r.entries, r.ignored_labels)
+    verde = [r for r in raw if r.status == "VERDE"]
+    cycle = _find_replace_cycle(verde)
+    if cycle is not None:
+        return raw, [f"[RIFIUTATO] Ciclo di sostituzione rilevato tra ricevute VERDE: {' -> '.join(cycle)}."]
+    verde_names = {r.filename_lower for r in verde}
+    targeted = {t for r in verde for t in r.replaces if t in verde_names}
+    roots = [r for r in verde if r.filename_lower not in targeted]
+    superseded = {t for r in roots for t in r.replaces}
+    receipts = [
+        Receipt(r.path, r.filename_lower, "SOSPESA", r.replaces, r.entries, r.ignored_labels, r.errors)
         if (r.filename_lower in superseded and r.status != "SOSPESA")
         else r
         for r in raw
     ]
+    return receipts, []
 
 
 def _parse_area_blob(blob: bytes, label: str) -> tuple[AreaConfig | None, str | None]:
@@ -184,13 +234,24 @@ def _parse_staged_changes(root: Path) -> list[tuple[str, str, str | None]]:
     return changes
 
 
+def _receipt_warnings(active: list[Receipt], repo_name: str) -> list[str]:
+    return [
+        f"[AVVISO] {rec.path}: sezione impronte ignorata per etichetta '# {label}' (repository corrente: '{repo_name}')."
+        for rec in active
+        for label in rec.ignored_labels
+    ]
+
+
 def _verify_staged(root: Path) -> tuple[int, list[str]]:
     cfg, cfg_err = _load_area_config(root)
     if cfg_err is not None or cfg is None:
         return 1, [f"[RIFIUTATO] {cfg_err}"]
-    active = [r for r in _load_receipts(root) if r.status == "VERDE"]
+    receipts, load_errors = _load_receipts(root)
+    active = [r for r in receipts if r.status == "VERDE"]
     changes = _parse_staged_changes(root)
-    errors: list[str] = []
+    errors = list(load_errors)
+    errors.extend(f"[RIFIUTATO] {r.path}: {msg}" for r in active for msg in r.errors)
+    warnings = _receipt_warnings(active, root.resolve().name)
     for code, path_a, path_b in changes:
         norm_a = norm_path(path_a)
         if code == "D":
@@ -231,16 +292,17 @@ def _verify_staged(root: Path) -> tuple[int, list[str]]:
         if needs_receipt and not any(hash_matches(r.entries[norm_t], actual_sha) for r in covering):
             errors.append(f"[RIFIUTATO] Area critica '{target_path}' senza ricevuta VERDE con impronta corrispondente.")
     if errors:
+        errors.extend(warnings)
         errors.append("RICEVUTE NON CONFORMI: ottenere verifica e ricevuta verde del revisore esterno prima del commit.")
         return 1, errors
-    return 0, [f"[OK] Verifica ricevute staged superata ({len(active)} ricevute attive, {len(changes)} file in commit)."]
+    return 0, [*warnings, f"[OK] Verifica ricevute staged superata ({len(active)} ricevute attive, {len(changes)} file in commit)."]
 
 
 def _verify_all(root: Path) -> tuple[int, list[str]]:
     cfg, cfg_err = _load_area_config(root)
     if cfg_err is not None or cfg is None:
         return 1, [f"[RIFIUTATO] {cfg_err}"]
-    receipts = _load_receipts(root)
+    receipts, load_errors = _load_receipts(root)
     active = [r for r in receipts if r.status == "VERDE"]
     rc, out, err = _git_bytes(root, "ls-files", "--cached", "-z")
     if rc != 0:
@@ -248,12 +310,10 @@ def _verify_all(root: Path) -> tuple[int, list[str]]:
     tracked = [p.decode("utf-8", errors="replace") for p in out.split(b"\0") if p]
     tracked_map = {norm_path(p): p for p in tracked}
     covered: set[str] = set()
-    errors: list[str] = []
-    warnings: list[str] = []
-    repo_name = root.resolve().name
+    errors = list(load_errors)
+    warnings = _receipt_warnings(active, root.resolve().name)
     for rec in active:
-        for label in rec.ignored_labels:
-            warnings.append(f"[AVVISO] {rec.path}: sezione impronte ignorata per etichetta '# {label}' (repository corrente: '{repo_name}').")
+        errors.extend(f"[RIFIUTATO] {rec.path}: {msg}" for msg in rec.errors)
         for norm_p, exp_hex in rec.entries.items():
             covered.add(norm_p)
             real_p = tracked_map.get(norm_p)

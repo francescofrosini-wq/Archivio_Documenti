@@ -10,7 +10,22 @@ from pathlib import Path
 _HASH_LINE_RE = re.compile(r"^([0-9a-fA-F]{16,64})\s+(.+?)\s*$")
 _ESITO_LINE_RE = re.compile(r"^\s*-\s*\*\*(Esito(?:\s+complessivo|\s+revisore)?):\*\*\s*(.+)$", re.IGNORECASE)
 _SOST_LINE_RE = re.compile(r"^\s*-\s*\*\*Sostituisce:\*\*\s*(.+)$", re.IGNORECASE)
-_SOST_INLINE_RE = re.compile(r"(?<!non\s)sostituisce\s+[^.,;)]*?([A-Za-z0-9_.\-]+\.md)", re.IGNORECASE)
+_SOST_INLINE_RE = re.compile(
+    r"(?:(?P<neg>\bnon\s+(?:\w+\s+){0,3})?)\bsostituisce\b[^.,;)]*?([A-Za-z0-9_.\-]+\.md)",
+    re.IGNORECASE,
+)
+_CR3_SOST_NOTE_RE = re.compile(
+    r"\(\s*sostituisce\s+`?[A-Za-z0-9_.\-]+\.md`?(?:\s*,\s*|\s+)ora\s+marcata\s+sospesa\s*\)",
+    re.IGNORECASE,
+)
+_CR3_COMM_RED_RE = re.compile(
+    r"(?:🔴\s*)?(?:\*{1,2})?\brosso\b(?:\*{1,2})?\s*\(\s*commercializzazione\s*\)",
+    re.IGNORECASE,
+)
+_NEG_VERDE_RE = re.compile(r"\bnon\s+(?:[^,.;:()\n]{0,40}\s+)?verde\b", re.IGNORECASE)
+_NEG_SOST_RE = re.compile(r"\bnon\s+(?:(?:la|lo|le|li|ne|pi[uù])\s+)?sostituisce\b", re.IGNORECASE)
+_SOST_EMPTY_RE = re.compile(r"^\s*(?:nessun[ao]?|none|n/a)\b", re.IGNORECASE)
+_EXAMPLE_PAREN_RE = re.compile(r"\(\s*(?:ad\s+)?es\.?[^)]*\)", re.IGNORECASE)
 _MD_FILE_RE = re.compile(r"([A-Za-z0-9_.\-]+\.md)", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -24,6 +39,7 @@ class Receipt:
     replaces: frozenset[str]
     entries: dict[str, str]
     ignored_labels: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
 
 
 def norm_path(raw: str) -> str:
@@ -51,47 +67,102 @@ def repo_label_name(header: str) -> str:
     return parts[-1].lower() if parts else ""
 
 
+def _update_fence(line: str, in_fence: bool, fence_char: str, fence_len: int) -> tuple[bool, bool, str, int]:
+    fm = _FENCE_RE.match(line)
+    if not fm:
+        return False, in_fence, fence_char, fence_len
+    marker = fm.group(1)
+    if not in_fence:
+        return True, True, marker[0], len(marker)
+    if marker[0] == fence_char and len(marker) >= fence_len:
+        return True, False, "", 0
+    return False, in_fence, fence_char, fence_len
+
+
 def parse_esito_status(esito_raw: str) -> str:
     cleaned = re.sub(r"~~.*?~~", "", esito_raw)
-    cleaned = re.sub(r"\([^)]*\)", "", cleaned)
-    low = cleaned.lower()
-    if "sospesa" in low:
+    cleaned = _CR3_SOST_NOTE_RE.sub("", cleaned)
+    cleaned = _CR3_COMM_RED_RE.sub("", cleaned)
+    norm_emph = re.sub(r"[*`]+", "", cleaned).lower()
+    if re.search(r"\bsospesa\b", norm_emph):
         return "SOSPESA"
-    if re.search(r"\bnon\s+verde\b", low):
+    if _NEG_VERDE_RE.search(norm_emph):
         return "ROSSO"
-    if "verde" in low or "🟢" in cleaned:
+    if re.search(r"\brosso\b", norm_emph) or "🔴" in cleaned:
+        return "ROSSO"
+    if re.search(r"\bverde\b", norm_emph) or "🟢" in cleaned:
         return "VERDE"
-    if "rosso" in low or "🔴" in cleaned:
-        return "ROSSO"
     return "ALTRO"
 
 
-def _is_impronte_section_heading(line: str) -> re.Match[str] | None:
-    m = _HEADING_RE.match(line)
-    if m and len(m.group(1)) >= 2 and "impront" in m.group(2).lower():
+def _combine_statuses(statuses: list[str]) -> str:
+    if not statuses:
+        return "ALTRO"
+    for blocking in ("ROSSO", "SOSPESA", "ALTRO"):
+        if blocking in statuses:
+            return blocking
+    return "VERDE"
+
+
+def _extract_replaces_from_sost(val: str, fname_low: str) -> set[str]:
+    cleaned = re.sub(r"~~.*?~~", "", val)
+    if _SOST_EMPTY_RE.match(re.sub(r"[*`]+", "", cleaned)):
+        return set()
+    cleaned = _EXAMPLE_PAREN_RE.sub("", cleaned)
+    if _NEG_SOST_RE.search(re.sub(r"\s+", " ", cleaned)):
+        return set()
+    return {c.lower() for c in _MD_FILE_RE.findall(cleaned) if c.lower() != fname_low}
+
+
+def _extract_replaces_from_esito(val: str, fname_low: str) -> set[str]:
+    cleaned = re.sub(r"~~.*?~~", "", val)
+    cleaned = re.sub(r"`[^`]*`", "", cleaned)
+    return {
+        m.group(2).lower()
+        for m in _SOST_INLINE_RE.finditer(cleaned)
+        if not m.group("neg") and m.group(2).lower() != fname_low
+    }
+
+
+def _h1_introduces_impronte_fence(lines: list[str], start_idx: int) -> bool:
+    in_fence, fence_char, fence_len = False, "", 0
+    for line in lines[start_idx + 1 :]:
+        is_fence, in_fence, fence_char, fence_len = _update_fence(line, in_fence, fence_char, fence_len)
+        if is_fence:
+            continue
+        if not in_fence:
+            if _HEADING_RE.match(line):
+                return False
+            continue
+        if _HASH_LINE_RE.match(line.strip()):
+            return True
+    return False
+
+
+def _is_impronte_section_heading(lines: list[str], idx: int) -> re.Match[str] | None:
+    m = _HEADING_RE.match(lines[idx])
+    if not m or "impront" not in m.group(2).lower():
+        return None
+    if len(m.group(1)) >= 2 or _h1_introduces_impronte_fence(lines, idx):
         return m
     return None
 
 
-def extract_impronte(lines: list[str], repo_name_lower: str) -> tuple[dict[str, str], tuple[str, ...]]:
-    in_section, section_level, in_fence, fence_char = False, 0, False, ""
+def extract_impronte(lines: list[str], repo_name_lower: str) -> tuple[dict[str, str], tuple[str, ...], tuple[str, ...]]:
+    in_section, section_level, in_fence, fence_char, fence_len = False, 0, False, "", 0
     current_repo: str | None = None
     current_label: str | None = None
     entries: dict[str, str] = {}
     ignored_labels: list[str] = []
-    for line in lines:
+    errors: list[str] = []
+    for idx, line in enumerate(lines):
         if not in_section:
-            m = _is_impronte_section_heading(line)
+            m = _is_impronte_section_heading(lines, idx)
             if m is not None:
                 in_section, section_level = True, len(m.group(1))
             continue
-        fm = _FENCE_RE.match(line)
-        if fm:
-            marker = fm.group(1)
-            if not in_fence:
-                in_fence, fence_char = True, marker[0]
-            elif marker[0] == fence_char:
-                in_fence = False
+        is_fence, in_fence, fence_char, fence_len = _update_fence(line, in_fence, fence_char, fence_len)
+        if is_fence:
             continue
         if not in_fence:
             m = _HEADING_RE.match(line)
@@ -102,8 +173,12 @@ def extract_impronte(lines: list[str], repo_name_lower: str) -> tuple[dict[str, 
         if not stripped:
             continue
         if stripped.startswith("#"):
-            current_label = stripped[1:].strip()
-            current_repo = repo_label_name(current_label)
+            label = stripped[1:].strip()
+            if not label:
+                errors.append("Riga '#' vuota nel blocco impronte (possibile etichetta mancante).")
+                continue
+            current_label = label
+            current_repo = repo_label_name(label)
             continue
         hm = _HASH_LINE_RE.match(stripped)
         if not hm:
@@ -112,25 +187,41 @@ def extract_impronte(lines: list[str], repo_name_lower: str) -> tuple[dict[str, 
             if current_label and current_label not in ignored_labels:
                 ignored_labels.append(current_label)
             continue
-        entries[norm_path(hm.group(2))] = hm.group(1).lower()
-    return entries, tuple(ignored_labels)
+        norm_p = norm_path(hm.group(2))
+        new_hex = hm.group(1).lower()
+        prev_hex = entries.get(norm_p)
+        if prev_hex is not None:
+            if prev_hex.startswith(new_hex) or new_hex.startswith(prev_hex):
+                entries[norm_p] = new_hex if len(new_hex) > len(prev_hex) else prev_hex
+            else:
+                errors.append(
+                    f"Impronte duplicate discordanti per '{hm.group(2)}' ({prev_hex[:16]} != {new_hex[:16]})."
+                )
+        else:
+            entries[norm_p] = new_hex
+    return entries, tuple(ignored_labels), tuple(errors)
 
 
 def parse_receipt(rel_path: str, data: bytes, repo_name_lower: str) -> Receipt:
     lines = data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").splitlines()
     fname_low = Path(rel_path).name.lower()
-    status, replaces = "ALTRO", set()
-    for line in lines:
-        if _is_impronte_section_heading(line) is not None:
+    statuses: list[str] = []
+    replaces: set[str] = set()
+    in_fence, fence_char, fence_len = False, "", 0
+    for idx, line in enumerate(lines):
+        is_fence, in_fence, fence_char, fence_len = _update_fence(line, in_fence, fence_char, fence_len)
+        if is_fence or in_fence:
+            continue
+        if _is_impronte_section_heading(lines, idx) is not None:
             break
         em = _ESITO_LINE_RE.match(line)
         if em:
             val = em.group(2)
-            status = parse_esito_status(val)
-            replaces.update(m.group(1).lower() for m in _SOST_INLINE_RE.finditer(val) if m.group(1).lower() != fname_low)
+            statuses.append(parse_esito_status(val))
+            replaces.update(_extract_replaces_from_esito(val, fname_low))
             continue
         rm = _SOST_LINE_RE.match(line)
         if rm:
-            replaces.update(c.lower() for c in _MD_FILE_RE.findall(rm.group(1)) if c.lower() != fname_low)
-    entries, ignored_labels = extract_impronte(lines, repo_name_lower)
-    return Receipt(rel_path, fname_low, status, frozenset(replaces), entries, ignored_labels)
+            replaces.update(_extract_replaces_from_sost(rm.group(1), fname_low))
+    entries, ignored_labels, errors = extract_impronte(lines, repo_name_lower)
+    return Receipt(rel_path, fname_low, _combine_statuses(statuses), frozenset(replaces), entries, ignored_labels, errors)
