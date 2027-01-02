@@ -285,7 +285,7 @@ def test_run_command_deny_and_allow(tmp_path: Path) -> None:
         "Remove-Item old.py",
         "Move-Item a.py b.py",
         "git commit -m test",
-        "git push origin main",
+        "git push origin feat/sync-cifrato",
         "echo test > out.txt",
     ]
     for cmd in mutating_cmds:
@@ -307,6 +307,16 @@ def test_run_command_deny_and_allow(tmp_path: Path) -> None:
             }
         )
         assert res_auth["decision"] == "allow", f"Atteso allow con AUTORIZZO per: {cmd}"
+
+    # git push verso main/master resta bloccato anche con AUTORIZZO
+    res_main = hook_pre_tool_use.evaluate_pre_tool_use(
+        {
+            "transcriptPath": str(dev_log),
+            "lastUserInput": "AUTORIZZO",
+            "toolCall": {"name": "run_command", "args": {"CommandLine": "git push origin main"}},
+        }
+    )
+    assert res_main["decision"] == "deny"
 
     # Comandi sola-lettura (incluso 2>&1) restano allow senza AUTORIZZO
     for safe_cmd in ("git status --short 2>&1", "pytest -q", "Get-Content STATO_CORRENTE.md"):

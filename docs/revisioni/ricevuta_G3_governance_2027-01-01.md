@@ -3,7 +3,7 @@
 - **Data/ora:** 2027-01-01 17:23 (PC `CASA`)
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **Claude Opus (High)** (soglia `High` sufficiente: blocco "solo documenti", nessuna modifica a `.agents/`)
 - **Branch / base:** `feat/sync-cifrato`, modifiche locali non committate sopra `58aeff6`
-- **Esito:** 🟢 **VERDE**
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_ruolo_e_ricevute_2027-01-02.md` per modifica di `GLOBAL_GEMINI.md` e `regole_sviluppo_standard.md`)*
 
 ---
 

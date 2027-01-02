@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from hook_common import (
@@ -112,12 +113,20 @@ def has_obvious_shell_write(command_line: str) -> bool:
     return inspect_shell_command(str(command_line or ""))[0]
 
 
+def _explicit_repo_root(payload: dict[str, Any]) -> Path | None:
+    ws = payload.get("workspacePaths")
+    if isinstance(ws, list) and ws and str(ws[0]).strip():
+        return Path(str(ws[0]).strip())
+    cwd = str(payload.get("cwd") or "").strip()
+    return Path(cwd) if cwd else None
+
+
 def _check_run_command(payload: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     cmd = str(args.get("CommandLine") or "")
-    if blocks_commit_guard(cmd):
+    if blocks_commit_guard(cmd, root=_explicit_repo_root(payload)):
         return _deny(
             "Comando bloccato: vietato aggirare il controllo automatico pre-commit "
-            "(--no-verify, -n o modifica di core.hooksPath) anche con AUTORIZZO."
+            "(--no-verify, -n, core.hooksPath) o eseguire git push su main/master anche con AUTORIZZO."
         )
     has_write, rev_forbidden = inspect_shell_command(cmd)
     role = chat_role(payload)

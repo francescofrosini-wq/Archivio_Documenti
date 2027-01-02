@@ -114,7 +114,9 @@ Mantenere allineati gli strumenti di sviluppo su tutte le postazioni (`.venv` da
 ## 4. Quality Gate, Git & Backup
 
 - **Branch dedicati:** ogni nuova versione/patch parte da un branch dedicato creato dal punto stabile precedente, con commit puliti prima e dopo ogni blocco e tag Git solo a test verdi.
-- **Controllo automatico pre-commit:** `.githooks/pre-commit` richiama `dev/controllo_commit.py` (test, Ruff, anti-segreti) su entrambi i PC (`core.hooksPath=.githooks`, installato via `--installa --write` dopo simulazione `--dry-run`).
+- **Controllo automatico pre-commit:** `.githooks/pre-commit` richiama `dev/controllo_commit.py` (`test`, `ruff`, `segreti`, `ricevute` via `dev/verifica_ricevuta.py --staged`) su entrambi i PC (`core.hooksPath=.githooks`, installato via `--installa --write` dopo simulazione `--dry-run`).
+- **Garanzia lavoro offline (`feat/...`):** nessun controllo di rete (come `pip-audit` o la CI GitHub) può bloccare i `git commit` locali sui branch `feat/...`; il pre-commit resta interamente offline. `pip-audit` e le verifiche online restano obbligatori prima del rilascio o del merge su `main`.
+- **Protezione push `main`/`master`:** `.agents/commit_guard.py` blocca sempre alle chat AI (anche con `AUTORIZZO`) `git push` verso `main`/`master`, push forzati, `--all` e `--mirror`, lasciando liberi i branch `feat/...`.
 - **Backup dati:** backup automatico SQLite consistente (`backups/`) prima di ogni migrazione schema, import/export Sync o reset DB.
 - **Quality Gate (distinzione patch vs minor):**
   - Nessun task applicativo passa a `FATTO` senza aver eseguito e superato i test automatici locali (veloci, gratuiti, senza chiamate API reali).

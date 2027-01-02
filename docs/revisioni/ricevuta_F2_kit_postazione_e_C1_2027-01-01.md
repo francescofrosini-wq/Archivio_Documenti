@@ -3,7 +3,7 @@
 - **Data/ora:** 2027-01-01 21:36 (PC `CASA`)
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **Gemini Helium (XHigh)**
 - **Branch / base:** `feat/sync-cifrato`, modifiche locali non committate sopra `05ed53b` (+ nuovo repo `C:\Sviluppo\Kit_Postazione` branch `main`, commit iniziale da creare)
-- **Esito:** 🟢 **VERDE** *(sostituisce la ricevuta `ricevuta_C1_controllo_commit_2027-01-01.md`, ora marcata `SOSPESA`)*
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_ruolo_e_ricevute_2027-01-02.md` per modifica di `dev/controllo_commit.py`; parte `Kit_Postazione` invariata fino al riallineamento)*
 
 ---
 

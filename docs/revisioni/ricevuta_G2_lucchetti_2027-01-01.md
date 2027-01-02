@@ -7,7 +7,7 @@
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **Claude Opus (High)**
   - Livello dichiarato: **High**. Per permessi/sicurezza il minimo previsto è `XHigh`, non disponibile per Claude (massimo `High`); scelto un modello diverso da chi sviluppa (Gemini) per indipendenza. Secondo parere facoltativo: `piano_b.md` opzione (a).
 - **Branch / base:** `feat/sync-cifrato`, modifiche locali non committate sopra `fc2f176`
-- **Esito complessivo:** 🟢 **VERDE** (con limiti dichiarati sotto)
+- **Esito complessivo:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-01 15:51 da `ricevuta_G2b_lucchetti_2027-01-01.md`, a sua volta superata il 2027-01-02 da `ricevuta_ruolo_e_ricevute_2027-01-02.md`)*
 
 ---
 

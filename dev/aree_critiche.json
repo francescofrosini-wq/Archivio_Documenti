@@ -1,0 +1,15 @@
+{
+  "descrizione": "Aree critiche specifiche di Archivio_Documenti coperte da ricevuta verde del revisore esterno prima del commit.",
+  "prefixes": [
+    "backend/storage/sync/",
+    "backend/storage/migrations/"
+  ],
+  "patterns": [
+    "backend/api/sync_*"
+  ],
+  "files": [
+    "backend/storage/sync_manager.py",
+    "backend/storage/secrets_dpapi.py",
+    "backend/api/security.py"
+  ]
+}

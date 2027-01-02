@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-CONTROLLI: tuple[str, ...] = ("test", "ruff", "segreti")
+CONTROLLI: tuple[str, ...] = ("test", "ruff", "segreti", "ricevute")
 
 
 def _python_eseguibile(root: Path = PROJECT_ROOT) -> str:
@@ -47,6 +47,11 @@ def comando_per(nome: str) -> list[str]:
         raise FileNotFoundError(
             "Nessuno script anti-segreti trovato (dev/check_ambiente.py o dev/controllo_segreti.py)."
         )
+    if nome == "ricevute":
+        ver_ric = PROJECT_ROOT / "dev" / "verifica_ricevuta.py"
+        if not ver_ric.is_file():
+            raise FileNotFoundError(f"Script verifica ricevute mancante: {ver_ric}")
+        return [py, str(ver_ric), "--staged"]
     raise ValueError(f"Controllo pre-commit sconosciuto: {nome!r}")
 
 

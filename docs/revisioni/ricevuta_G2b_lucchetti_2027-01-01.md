@@ -4,7 +4,7 @@
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **Claude Opus (High)** (XHigh non disponibile per Claude)
 - **Sostituisce:** `ricevuta_G2_lucchetti_2027-01-01.md` (SOSPESA)
 - **Branch / base:** `feat/sync-cifrato`, modifiche locali non committate sopra `fc2f176`
-- **Esito revisore:** 🟢 **VERDE** sui criteri di accettazione, con limiti dichiarati (sez. 4)
+- **Esito revisore:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_ruolo_e_ricevute_2027-01-02.md` per modifica di `.agents/hook_pre_tool_use.py` e `tests/test_hooks_lucchetti.py`)*
 - **Firma finale richiesta:** secondo parere **Gemini XHigh** prima del commit (perimetro permessi/sicurezza)
 
 ---

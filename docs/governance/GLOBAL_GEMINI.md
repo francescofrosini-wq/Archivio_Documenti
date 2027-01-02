@@ -1,8 +1,8 @@
 # Regole Globali di Sviluppo (Multi-Progetto)
 
-> **Governance-Version:** `2027-01-01.5`
+> **Governance-Version:** `2027-01-02.1`
 > Nucleo unico compatto per tutti i progetti locali/desktop (es. `Archivio_Documenti`, `Archivio_BackOffice`, `Rapportini`).
-> Il `GEMINI.md` di progetto definisce solo contratto locale, stack, porte, test e regole di dominio. I dettagli operativi vivono in `docs/governance/regole_sviluppo_standard.md`, `flusso_rilascio_e_sessioni.md` e `piano_b.md`.
+> Il `GEMINI.md` di progetto definisce solo contratto locale, stack, porte, test e regole di dominio. I dettagli operativi vivono in `docs/governance/carta_del_ruolo.md`, `regole_sviluppo_standard.md`, `flusso_rilascio_e_sessioni.md` e `piano_b.md`.
 
 ## 1. Governance, Modelli & Continuità
 - **Onestà Tecnica & Spesa:** valutazioni franche e critiche (zero compiacenza). Prima di ogni nuovo blocco segnalare il nome completo del modello più adatto (**`Low`**, **`Medium`**, **`High`**, **`XHigh`** — tabella unica in `regole_sviluppo_standard.md`).
