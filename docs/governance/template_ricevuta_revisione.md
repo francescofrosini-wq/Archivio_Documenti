@@ -23,7 +23,8 @@
 ## 3. Limiti residui dichiarati
 - `<eventuali limiti noti, assunzioni o condizioni>`
 
-## 4. Impronte dei file revisionati (SHA-256, primi 16 caratteri)
+## 4. Impronte dei file revisionati (SHA-256 LF, primi 16 caratteri)
+Generare sempre le righe con `python dev/verifica_ricevuta.py --impronta <file> [<file> ...]` (calcolo normalizzato `LF`, identico a `--staged` e `--tutti`), così da evitare scarti dovuti al fine riga Windows `CRLF`.
 ```text
 <SHA256_16>  <percorso/file>
 ```

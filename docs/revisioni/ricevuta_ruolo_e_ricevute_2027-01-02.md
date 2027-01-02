@@ -4,7 +4,7 @@
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **`Gemini Helium (XHigh)`** (soglia `XHigh` soddisfatta per hook, sicurezza, ricevute e governance)
 - **Branch / base:** `feat/sync-cifrato` (modifiche locali su commit `9ab85ca`)
 - **Sostituisce:** `ricevuta_G2b_lucchetti_2027-01-01.md`, `ricevuta_G3_governance_2027-01-01.md`, `ricevuta_R1_micro_postazione_2027-01-01.md`, `ricevuta_F2_kit_postazione_e_C1_2027-01-01.md` (tutte marcate `SOSPESA`)
-- **Esito:** 🟢 **VERDE**
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_impronta_e_lettore_2027-01-02.md` per modifica di `dev/verifica_ricevuta.py`; gli altri 10 file restano invariati e ricoperti dalla nuova ricevuta)*
 
 ---
 

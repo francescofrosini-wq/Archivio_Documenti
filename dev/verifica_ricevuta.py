@@ -3,20 +3,28 @@
 Uso:
   python dev/verifica_ricevuta.py --staged [--root <path>]
   python dev/verifica_ricevuta.py --tutti [--root <path>]
+  python dev/verifica_ricevuta.py --impronta <file> [<file> ...] [--root <path>]
 """
 
 from __future__ import annotations
 
 import argparse
 import fnmatch
-import hashlib
 import json
-import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from verifica_ricevuta_parser import (
+    Receipt,
+    eol_only_mismatch,
+    hash_matches,
+    norm_path,
+    parse_receipt,
+    sha256_lf,
+)
 
 COMMON_CRITICAL_PREFIXES = (".agents/", ".githooks/", "docs/governance/", "tests/accettazione/")
 COMMON_CRITICAL_FILES = frozenset({
@@ -24,28 +32,13 @@ COMMON_CRITICAL_FILES = frozenset({
     "dev/controllo_commit.py",
     "dev/controllo_segreti.py",
     "dev/verifica_ricevuta.py",
+    "dev/verifica_ricevuta_parser.py",
     "dev/aree_critiche.json",
 })
 BASELINE_FILE = "tests/file_size_baseline.json"
 AREA_CONFIG_FILE = "dev/aree_critiche.json"
 RECEIPTS_DIR = "docs/revisioni"
 BASELINE_KEYS = frozenset({"default_limit", "tests_limit", "excluded_dirs", "excluded_files", "files"})
-_HASH_LINE_RE = re.compile(r"^([0-9a-fA-F]{16,64})\s+(.+?)\s*$")
-_ESITO_LINE_RE = re.compile(r"^\s*-\s*\*\*(Esito(?:\s+complessivo|\s+revisore)?):\*\*\s*(.+)$", re.IGNORECASE)
-_SOST_LINE_RE = re.compile(r"^\s*-\s*\*\*Sostituisce:\*\*\s*(.+)$", re.IGNORECASE)
-_SOST_INLINE_RE = re.compile(r"(?<!non\s)sostituisce\s+[^.,;)]*?([A-Za-z0-9_.\-]+\.md)", re.IGNORECASE)
-_MD_FILE_RE = re.compile(r"([A-Za-z0-9_.\-]+\.md)", re.IGNORECASE)
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
-_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-
-
-@dataclass(frozen=True)
-class Receipt:
-    path: str
-    filename_lower: str
-    status: str  # VERDE | SOSPESA | ROSSO | ALTRO
-    replaces: frozenset[str]
-    entries: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -53,17 +46,6 @@ class AreaConfig:
     prefixes: tuple[str, ...]
     patterns: tuple[str, ...]
     files: frozenset[str]
-
-
-def _norm_path(raw: str) -> str:
-    cleaned = raw.strip().strip("`'\"").replace("\\", "/")
-    while cleaned.startswith("./"):
-        cleaned = cleaned[2:]
-    return cleaned.lstrip("/").lower()
-
-
-def _sha256_lf(data: bytes) -> str:
-    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest().lower()
 
 
 def _git_bytes(root: Path, *args: str) -> tuple[int, bytes, bytes]:
@@ -79,82 +61,6 @@ def _git_show(root: Path, spec: str) -> tuple[bool, bytes]:
     return (rc == 0), out
 
 
-def _repo_label_name(header: str) -> str:
-    parts = [p.strip() for p in re.split(r"[\\/]+", header.strip().strip("`'\"")) if p.strip()]
-    return parts[-1].lower() if parts else ""
-
-
-def _parse_esito_status(esito_raw: str) -> str:
-    cleaned = re.sub(r"~~.*?~~", "", esito_raw)
-    cleaned = re.sub(r"\([^)]*\)", "", cleaned)
-    low = cleaned.lower()
-    if "sospesa" in low:
-        return "SOSPESA"
-    if re.search(r"\bnon\s+verde\b", low):
-        return "ROSSO"
-    if "verde" in low or "🟢" in cleaned:
-        return "VERDE"
-    if "rosso" in low or "🔴" in cleaned:
-        return "ROSSO"
-    return "ALTRO"
-
-
-def _extract_impronte(lines: list[str], repo_name_lower: str) -> dict[str, str]:
-    in_section, section_level, in_fence, fence_char = False, 0, False, ""
-    current_repo: str | None = None
-    entries: dict[str, str] = {}
-    for line in lines:
-        if not in_section:
-            m = _HEADING_RE.match(line)
-            if m and "impront" in m.group(2).lower():
-                in_section, section_level = True, len(m.group(1))
-            continue
-        fm = _FENCE_RE.match(line)
-        if fm:
-            marker = fm.group(1)
-            if not in_fence:
-                in_fence, fence_char = True, marker[0]
-            elif marker[0] == fence_char:
-                in_fence = False
-            continue
-        if not in_fence:
-            m = _HEADING_RE.match(line)
-            if m and len(m.group(1)) <= section_level:
-                break
-            continue
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("#"):
-            current_repo = _repo_label_name(stripped[1:])
-            continue
-        if current_repo is not None and current_repo != repo_name_lower:
-            continue
-        hm = _HASH_LINE_RE.match(stripped)
-        if hm:
-            entries[_norm_path(hm.group(2))] = hm.group(1).lower()
-    return entries
-
-
-def _parse_receipt(rel_path: str, data: bytes, repo_name_lower: str) -> Receipt:
-    lines = data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").splitlines()
-    fname_low = Path(rel_path).name.lower()
-    status, replaces = "ALTRO", set()
-    for line in lines:
-        if _HEADING_RE.match(line) and "impront" in line.lower():
-            break
-        em = _ESITO_LINE_RE.match(line)
-        if em:
-            val = em.group(2)
-            status = _parse_esito_status(val)
-            replaces.update(m.group(1).lower() for m in _SOST_INLINE_RE.finditer(val) if m.group(1).lower() != fname_low)
-            continue
-        rm = _SOST_LINE_RE.match(line)
-        if rm:
-            replaces.update(c.lower() for c in _MD_FILE_RE.findall(rm.group(1)) if c.lower() != fname_low)
-    return Receipt(rel_path, fname_low, status, frozenset(replaces), _extract_impronte(lines, repo_name_lower))
-
-
 def _load_receipts(root: Path) -> list[Receipt]:
     rc, out, err = _git_bytes(root, "ls-files", "--cached", "-z", "--", f"{RECEIPTS_DIR}/")
     if rc != 0:
@@ -166,10 +72,12 @@ def _load_receipts(root: Path) -> list[Receipt]:
         if rel.lower().endswith(".md"):
             ok, blob = _git_show(root, f":{rel}")
             if ok:
-                raw.append(_parse_receipt(rel, blob, repo_name_lower))
+                raw.append(parse_receipt(rel, blob, repo_name_lower))
     superseded = {name for rec in raw if rec.status == "VERDE" for name in rec.replaces}
     return [
-        Receipt(r.path, r.filename_lower, "SOSPESA", r.replaces, r.entries) if (r.filename_lower in superseded and r.status != "SOSPESA") else r
+        Receipt(r.path, r.filename_lower, "SOSPESA", r.replaces, r.entries, r.ignored_labels)
+        if (r.filename_lower in superseded and r.status != "SOSPESA")
+        else r
         for r in raw
     ]
 
@@ -185,9 +93,9 @@ def _parse_area_blob(blob: bytes, label: str) -> tuple[AreaConfig | None, str | 
         val = data.get(key, [])
         if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
             return None, f"{AREA_CONFIG_FILE} ({label}): campo '{key}' deve essere una lista di stringhe."
-    prefixes = tuple(_norm_path(x).rstrip("/") + "/" for x in data.get("prefixes", []) if _norm_path(x))
-    patterns = tuple(_norm_path(x) for x in data.get("patterns", []) if _norm_path(x))
-    files = frozenset(_norm_path(x) for x in data.get("files", []) if _norm_path(x))
+    prefixes = tuple(norm_path(x).rstrip("/") + "/" for x in data.get("prefixes", []) if norm_path(x))
+    patterns = tuple(norm_path(x) for x in data.get("patterns", []) if norm_path(x))
+    files = frozenset(norm_path(x) for x in data.get("files", []) if norm_path(x))
     return AreaConfig(prefixes, patterns, files), None
 
 
@@ -256,10 +164,6 @@ def _evaluate_baseline_change(root: Path) -> tuple[bool, bool, str | None]:
     return False, False, None
 
 
-def _hash_matches(expected_hex: str, actual_sha64: str) -> bool:
-    return actual_sha64.startswith(expected_hex.lower())
-
-
 def _parse_staged_changes(root: Path) -> list[tuple[str, str, str | None]]:
     rc, out, err = _git_bytes(root, "diff", "--cached", "--name-status", "-M", "-z")
     if rc != 0:
@@ -288,7 +192,7 @@ def _verify_staged(root: Path) -> tuple[int, list[str]]:
     changes = _parse_staged_changes(root)
     errors: list[str] = []
     for code, path_a, path_b in changes:
-        norm_a = _norm_path(path_a)
+        norm_a = norm_path(path_a)
         if code == "D":
             errors.extend(f"[RIFIUTATO] Cancellazione di '{path_a}' coperto da {r.path}." for r in active if norm_a in r.entries)
             if norm_a.startswith(f"{RECEIPTS_DIR}/"):
@@ -305,17 +209,17 @@ def _verify_staged(root: Path) -> tuple[int, list[str]]:
             target_path = path_b
         else:
             target_path = path_b if (code == "C" and path_b is not None) else path_a
-        norm_t = _norm_path(target_path)
+        norm_t = norm_path(target_path)
         if norm_t.startswith(f"{RECEIPTS_DIR}/"):
             continue
         ok, blob = _git_show(root, f":{target_path}")
         if not ok:
             errors.append(f"[RIFIUTATO] Blob staged non leggibile per '{target_path}'.")
             continue
-        actual_sha = _sha256_lf(blob)
+        actual_sha = sha256_lf(blob)
         covering = [r for r in active if norm_t in r.entries]
         for rec in covering:
-            if not _hash_matches(rec.entries[norm_t], actual_sha):
+            if not hash_matches(rec.entries[norm_t], actual_sha):
                 errors.append(f"[RIFIUTATO] Impronta divergente per '{target_path}' rispetto a {rec.path} (atteso {rec.entries[norm_t][:16]}, staged {actual_sha[:16]}).")
         needs_receipt = _is_critical(norm_t, cfg)
         if norm_t == BASELINE_FILE:
@@ -324,7 +228,7 @@ def _verify_staged(root: Path) -> tuple[int, list[str]]:
                 errors.append(f"[RIFIUTATO] {msg}")
                 continue
             needs_receipt = needs_receipt or req_rec
-        if needs_receipt and not any(_hash_matches(r.entries[norm_t], actual_sha) for r in covering):
+        if needs_receipt and not any(hash_matches(r.entries[norm_t], actual_sha) for r in covering):
             errors.append(f"[RIFIUTATO] Area critica '{target_path}' senza ricevuta VERDE con impronta corrispondente.")
     if errors:
         errors.append("RICEVUTE NON CONFORMI: ottenere verifica e ricevuta verde del revisore esterno prima del commit.")
@@ -342,10 +246,14 @@ def _verify_all(root: Path) -> tuple[int, list[str]]:
     if rc != 0:
         raise RuntimeError(f"git ls-files fallito: {err.decode('utf-8', 'replace').strip()}")
     tracked = [p.decode("utf-8", errors="replace") for p in out.split(b"\0") if p]
-    tracked_map = {_norm_path(p): p for p in tracked}
+    tracked_map = {norm_path(p): p for p in tracked}
     covered: set[str] = set()
     errors: list[str] = []
+    warnings: list[str] = []
+    repo_name = root.resolve().name
     for rec in active:
+        for label in rec.ignored_labels:
+            warnings.append(f"[AVVISO] {rec.path}: sezione impronte ignorata per etichetta '# {label}' (repository corrente: '{repo_name}').")
         for norm_p, exp_hex in rec.entries.items():
             covered.add(norm_p)
             real_p = tracked_map.get(norm_p)
@@ -353,13 +261,36 @@ def _verify_all(root: Path) -> tuple[int, list[str]]:
                 errors.append(f"[RIFIUTATO] {rec.path}: file mancante in indice '{norm_p}'.")
                 continue
             ok, blob = _git_show(root, f":{real_p}")
-            if not ok or not _hash_matches(exp_hex, _sha256_lf(blob)):
-                actual = _sha256_lf(blob)[:16] if ok else "ASSENTE"
-                errors.append(f"[RIFIUTATO] {rec.path}: impronta divergente per '{real_p}' (atteso {exp_hex[:16]}, indice {actual}).")
-    uncovered = [p for p in tracked if not _norm_path(p).startswith(f"{RECEIPTS_DIR}/") and _norm_path(p) not in covered]
-    lines = list(errors) + [f"[INFO] Ricevute attive: {len(active)} | Ricevute totali: {len(receipts)} | File tracciati non coperti: {len(uncovered)}"]
+            if not ok or not hash_matches(exp_hex, sha256_lf(blob)):
+                actual = sha256_lf(blob)[:16] if ok else "ASSENTE"
+                eol_note = " (differenza solo di fine riga CRLF/LF)" if (ok and eol_only_mismatch(exp_hex, blob)) else ""
+                errors.append(f"[RIFIUTATO] {rec.path}: impronta divergente per '{real_p}' (atteso {exp_hex[:16]}, indice {actual}){eol_note}.")
+    uncovered = [p for p in tracked if not norm_path(p).startswith(f"{RECEIPTS_DIR}/") and norm_path(p) not in covered]
+    lines = list(errors) + list(warnings) + [f"[INFO] Ricevute attive: {len(active)} | Ricevute totali: {len(receipts)} | File tracciati non coperti: {len(uncovered)}"]
     lines.extend(f"  - {p}" for p in uncovered)
     return (1 if errors else 0), lines
+
+
+def _compute_impronte(root: Path, raw_paths: list[str]) -> tuple[int, list[str], list[str]]:
+    root_resolved = root.resolve()
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+    for raw in raw_paths:
+        candidate = Path(raw) if Path(raw).is_absolute() else (Path.cwd() / raw)
+        resolved = candidate.resolve()
+        try:
+            rel = resolved.relative_to(root_resolved)
+        except ValueError:
+            stderr_lines.append(f"[ERRORE] File fuori dal repository: '{raw}'.")
+            continue
+        if not resolved.exists():
+            stderr_lines.append(f"[ERRORE] File mancante: '{raw}'.")
+            continue
+        if not resolved.is_file():
+            stderr_lines.append(f"[ERRORE] Percorso non valido (cartella o file non regolare): '{raw}'.")
+            continue
+        stdout_lines.append(f"{sha256_lf(resolved.read_bytes())[:16]}  {rel.as_posix()}")
+    return (1 if stderr_lines else 0), stdout_lines, stderr_lines
 
 
 def _resolve_repo_root(arg_root: Path | None) -> Path:
@@ -379,10 +310,18 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--staged", action="store_true", help="Verifica i blob staged nel commit corrente.")
     mode.add_argument("--tutti", action="store_true", help="Verifica tutte le ricevute attive e i file non coperti.")
+    mode.add_argument("--impronta", nargs="+", metavar="FILE", help="Stampa impronte SHA-256 normalizzate LF pronte per le ricevute.")
     parser.add_argument("--root", type=Path, default=None, help="Radice del repository Git (default: toplevel).")
     args = parser.parse_args(argv)
     try:
         root = _resolve_repo_root(args.root)
+        if args.impronta is not None:
+            rc, out_lines, err_lines = _compute_impronte(root, args.impronta)
+            if out_lines:
+                print("\n".join(out_lines), file=sys.stdout)
+            if err_lines:
+                print("\n".join(err_lines), file=sys.stderr)
+            return rc
         rc, lines = _verify_staged(root) if args.staged else _verify_all(root)
     except Exception as exc:  # noqa: BLE001 - fail-closed
         print(f"[RIFIUTATO] Errore imprevisto in verifica_ricevuta.py: {exc}", file=sys.stderr)
