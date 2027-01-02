@@ -88,7 +88,7 @@ Prima di consegnare al revisore esterno un rilascio principale, un merge ad alto
    - **c)** In una chat separata con `RUOLO REVISORE`, il revisore scrive i test di accettazione in `tests/accettazione/` (inizialmente **rossi**).
    - **d)** Chi sviluppa implementa finché i test diventano **verdi**, senza poterli modificare (se ritiene errato un test del revisore, si ferma e chiede).
    - **e)** A lavori finiti, il revisore verifica su disco e salva una ricevuta firmata/datata in `docs/revisioni/` usando il modello [template_ricevuta_revisione.md](template_ricevuta_revisione.md).
-   - **Obbligo ricevuta verde:** nessun commit o merge su blocchi sottoposti a revisione è ammesso senza **ricevuta verde** con **impronte SHA-256 corrispondenti** ai file reali su disco. Se un file cambia o la revisione viene ripetuta, la ricevuta superata va marcata **`SOSPESA`** senza cancellarla mai.
+   - **Obbligo ricevuta verde:** nessun commit o merge su blocchi sottoposti a revisione è ammesso senza **ricevuta verde** con **impronte SHA-256 corrispondenti** ai blob Git normalizzati `LF` (generare le righe con `python dev/verifica_ricevuta.py --impronta <file> [<file> ...]`, insieme a `dev/verifica_ricevuta_parser.py`, copia congiunta). Se un file cambia o la revisione viene ripetuta, la ricevuta superata va marcata **`SOSPESA`** senza cancellarla mai.
 2. **Fermate obbligatorie:**
    1. Prima di implementare una funzione nuova.
    2. Prima di un merge su `main` o di un rilascio.

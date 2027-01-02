@@ -24,7 +24,7 @@
 - `<eventuali limiti noti, assunzioni o condizioni>`
 
 ## 4. Impronte dei file revisionati (SHA-256 LF, primi 16 caratteri)
-Generare sempre le righe con `python dev/verifica_ricevuta.py --impronta <file> [<file> ...]` (calcolo normalizzato `LF`, identico a `--staged` e `--tutti`), così da evitare scarti dovuti al fine riga Windows `CRLF`.
+Generare sempre le righe con `python dev/verifica_ricevuta.py --impronta <file> [<file> ...]` (richiede `dev/verifica_ricevuta_parser.py` nella stessa cartella `dev/`, copia congiunta; calcolo normalizzato `LF`, identico a `--staged` e `--tutti`), così da evitare scarti dovuti al fine riga Windows `CRLF`.
 ```text
 <SHA256_16>  <percorso/file>
 ```

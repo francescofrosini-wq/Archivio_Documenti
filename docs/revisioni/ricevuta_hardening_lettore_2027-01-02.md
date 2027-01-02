@@ -4,7 +4,7 @@
 - **Revisore:** chat separata con `RUOLO REVISORE` — verifica e audit eseguiti con **`Gemini Helium (XHigh)`** (stesura documentale ricevuta eseguita subito dopo con **`Gemini Helium (High)`**)
 - **Branch / base:** `feat/sync-cifrato` (modifiche locali su commit `8fdf67a`)
 - **Sostituisce:** `ricevuta_impronta_e_lettore_2027-01-02.md`
-- **Esito:** 🟢 **VERDE**
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_governance_allinea_2027-01-02.md` per allineamento di 3 file `docs/governance/` + `flusso_rilascio_e_sessioni.md`; i 12 file invariati restano coperti dalla nuova ricevuta)*
 
 ---
 
