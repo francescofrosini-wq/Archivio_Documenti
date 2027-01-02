@@ -3,7 +3,7 @@
 - **Data/ora:** 2027-01-01 21:08 (PC `CASA`)
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **Gemini Helium (High)**
 - **Branch / base:** `feat/sync-cifrato`, modifiche locali non committate sopra `a8802c2` (+ repo esterno `Archivio_BackOffice` branch `main` sopra `a6d3f1c`)
-- **Esito:** 🟢 **VERDE**
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_riallineamento_impronte_2027-01-02.md`: solo riallineamento impronte al formato LF, contenuto dei file invariato)*
 
 ---
 

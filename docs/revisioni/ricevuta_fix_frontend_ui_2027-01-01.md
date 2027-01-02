@@ -4,7 +4,7 @@
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **`Gemini Helium (High)`** (soglia minima `High` soddisfatta)
 - **Branch / base:** `feat/sync-cifrato` (modifiche in working tree su commit `2aa82d2`, `APP_VERSION = 0.1.5`, `SCHEMA_VERSION = 6`)
 - **Sostituisce:** [ricevuta_frontend_ui_2027-01-01.md](ricevuta_frontend_ui_2027-01-01.md) (marcata `SOSPESA`)
-- **Esito:** 🟢 **VERDE** *(lotto fix Frontend/UI, accessibilità e `draft_store.js`; tutti i **7/7** test di accettazione sono verdi senza modifiche al file di test)*
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_riallineamento_impronte_2027-01-02.md`: solo riallineamento impronte al formato LF, contenuto dei file invariato; esito originario: lotto fix Frontend/UI, accessibilità e `draft_store.js`, 7/7 test di accettazione superati)*
 
 ---
 

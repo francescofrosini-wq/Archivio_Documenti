@@ -4,7 +4,7 @@
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **`Gemini Helium (XHigh)`** (soglia minima `XHigh` soddisfatta)
 - **Branch / base:** `feat/sync-cifrato` (modifiche in working tree su commit `64d1808`, `APP_VERSION = 0.1.5`, `SCHEMA_VERSION = 6`)
 - **Sostituisce:** [ricevuta_audit_sicurezza_conformita_2027-01-01.md](ricevuta_audit_sicurezza_conformita_2027-01-01.md) (marcata `SOSPESA`)
-- **Esito:** 🟢 **VERDE** (lotto fix tecnici 1–5, 7, 11 + deadlock Sync + `.p7m` binario) · 🔴 **ROSSO** (commercializzazione pubblica `v1.0.0`, in attesa punti documentali/legali 14–19 e firma Authenticode)
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_riallineamento_impronte_2027-01-02.md`: solo riallineamento impronte al formato LF, contenuto dei file invariato; esito originario: lotto fix tecnici 1–5, 7, 11 + deadlock Sync + `.p7m` binario · 🔴 **ROSSO** commercializzazione pubblica `v1.0.0`, in attesa punti documentali/legali 14–19 e firma Authenticode)*
 
 ---
 

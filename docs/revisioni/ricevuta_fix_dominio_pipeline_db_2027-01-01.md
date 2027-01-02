@@ -4,7 +4,7 @@
 - **Revisore:** chat separata con `RUOLO REVISORE` — modello **`Gemini Helium (XHigh)`** (soglia minima `XHigh` soddisfatta per migrazioni DB e regole inviolabili)
 - **Branch / base:** `feat/sync-cifrato` (modifiche in working tree su commit `955eb52`, `APP_VERSION = 0.1.5`, `SCHEMA_VERSION = 6`)
 - **Sostituisce:** [ricevuta_dominio_pipeline_db_2027-01-01.md](ricevuta_dominio_pipeline_db_2027-01-01.md) (marcata `SOSPESA`)
-- **Esito:** 🟢 **VERDE** *(lotto fix dominio, contabilità, pipeline AI e DB — punti `1–10`)* · 🔴 **ROSSO** *(commercializzazione pubblica `v1.0.0`, ancora in attesa di punti `14–19`, firma Authenticode e revisione legale)*
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_riallineamento_impronte_2027-01-02.md`: solo riallineamento impronte al formato LF, contenuto dei file invariato; esito originario: lotto fix dominio, contabilità, pipeline AI e DB — punti `1–10` · 🔴 **ROSSO** commercializzazione pubblica `v1.0.0`, ancora in attesa di punti `14–19`, firma Authenticode e revisione legale)*
 
 ---
 
