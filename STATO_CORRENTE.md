@@ -8,17 +8,17 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-02`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `653d619` *(pushato su `origin/feat/sync-cifrato`; `Kit_Postazione` `main` / `3f1456d` pushato su `origin/main`; `Archivio_BackOffice` `main` / `5936fb9` pushato su `origin/main`)*
+- **Branch / Commit:** `feat/sync-cifrato` / `db38261` *(pushato su `origin/feat/sync-cifrato`; `Kit_Postazione` `main` / `3f1456d` pushato su `origin/main`; `Archivio_BackOffice` `main` / `5936fb9` pushato su `origin/main`)*
 - **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a **`v2027-01-02.1`** (SHA-256 LF `b1a63e7ec554...`, backup `GEMINI.md.20270102_084424.bak`) e pre-commit attivo (`core.hooksPath=.githooks`, `check_ambiente.py --verifica` exit `0`). Su `UFFICIO`: (1) copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-02.1`** in `~/.gemini/GEMINI.md` (con `dev/sincronizza_regole.py` simulazione e `--write`, backup `.bak` e `check_ambiente.py --verifica`); (2) spegnere la **telemetria** (`OFF`); (3) lanciare `python dev/controllo_commit.py --installa` (simulazione) e poi `--installa --write`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-02 08:44` (`CASA` — **Chiuso e pushato blocco Carta del Ruolo, garanzia offline, ricevute `DEV-18`/`DEV-17` e blocco push `main`/`master` [`653d619`] con ricevuta verde**)
+- **Aggiornato:** `2027-01-02 09:03` (`CASA` — **Chiuso e pushato riallineamento impronte LF delle 4 ricevute del `2027-01-01` [`db38261`] con `verifica_ricevuta.py --tutti` a `0` `[RIFIUTATO]`**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`SCONOSCIUTO (da rinfrescare)`** *(ultima rilevazione `2027-01-01 18:57` — Piano `Google AI Ultra`: settimanale `99%`, 5h `99%`, crediti `1708`; oltre TTL 5h)*
-- **Ambiente & Test (`CASA` `2027-01-02 08:44`):** `pytest -q` (via pre-commit reale su `653d619`): **`538 passed, 1 skipped, 1 warning`** (`72.95s`; `K3g` skippato: permesso symlink Windows) · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · ricevute `--staged`: **`[OK]`** (`5` ricevute attive, `17` file) · `check_ambiente.py --verifica`: **`exit 0`** (`v2027-01-02.1`, Inno Setup **`6.7.3`**) · `Kit_Postazione` (`3f1456d`, non ancora riallineato a `v2027-01-02.1`): `9 passed, 1 skipped`
+- **Ambiente & Test (`CASA` `2027-01-02 09:02`):** `pytest -q` (via pre-commit reale su `db38261`): **`538 passed, 1 skipped, 1 warning`** (`69.98s`; `K3g` skippato: permesso symlink Windows) · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · ricevute `--staged`: **`[OK]`** (`2` ricevute attive, `5` file) · ricevute `--tutti`: **`0` `[RIFIUTATO]`** (`2` attive, `15` totali, `139` non coperti) · `check_ambiente.py --verifica` (`08:44`): **`exit 0`** (`v2027-01-02.1`, Inno Setup **`6.7.3`**) · `Kit_Postazione` (`3f1456d`, non ancora riallineato a `v2027-01-02.1`): `9 passed, 1 skipped`
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per riprendere le attività prodotto (`MIG-24/25/26`, tappa **`T1a-v0.1.1`** del `2027-01-08`).
 
@@ -73,6 +73,10 @@
   - Nuovi: `docs/governance/carta_del_ruolo.md` (`30` righe), `dev/aree_critiche.json`, `dev/verifica_ricevuta.py` (`395/400` righe, offline, sola lettura, blob staged LF, `SOSPESA`/`Sostituisce:` solo da `VERDE`, testo barrato/`non verde`, blocco cancellazioni/rinomine aree critiche/baseline/ricevute, `--root` da `git rev-parse --show-toplevel`, unione `HEAD`+staged `aree_critiche.json`, regola `DEV-17`).
   - Aggiornati: `docs/governance/GLOBAL_GEMINI.md` (`v2027-01-02.1`, `47/50` righe), `docs/governance/regole_sviluppo_standard.md` (garanzia lavoro offline su `feat/...` e push guard), `dev/controllo_commit.py` (`("test", "ruff", "segreti", "ricevute")`), `.agents/commit_guard.py` (`256` righe, blocco `git push` verso `main`/`master`, `-C<dir>`, `cd`/`Set-Location`, `:`, `push.default=matching`, fail-closed su `git push` nudo/detached), `.agents/hook_pre_tool_use.py` (`_explicit_repo_root()`), `tests/test_hooks_lucchetti.py`.
   - Test del revisore: `test_accettazione_ruolo_e_ricevute.py` + `test_accettazione_ruolo_e_ricevute_fix.py` (`64 passed`), ricevuta verde **`XHigh`** in `docs/revisioni/ricevuta_ruolo_e_ricevute_2027-01-02.md` (`11/11` impronte LF verificate); marcate `SOSPESA` `G2`, `G2b`, `G3`, `R1`, `F2`. Pre-commit reale superato (`538 passed, 1 skipped, 1 warning`, `ruff`, `segreti`, `ricevute` `[OK]`). `~/.gemini/GEMINI.md` su `CASA` allineato a `v2027-01-02.1` (`check_ambiente.py --verifica` exit `0`).
+- **`db38261` (Riallineamento impronte LF di 4 ricevute del `2027-01-01` — pushato su `origin/feat/sync-cifrato`):**
+  - Nuova ricevuta **`VERDE`** `docs/revisioni/ricevuta_riallineamento_impronte_2027-01-02.md` (Claude Opus High): **63/63** impronte SHA-256 LF verificate contro l'indice Git (`0` divergenti), solo riallineamento formato senza nuovo audit di merito.
+  - Marcate **`SOSPESA`** (solo riga `- **Esito:**`): `ricevuta_F1_fetta1_postazione_2027-01-01.md`, `ricevuta_fix_dominio_pipeline_db_2027-01-01.md`, `ricevuta_fix_frontend_ui_2027-01-01.md`, `ricevuta_fix_sicurezza_audit_2027-01-01.md`.
+  - `python dev/verifica_ricevuta.py --tutti`: **`0` righe `[RIFIUTATO]`** (`Ricevute attive: 2 | Ricevute totali: 15 | File tracciati non coperti: 139`). Pre-commit reale superato (`538 passed, 1 skipped, 1 warning`, `69.98s`, `ruff`, `segreti`, `ricevute` `[OK]`).
 - **Decisioni prese (`2027-01-01` — utente):**
   - **Base versioni:** la decide solo l'utente (comando esplicito + `AUTORIZZO`).
   - **Tappa `T1a-v0.1.1`:** spostata dal `2027-01-05` al **`2027-01-08`** in `CRUSCOTTO_GLOBALE.md` e `docs/obiettivi_progetto.json`.
