@@ -8,17 +8,17 @@
 
 ## 🔁 Passaggio PC
 - **Ultimo PC:** `CASA` *(valore reale `$env:COMPUTERNAME` rilevato il `2027-01-02`)*
-- **Branch / Commit:** `feat/sync-cifrato` / `db38261` *(pushato su `origin/feat/sync-cifrato`; `Kit_Postazione` `main` / `3f1456d` pushato su `origin/main`; `Archivio_BackOffice` `main` / `5936fb9` pushato su `origin/main`)*
+- **Branch / Commit:** `feat/sync-cifrato` / `c33cf8c` *(pushato su `origin/feat/sync-cifrato`; `Kit_Postazione` `main` / `3f1456d` pushato su `origin/main`; `Archivio_BackOffice` `main` / `5936fb9` pushato su `origin/main`)*
 - **Azioni extra fuori Git:** Su `CASA`: `~/.gemini/GEMINI.md` aggiornato a **`v2027-01-02.1`** (SHA-256 LF `b1a63e7ec554...`, backup `GEMINI.md.20270102_084424.bak`) e pre-commit attivo (`core.hooksPath=.githooks`, `check_ambiente.py --verifica` exit `0`). Su `UFFICIO`: (1) copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-02.1`** in `~/.gemini/GEMINI.md` (con `dev/sincronizza_regole.py` simulazione e `--write`, backup `.bak` e `check_ambiente.py --verifica`); (2) spegnere la **telemetria** (`OFF`); (3) lanciare `python dev/controllo_commit.py --installa` (simulazione) e poi `--installa --write`.
 
 ---
 
 ## 📍 Dove siamo
-- **Aggiornato:** `2027-01-02 09:03` (`CASA` — **Chiuso e pushato riallineamento impronte LF delle 4 ricevute del `2027-01-01` [`db38261`] con `verifica_ricevuta.py --tutti` a `0` `[RIFIUTATO]`**)
+- **Aggiornato:** `2027-01-02 09:21` (`CASA` — **Chiuso e pushato comando `--impronta` LF e fix lettore ricevute `I1–I8` [`c33cf8c`] con ricevuta verde**)
 - **Branch attivo:** `feat/sync-cifrato`
 - **Versione app / Schema DB:** `v0.1.5` / `SCHEMA_VERSION = 6` *(tag `v0.1.5` su `79b79b3`)*
 - **Quota / Semaforo:** **`SCONOSCIUTO (da rinfrescare)`** *(ultima rilevazione `2027-01-01 18:57` — Piano `Google AI Ultra`: settimanale `99%`, 5h `99%`, crediti `1708`; oltre TTL 5h)*
-- **Ambiente & Test (`CASA` `2027-01-02 09:02`):** `pytest -q` (via pre-commit reale su `db38261`): **`538 passed, 1 skipped, 1 warning`** (`69.98s`; `K3g` skippato: permesso symlink Windows) · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · ricevute `--staged`: **`[OK]`** (`2` ricevute attive, `5` file) · ricevute `--tutti`: **`0` `[RIFIUTATO]`** (`2` attive, `15` totali, `139` non coperti) · `check_ambiente.py --verifica` (`08:44`): **`exit 0`** (`v2027-01-02.1`, Inno Setup **`6.7.3`**) · `Kit_Postazione` (`3f1456d`, non ancora riallineato a `v2027-01-02.1`): `9 passed, 1 skipped`
+- **Ambiente & Test (`CASA` `2027-01-02 09:20`):** `pytest -q` (via pre-commit reale su `c33cf8c`): **`552 passed, 1 skipped, 1 warning`** (`72.88s`; `K3g` skippato: permesso symlink Windows) · `ruff check .`: **`All checks passed!`** · anti-segreti: **`[OK]`** · ricevute `--staged`: **`[OK]`** (`2` ricevute attive, `6` file) · ricevute `--tutti`: **`0` `[RIFIUTATO]`, `0` `[AVVISO]`** (`2` attive, `16` totali, `138` non coperti) · `check_ambiente.py --verifica` (`08:44`): **`exit 0`** (`v2027-01-02.1`, Inno Setup **`6.7.3`**) · `Kit_Postazione` (`3f1456d`, non ancora riallineato a `v2027-01-02.1`): `9 passed, 1 skipped`
 - **Server DEV (`8766`):** **spento**. `PROD` (`8765`) e Sync legacy intatti.
 - **Modello consigliato per prossimo blocco:** **`Gemini Helium (High)`** per riprendere le attività prodotto (`MIG-24/25/26`, tappa **`T1a-v0.1.1`** del `2027-01-08`).
 
@@ -77,6 +77,10 @@
   - Nuova ricevuta **`VERDE`** `docs/revisioni/ricevuta_riallineamento_impronte_2027-01-02.md` (Claude Opus High): **63/63** impronte SHA-256 LF verificate contro l'indice Git (`0` divergenti), solo riallineamento formato senza nuovo audit di merito.
   - Marcate **`SOSPESA`** (solo riga `- **Esito:**`): `ricevuta_F1_fetta1_postazione_2027-01-01.md`, `ricevuta_fix_dominio_pipeline_db_2027-01-01.md`, `ricevuta_fix_frontend_ui_2027-01-01.md`, `ricevuta_fix_sicurezza_audit_2027-01-01.md`.
   - `python dev/verifica_ricevuta.py --tutti`: **`0` righe `[RIFIUTATO]`** (`Ricevute attive: 2 | Ricevute totali: 15 | File tracciati non coperti: 139`). Pre-commit reale superato (`538 passed, 1 skipped, 1 warning`, `69.98s`, `ruff`, `segreti`, `ricevute` `[OK]`).
+- **`c33cf8c` (Comando `--impronta` LF e lettore ricevute, criteri `I1–I8` — pushato su `origin/feat/sync-cifrato`):**
+  - Nuovo `dev/verifica_ricevuta_parser.py` (`136` righe, stdlib pura, in `COMMON_CRITICAL_FILES`) e `dev/verifica_ricevuta.py` (`334/400` righe, sceso da `395`): comando `--impronta <file> [...]` in sola lettura (output solo `<16 hex>  <percorso>` normalizzato `LF` su stdout, errori italiani su stderr), nota `"differenza solo di fine riga CRLF/LF"` su `--tutti`, ignoramento H1 con `"impronte"` (`I8a`) e `[AVVISO]` su sezioni `#` ignorate (`I8b`). Aggiornato `docs/governance/template_ricevuta_revisione.md` (`I6`).
+  - Test del revisore `tests/accettazione/test_accettazione_impronte_ricevute.py` (`14 passed`, `0` skip, invariato) e ricevuta **`VERDE`** `docs/revisioni/ricevuta_impronta_e_lettore_2027-01-02.md` (Claude Opus High); marcata **`SOSPESA`** `ricevuta_ruolo_e_ricevute_2027-01-02.md`.
+  - `--staged` **`[OK]`**, `--tutti` **`0` `[RIFIUTATO]`, `0` `[AVVISO]`** (`2` attive / `16` totali / `138` non coperti). Pre-commit reale superato (`552 passed, 1 skipped, 1 warning`, `72.88s`, `ruff`, `segreti`, `ricevute` `[OK]`).
 - **Decisioni prese (`2027-01-01` — utente):**
   - **Base versioni:** la decide solo l'utente (comando esplicito + `AUTORIZZO`).
   - **Tappa `T1a-v0.1.1`:** spostata dal `2027-01-05` al **`2027-01-08`** in `CRUSCOTTO_GLOBALE.md` e `docs/obiettivi_progetto.json`.
@@ -89,9 +93,9 @@
 ---
 
 ## ⏳ Da fare ora
-1. **Allineamento locale su `UFFICIO` e `Kit_Postazione`:** su `UFFICIO` copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-02.1`** in `~/.gemini/GEMINI.md` (con `dev/sincronizza_regole.py` simulazione e `--write`), spegnere la telemetria (`OFF`) e lanciare `python dev/controllo_commit.py --installa` (simulazione) e poi `--installa --write` (`CASA` già allineato a `exit 0`). Quando si aggiorna `Kit_Postazione`, copiare insieme `dev/verifica_ricevuta.py`, `dev/controllo_commit.py` e `docs/governance/carta_del_ruolo.md`.
+1. **Allineamento locale su `UFFICIO` e `Kit_Postazione`:** su `UFFICIO` copiare `docs/governance/GLOBAL_GEMINI.md` **`v2027-01-02.1`** in `~/.gemini/GEMINI.md` (con `dev/sincronizza_regole.py` simulazione e `--write`), spegnere la telemetria (`OFF`) e lanciare `python dev/controllo_commit.py --installa` (simulazione) e poi `--installa --write` (`CASA` già allineato a `exit 0`). Quando si aggiorna `Kit_Postazione`, copiare insieme `dev/verifica_ricevuta.py`, `dev/verifica_ricevuta_parser.py`, `dev/controllo_commit.py` e `docs/governance/carta_del_ruolo.md`.
 2. **Prossimo blocco prodotto (tappa `T1a-v0.1.1` del `2027-01-08`):** `MIG-24` (Cestino e duplicati ricaricati), `MIG-25` (autosave anti-crash), `MIG-26` (`Salva e blocca` + banner/ripristino snapshot XML), `DEV-15` (sistema informativo verso il cliente).
-3. **Manutenzione residua `Kit_Postazione` / postazione:** attivare pre-commit in `Kit_Postazione` (`--installa --write`), rimuovere `filelock 4.7.0` orfano dalla `.venv` (`dev/sincronizza_librerie.py --write`), classificare VEX **`CVE-2026-137940`** (`pillow==13.0.0`, `Fix Versions` vuoto) prima del prossimo rilascio; a seguire refactor preventivo di `dev/verifica_ricevuta.py` (`395/400` righe, includendo banner `RICEVUTA SOSPESA` e propagazione transitiva `Sostituisce:`) e `dev/check_ambiente.py` (`1044/1051`), estensione `hook_common.py` per `.code-workspace`, allineamento `Archivio_BackOffice`/`Rapportini`.
+3. **Manutenzione residua `Kit_Postazione` / postazione:** attivare pre-commit in `Kit_Postazione` (`--installa --write`), rimuovere `filelock 4.7.0` orfano dalla `.venv` (`dev/sincronizza_librerie.py --write`), classificare VEX **`CVE-2026-137940`** (`pillow==13.0.0`, `Fix Versions` vuoto) prima del prossimo rilascio; a seguire banner `RICEVUTA SOSPESA`/propagazione transitiva `Sostituisce:` in `dev/verifica_ricevuta.py` (`334/400` righe) e refactor preventivo di `dev/check_ambiente.py` (`1044/1051`), estensione `hook_common.py` per `.code-workspace`, allineamento `Archivio_BackOffice`/`Rapportini`.
 4. **Fase 2 `MIG-21b`:** menu di selezione modello visualizzazione FatturaPA (default / AssoSoftware / XSL personalizzato in `/impostazioni`).
 5. **Prima del rilascio / merge principale:** verifica del revisore esterno (più pre-controllo interno `COM-21`), smoke test visivo UI su `DEV 8766` con nuova `SHELL_CSP_HEADER` (PDF.js/font), `pip-audit` online, decisione su punto `6` (`X-Local-Token`) e chiusura punti `14–19` + firma Authenticode prima di commercializzare `v1.0.0`.
 
