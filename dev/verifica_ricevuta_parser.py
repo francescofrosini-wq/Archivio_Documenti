@@ -18,10 +18,11 @@ _CR3_SOST_NOTE_RE = re.compile(
     r"\(\s*sostituisce\s+`?[A-Za-z0-9_.\-]+\.md`?(?:\s*,\s*|\s+)ora\s+marcata\s+sospesa\s*\)",
     re.IGNORECASE,
 )
-_CR3_COMM_RED_RE = re.compile(
-    r"(?:🔴\s*)?(?:\*{1,2})?\brosso\b(?:\*{1,2})?\s*\(\s*commercializzazione\s*\)",
+_BLOCKING_ESITO_RE = re.compile(
+    r"\b(?:sospes[ae]|rosso|giall[ao]|riserv[ae]|bloccant[ei]|bloccat[aoei]|parzial\w*|condizionat[ao]|eccetto|salvo|non)\b",
     re.IGNORECASE,
 )
+_VERDE_PREFIX_RE = re.compile(r"^\s*(?:🟢\s*)?verde\b", re.IGNORECASE)
 _NEG_VERDE_RE = re.compile(r"\bnon\s+(?:[^,.;:()\n]{0,40}\s+)?verde\b", re.IGNORECASE)
 _NEG_SOST_RE = re.compile(r"\bnon\s+(?:(?:la|lo|le|li|ne|pi[uù])\s+)?sostituisce\b", re.IGNORECASE)
 _SOST_EMPTY_RE = re.compile(r"^\s*(?:nessun[ao]?|none|n/a)\b", re.IGNORECASE)
@@ -49,8 +50,14 @@ def norm_path(raw: str) -> str:
     return cleaned.lstrip("/").lower()
 
 
+def _strip_bom_norm_lf(data: bytes) -> bytes:
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 def sha256_lf(data: bytes) -> str:
-    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest().lower()
+    return hashlib.sha256(_strip_bom_norm_lf(data)).hexdigest().lower()
 
 
 def hash_matches(expected_hex: str, actual_sha64: str) -> bool:
@@ -58,7 +65,7 @@ def hash_matches(expected_hex: str, actual_sha64: str) -> bool:
 
 
 def eol_only_mismatch(expected_hex: str, data: bytes) -> bool:
-    crlf_data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    crlf_data = _strip_bom_norm_lf(data).replace(b"\n", b"\r\n")
     return hash_matches(expected_hex, hashlib.sha256(crlf_data).hexdigest().lower())
 
 
@@ -81,16 +88,16 @@ def _update_fence(line: str, in_fence: bool, fence_char: str, fence_len: int) ->
 
 def parse_esito_status(esito_raw: str) -> str:
     cleaned = re.sub(r"~~.*?~~", "", esito_raw)
+    cleaned = re.sub(r"[*]+", "", cleaned)
     cleaned = _CR3_SOST_NOTE_RE.sub("", cleaned)
-    cleaned = _CR3_COMM_RED_RE.sub("", cleaned)
-    norm_emph = re.sub(r"[*`]+", "", cleaned).lower()
+    norm_emph = re.sub(r"`+", "", cleaned).lower().strip()
     if re.search(r"\bsospesa\b", norm_emph):
         return "SOSPESA"
-    if _NEG_VERDE_RE.search(norm_emph):
+    if _NEG_VERDE_RE.search(norm_emph) or re.search(r"\brosso\b", norm_emph) or "🔴" in cleaned:
         return "ROSSO"
-    if re.search(r"\brosso\b", norm_emph) or "🔴" in cleaned:
-        return "ROSSO"
-    if re.search(r"\bverde\b", norm_emph) or "🟢" in cleaned:
+    if "🟡" in cleaned or _BLOCKING_ESITO_RE.search(norm_emph):
+        return "ALTRO"
+    if _VERDE_PREFIX_RE.match(norm_emph):
         return "VERDE"
     return "ALTRO"
 
@@ -116,6 +123,7 @@ def _extract_replaces_from_sost(val: str, fname_low: str) -> set[str]:
 
 def _extract_replaces_from_esito(val: str, fname_low: str) -> set[str]:
     cleaned = re.sub(r"~~.*?~~", "", val)
+    cleaned = re.sub(r"`([A-Za-z0-9_.\-]+\.md)`", r"\1", cleaned)
     cleaned = re.sub(r"`[^`]*`", "", cleaned)
     return {
         m.group(2).lower()
@@ -163,6 +171,9 @@ def extract_impronte(lines: list[str], repo_name_lower: str) -> tuple[dict[str, 
             continue
         is_fence, in_fence, fence_char, fence_len = _update_fence(line, in_fence, fence_char, fence_len)
         if is_fence:
+            if not in_fence:
+                current_repo = None
+                current_label = None
             continue
         if not in_fence:
             m = _HEADING_RE.match(line)
@@ -225,3 +236,80 @@ def parse_receipt(rel_path: str, data: bytes, repo_name_lower: str) -> Receipt:
             replaces.update(_extract_replaces_from_sost(rm.group(1), fname_low))
     entries, ignored_labels, errors = extract_impronte(lines, repo_name_lower)
     return Receipt(rel_path, fname_low, _combine_statuses(statuses), frozenset(replaces), entries, ignored_labels, errors)
+
+
+def find_replace_cycle(verde: list[Receipt]) -> list[str] | None:
+    adj: dict[str, set[str]] = {}
+    for rec in verde:
+        adj.setdefault(rec.filename_lower, set()).update(rec.replaces)
+    verde_names = set(adj)
+    state: dict[str, int] = {}
+    stack: list[str] = []
+
+    def dfs(node: str) -> list[str] | None:
+        state[node] = 1
+        stack.append(node)
+        for nxt in sorted(adj.get(node, ())):
+            if nxt not in verde_names:
+                continue
+            if state.get(nxt, 0) == 1:
+                return stack[stack.index(nxt) :] + [nxt]
+            if state.get(nxt, 0) == 0 and (found := dfs(nxt)) is not None:
+                return found
+        stack.pop()
+        state[node] = 2
+        return None
+
+    for name in sorted(verde_names):
+        if state.get(name, 0) == 0 and (found := dfs(name)) is not None:
+            return found
+    return None
+
+
+def resolve_receipts(raw: list[Receipt]) -> tuple[list[Receipt], list[str]]:
+    by_name: dict[str, list[Receipt]] = {}
+    for r in raw:
+        by_name.setdefault(r.filename_lower, []).append(r)
+    verde = [r for r in raw if r.status == "VERDE"]
+    ambiguous: set[str] = set()
+    seen_targets: set[str] = set()
+    check_queue = [t for r in verde for t in r.replaces]
+    while check_queue:
+        target = check_queue.pop()
+        if target in seen_targets:
+            continue
+        seen_targets.add(target)
+        matches = by_name.get(target, ())
+        if len(matches) > 1:
+            ambiguous.add(target)
+            continue
+        for rec in matches:
+            if rec.status in ("VERDE", "SOSPESA"):
+                check_queue.extend(t for t in rec.replaces if t not in seen_targets)
+    if ambiguous:
+        return raw, [
+            f"[RIFIUTATO] Sostituzione ambigua: '{n}' presente in piu' percorsi ({', '.join(x.path for x in by_name[n])})."
+            for n in sorted(ambiguous)
+        ]
+    cycle = find_replace_cycle(verde)
+    if cycle is not None:
+        return raw, [f"[RIFIUTATO] Ciclo di sostituzione rilevato tra ricevute VERDE: {' -> '.join(cycle)}."]
+    verde_names = {r.filename_lower for r in verde}
+    targeted = {t for r in verde for t in r.replaces if t in verde_names}
+    queue = [t for r in verde if r.filename_lower not in targeted for t in r.replaces]
+    superseded: set[str] = set()
+    while queue:
+        name = queue.pop()
+        if name in superseded:
+            continue
+        superseded.add(name)
+        for rec in by_name.get(name, ()):
+            if rec.status in ("VERDE", "SOSPESA"):
+                queue.extend(t for t in rec.replaces if t not in superseded)
+    receipts = [
+        Receipt(r.path, r.filename_lower, "SOSPESA", r.replaces, r.entries, r.ignored_labels, r.errors)
+        if (r.filename_lower in superseded and r.status != "SOSPESA")
+        else r
+        for r in raw
+    ]
+    return receipts, []

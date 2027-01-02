@@ -4,7 +4,7 @@
 - **Revisore:** chat separata con `RUOLO REVISORE` — verifica eseguita con **`Gemini Helium (XHigh)`** (stesura documentale ricevuta e marcatura `SOSPESA` eseguite subito dopo con **`Gemini Helium (High)`**)
 - **Branch / base:** `feat/sync-cifrato` (modifiche locali su commit `e1e537d`)
 - **Sostituisce:** `ricevuta_hardening_lettore_2027-01-02.md`
-- **Esito:** 🟢 **VERDE**
+- **Esito:** ~~🟢 **VERDE**~~ → **SOSPESA** *(superata il 2027-01-02 da `ricevuta_allinea_kit_564a9e5_2027-01-02.md` per allineamento a `Kit_Postazione` `main` `564a9e5` di `dev/controllo_commit.py`, `dev/verifica_ricevuta.py`, `dev/verifica_ricevuta_parser.py` e riallineamento dei 2 test di accettazione; gli 11 file invariati restano coperti dalla nuova ricevuta)*
 
 ---
 

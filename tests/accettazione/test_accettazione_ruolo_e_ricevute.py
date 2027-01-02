@@ -15,7 +15,8 @@ Criteri d'ufficio concordati con le 6 correzioni della revisione (2027-01-02):
         - --staged [--root <path>]: verifica i blob in commit (git show :<file>, LF, SHA-256 16 hex
           case-insensitive), incluse cancellazioni e rinomine; distingue ATTIVE vs SOSPESA (anche se
           sostituite via 'Sostituisce:', ignorando 'SOSPESA' citato tra parentesi, accettando 'Esito
-          complessivo:'/'Esito revisore:', ricevute miste VERDE + ROSSO commercializzazione e sezioni
+          complessivo:'/'Esito revisore:', sospensione via 'Sostituisce:', rifiuto di esiti misti con
+          ROSSO (incluso 'ROSSO (commercializzazione)', regola unica Kit_Postazione 564a9e5) e sezioni
           '# <repo>' / '# C:\\...\\<altro>').
         - --tutti [--root <path>]: elenca in output i file tracciati mai coperti da ricevuta attiva e
           restituisce exit != 0 se una ricevuta attiva ha impronte divergenti.
@@ -204,7 +205,7 @@ def test_cr3_lf_case_insensitive_e_ricevute_miste_o_sospese(tmp_path: Path) -> N
     _write(
         repo / "docs/revisioni/ricevuta_g2b.md",
         _receipt_md(
-            "G2b", [], esito="🟢 **VERDE** *(sostituisce ricevuta_g2.md, ora marcata SOSPESA)* · 🔴 **ROSSO** (commercializzazione)",
+            "G2b", [], esito="🟢 **VERDE** *(sostituisce ricevuta_g2.md, ora marcata SOSPESA)*",
             label="Esito revisore", extra=["- **Sostituisce:** `ricevuta_g2.md` (SOSPESA)"], raw=raw_multi,
         ),
     )
@@ -214,13 +215,14 @@ def test_cr3_lf_case_insensitive_e_ricevute_miste_o_sospese(tmp_path: Path) -> N
 
 
 @pytest.mark.skipif(GIT is None, reason="git non disponibile")
-def test_cr3_ricevuta_rossa_non_autorizza_area_critica(tmp_path: Path) -> None:
+@pytest.mark.parametrize("esito", ["🔴 **ROSSO**", "🟢 **VERDE** · 🔴 **ROSSO** (commercializzazione)"])
+def test_cr3_ricevuta_rossa_non_autorizza_area_critica(tmp_path: Path, esito: str) -> None:
     repo = _repo(tmp_path)
     content = "# hook\n"
     _write(repo / ".agents/guard.py", content)
-    _write(repo / "docs/revisioni/ricevuta_r.md", _receipt_md("R", [(_sha16_lf(content), ".agents/guard.py")], esito="🔴 **ROSSO**"))
+    _write(repo / "docs/revisioni/ricevuta_r.md", _receipt_md("R", [(_sha16_lf(content), ".agents/guard.py")], esito=esito))
     assert _git(repo, "add", "-A").returncode == 0
-    assert _run_verifica(repo, "--staged").returncode != 0, "Una ricevuta ROSSO non deve autorizzare file critici"
+    assert _run_verifica(repo, "--staged").returncode != 0, f"Esito non verde '{esito}' non deve autorizzare file critici"
 
 
 @pytest.mark.skipif(GIT is None, reason="git non disponibile")

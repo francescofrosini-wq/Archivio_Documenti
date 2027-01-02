@@ -1,4 +1,4 @@
-"""Controllo automatico pre-commit (test, ruff, segreti) e installazione hook Git.
+"""Controllo automatico pre-commit (test, ruff, segreti, ricevute) e installazione hook Git.
 
 Uso:
   python dev/controllo_commit.py
@@ -124,7 +124,7 @@ def installa(root: Path = PROJECT_ROOT, write: bool = False) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Controllo automatico pre-commit (test, ruff, segreti).")
+    parser = argparse.ArgumentParser(description="Controllo automatico pre-commit (test, ruff, segreti, ricevute).")
     parser.add_argument("--installa", action="store_true", help="Attiva core.hooksPath=.githooks nel repository.")
     parser.add_argument("--write", action="store_true", help="Con --installa applica la configurazione Git.")
     parser.add_argument("--dry-run", action="store_true", help="Con --installa simula senza scrivere (default).")

@@ -13,7 +13,8 @@ Criteri d'ufficio H1-H6 (chiusura buchi trovati sul commit c33cf8c):
       Resta valido il testo barrato `~~...~~` per superare un vecchio stato (es. `~~VERDE~~ -> SOSPESA`).
   H3. `Sostituisce:` sicuro: ignorare blocchi di codice, testo barrato, backtick di esempio e frasi
       negative (`non  sostituisce`, `non la sostituisce`). Rifiutare cicli reciproci `A <-> B`
-      (fail-closed, uscita != 0) e impedire che una ricevuta `B` sostituita da `A` sospenda `C`.
+      (fail-closed, uscita != 0) e propagare transitivamente `A -> B -> C` solo attraverso ricevute
+      `VERDE`/`SOSPESA` (regola unica Kit_Postazione 564a9e5; una `ROSSO` non propaga la sospensione).
   H4. Blocco impronte pulito: una riga `#` vuota seguita da impronte viene rifiutata (uscita != 0);
       un'etichetta `#` di altro repository produce `[AVVISO]` anche in `--staged`;
       righe duplicate per lo stesso file con impronte diverse vengono rifiutate (uscita != 0).
@@ -190,10 +191,16 @@ def test_h3_citazioni_o_negazioni_non_disattivano_ricevuta_attiva(tmp_path: Path
         repo / "docs" / "revisioni" / "r_orig.md",
         _receipt(["# Orig", "- **Esito:** 🟢 **VERDE**"], [f"{_sha16(b'SBAGLIATO')}  .agents/g.py"]),
     )
-    _write_bytes(repo / "docs" / "revisioni" / "r_new.md", _receipt(["# New", *righe_extra], []))
+    _write_bytes(
+        repo / "docs" / "revisioni" / "r_new.md",
+        _receipt(["# New", *righe_extra], [f"{_sha16(b'base\n')}  LEGGIMI.txt"]),
+    )
     _commit_all(repo)
     res = _run(repo, "--tutti")
-    assert res.returncode != 0, f"r_orig.md non doveva essere disattivata da {righe_extra!r}: {res.stdout}{res.stderr}"
+    out = res.stdout + res.stderr
+    assert res.returncode != 0 and "r_orig.md" in out and "impronta divergente" in out.lower(), (
+        f"r_orig.md non doveva essere disattivata da {righe_extra!r}: {out}"
+    )
 
 
 def test_h3_sostituzione_reciproca_rifiutata(tmp_path: Path) -> None:
@@ -205,14 +212,15 @@ def test_h3_sostituzione_reciproca_rifiutata(tmp_path: Path) -> None:
     )
     _write_bytes(
         repo / "docs" / "revisioni" / "r_b.md",
-        _receipt(["# B", "- **Sostituisce:** r_a.md", "- **Esito:** 🟢 **VERDE**"], []),
+        _receipt(["# B", "- **Sostituisce:** r_a.md", "- **Esito:** 🟢 **VERDE**"], [f"{_sha16(b'base\n')}  LEGGIMI.txt"]),
     )
     _commit_all(repo)
     res = _run(repo, "--tutti")
-    assert res.returncode != 0, "Ciclo reciproco A <-> B non deve azzerare entrambe le ricevute: " + res.stdout + res.stderr
+    out = res.stdout + res.stderr
+    assert res.returncode != 0 and "ciclo" in out.lower(), "Ciclo reciproco A <-> B non rifiutato come ciclo: " + out
 
 
-def test_h3_ricevuta_sospesa_da_altra_non_sospende_terza(tmp_path: Path) -> None:
+def test_h3_propagazione_transitiva_sostituzioni(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _write_bytes(repo / ".agents" / "g.py", b"reale\n")
     _write_bytes(
@@ -221,15 +229,29 @@ def test_h3_ricevuta_sospesa_da_altra_non_sospende_terza(tmp_path: Path) -> None
     )
     _write_bytes(
         repo / "docs" / "revisioni" / "r_b.md",
-        _receipt(["# B", "- **Sostituisce:** r_c.md", "- **Esito:** 🟢 **VERDE**"], []),
+        _receipt(["# B", "- **Sostituisce:** r_c.md", "- **Esito:** 🟢 **VERDE**"], [f"{_sha16(b'base\n')}  LEGGIMI.txt"]),
     )
     _write_bytes(
         repo / "docs" / "revisioni" / "r_a.md",
-        _receipt(["# A", "- **Sostituisce:** r_b.md", "- **Esito:** 🟢 **VERDE**"], []),
+        _receipt(["# A", "- **Sostituisce:** r_b.md", "- **Esito:** 🟢 **VERDE**"], [f"{_sha16(b'base\n')}  LEGGIMI.txt"]),
     )
     _commit_all(repo)
     res = _run(repo, "--tutti")
-    assert res.returncode != 0, "B (gia' sostituita da A) non deve spegnere l'errore di C: " + res.stdout + res.stderr
+    out = res.stdout + res.stderr
+    assert res.returncode == 0 and "Ricevute attive: 1" in out and "Ricevute totali: 3" in out, (
+        f"Catena VERDE A -> B -> C deve sospendere B e C lasciando solo A attiva: {out}"
+    )
+
+    _write_bytes(
+        repo / "docs" / "revisioni" / "r_b.md",
+        _receipt(["# B", "- **Sostituisce:** r_c.md", "- **Esito:** 🔴 **ROSSO**"], [f"{_sha16(b'base\n')}  LEGGIMI.txt"]),
+    )
+    _commit_all(repo, msg="b rossa")
+    res_rosso = _run(repo, "--tutti")
+    out_rosso = res_rosso.stdout + res_rosso.stderr
+    assert res_rosso.returncode != 0 and "r_c.md" in out_rosso and "impronta divergente" in out_rosso.lower(), (
+        f"Una ricevuta B ROSSO non deve propagare la sospensione a C: {out_rosso}"
+    )
 
 
 # ---------------------------------------------------------------- H4: Etichette # e duplicati
